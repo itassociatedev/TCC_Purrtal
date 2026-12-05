@@ -183,7 +183,7 @@ The current full-manager logic includes role checks and a name-based exception l
 
 IT Associates and Interns see the Asset Management overview and can submit the same asset write actions as an IT Supervisor. Create, edit, remove, transfer, accountability, import, and saved-import reversal requests are stored as pending and do not alter assets until approved. Uploaded files are held in private local storage while pending and are available to authorized IT reviewers for download. Asset change requests and photo submissions appear together under Asset Approvals; requesters receive an in-app notification with the rejection feedback and can revisit it from their own submission history.
 
-IT Supervisors can grant one or more IT Associates or IT Interns approval authority for a defined start/end period and revoke a delegation early. A delegate can approve or reject requests, including their own. Approval history records the acting delegate and the Supervisor on whose behalf they acted.
+IT Supervisors can grant one or more IT Associates or IT Interns approval authority for a defined start/end period and revoke a delegation early. A delegate can approve or reject requests, including their own. The Asset Approvals History tab lists approved and rejected changes with reviewer feedback; approval records retain the acting delegate and the Supervisor on whose behalf they acted.
 
 The Executive Vice President (EVP), including Ralph Rainie Saura, has IT Supervisor-equivalent Asset Management authority, including reviewing requests and managing temporary Associate/Intern delegations.
 

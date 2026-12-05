@@ -11,6 +11,70 @@ class ImageOptimizer
 {
     // Images larger than this (in pixels) are stored as-is to stay within PHP's memory limit
     private const MAX_PIXELS = 16_000_000;
+    private const MAX_REVIEW_DIMENSION = 2200;
+    private const REVIEW_JPEG_QUALITY = 82;
+
+    /**
+     * Compress a review upload without discarding JPEG orientation metadata
+     * when the server cannot read and apply it.
+     */
+    public static function compressToJpeg(UploadedFile $file): string
+    {
+        $bytes = $file->get();
+        if (!function_exists('imagecreatefromstring') || !function_exists('imagejpeg')) {
+            return $bytes;
+        }
+
+        $info = @getimagesizefromstring($bytes);
+        if (!$info || empty($info[0]) || empty($info[1])) {
+            return $bytes;
+        }
+
+        $isJpeg = ($info['mime'] ?? null) === 'image/jpeg';
+        if ($isJpeg && (!function_exists('exif_read_data') || !function_exists('imagerotate'))) {
+            return $bytes;
+        }
+
+        $memoryLimit = self::memoryLimitBytes(ini_get('memory_limit'));
+        $estimated = (int) $info[0] * (int) $info[1] * 6;
+        if ($memoryLimit > 0 && memory_get_usage(true) + $estimated > (int) ($memoryLimit * 0.72)) {
+            return $bytes;
+        }
+
+        $image = @imagecreatefromstring($bytes);
+        if (!$image) {
+            return $bytes;
+        }
+        if ($isJpeg) {
+            $image = self::applyExifOrientation($image, $file->getPathname());
+        }
+
+        $width = imagesx($image);
+        $height = imagesy($image);
+        if ($width > self::MAX_REVIEW_DIMENSION || $height > self::MAX_REVIEW_DIMENSION) {
+            $scale = min(self::MAX_REVIEW_DIMENSION / $width, self::MAX_REVIEW_DIMENSION / $height);
+            $targetWidth = max(1, (int) ($width * $scale));
+            $targetHeight = max(1, (int) ($height * $scale));
+            $targetMemory = $targetWidth * $targetHeight * 6;
+            if ($memoryLimit > 0 && memory_get_usage(true) + $targetMemory > (int) ($memoryLimit * 0.82)) {
+                imagedestroy($image);
+
+                return $bytes;
+            }
+
+            $resized = imagecreatetruecolor($targetWidth, $targetHeight);
+            imagecopyresampled($resized, $image, 0, 0, 0, 0, $targetWidth, $targetHeight, $width, $height);
+            imagedestroy($image);
+            $image = $resized;
+        }
+
+        ob_start();
+        imagejpeg($image, null, self::REVIEW_JPEG_QUALITY);
+        $compressed = ob_get_clean();
+        imagedestroy($image);
+
+        return $compressed ?: $bytes;
+    }
 
     /**
      * Store an uploaded image on the public disk as a resized WebP (max $maxWidth wide).
@@ -31,7 +95,7 @@ class ImageOptimizer
         }
 
         // Phone photos rely on EXIF orientation; without the exif extension we cannot keep it
-        if ($mime === 'image/jpeg' && !function_exists('exif_read_data')) {
+        if ($mime === 'image/jpeg' && (!function_exists('exif_read_data') || !function_exists('imagerotate'))) {
             return $file->store($directory, 'public');
         }
 
@@ -115,6 +179,10 @@ class ImageOptimizer
 
     private static function applyExifOrientation($image, string $filePath)
     {
+        if (!function_exists('exif_read_data') || !function_exists('imagerotate')) {
+            return $image;
+        }
+
         $exif = @exif_read_data($filePath);
         $angle = match ((int) ($exif['Orientation'] ?? 1)) {
             3 => 180,
@@ -127,9 +195,24 @@ class ImageOptimizer
             return $image;
         }
 
-        $rotated = imagerotate($image, $angle, 0);
+        $rotated = @imagerotate($image, $angle, 0);
+        if (!$rotated) {
+            return $image;
+        }
         imagedestroy($image);
 
         return $rotated;
+    }
+
+    private static function memoryLimitBytes(?string $limit): int
+    {
+        if (!$limit || $limit === '-1') {
+            return 0;
+        }
+
+        $unit = strtolower(substr($limit, -1));
+        $value = (float) $limit;
+
+        return (int) ($unit === 'g' ? $value * 1024 * 1024 * 1024 : ($unit === 'm' ? $value * 1024 * 1024 : ($unit === 'k' ? $value * 1024 : $value)));
     }
 }

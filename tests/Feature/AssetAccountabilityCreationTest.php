@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Asset;
 use App\Models\AssetApprovalDelegation;
 use App\Models\AssetChangeRequest;
+use App\Models\AssetImportBatch;
 use App\Models\AssetPhotoSubmission;
 use App\Models\Department;
 use App\Models\Role;
@@ -43,6 +44,44 @@ class AssetAccountabilityCreationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('code', 'MKT')
             ->assertJsonPath('tags.0', 'MKT-00001');
+    }
+
+    public function test_asset_photo_selector_marks_assets_with_existing_or_pending_photos(): void
+    {
+        $admin = $this->adminUser();
+        $available = Asset::create(['name' => 'No photo', 'asset_tag' => 'GH-00001']);
+        $pending = Asset::create(['name' => 'Pending photo', 'asset_tag' => 'GH-00002']);
+        $existing = Asset::create([
+            'name' => 'Existing photo',
+            'asset_tag' => 'GH-00003',
+            'image_path' => 'asset-photos/existing.jpg',
+        ]);
+        $approved = Asset::create(['name' => 'Approved photo', 'asset_tag' => 'GH-00004']);
+
+        AssetPhotoSubmission::create([
+            'asset_id' => $pending->id,
+            'submitted_by' => $admin->id,
+            'temporary_path' => 'asset-photos/pending/pending.jpg',
+            'status' => 'pending',
+        ]);
+        AssetPhotoSubmission::create([
+            'asset_id' => $approved->id,
+            'submitted_by' => $admin->id,
+            'temporary_path' => '',
+            'status' => 'approved',
+            'onedrive_item_id' => 'approved-photo',
+        ]);
+
+        $this->actingAs($admin)->get(route('admin.assets.entry'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/AssetEntry')
+                ->where('assets.0.has_pending_photo', false)
+                ->where('assets.0.has_approved_photo', false)
+                ->where('assets.1.has_pending_photo', true)
+                ->where('assets.2.image_path', $existing->image_path)
+                ->where('assets.3.has_approved_photo', true)
+                ->where('assets.0.id', $available->id));
     }
 
     public function test_it_associate_asset_creation_waits_for_supervisor_approval(): void
@@ -115,8 +154,10 @@ class AssetAccountabilityCreationTest extends TestCase
                 ->component('Admin/AssetApprovals')
                 ->has('requests.data', 0)
                 ->has('myRequests.data', 1)
+                ->has('history.data', 1)
                 ->where('myRequests.data.0.id', $change->id)
-                ->where('myRequests.data.0.status', 'rejected'));
+                ->where('myRequests.data.0.status', 'rejected')
+                ->where('history.data.0.status', 'rejected'));
     }
 
     public function test_delegated_associate_can_approve_their_own_asset_change(): void
@@ -153,6 +194,49 @@ class AssetAccountabilityCreationTest extends TestCase
             'reviewed_by' => $associate->id,
             'approved_for_id' => $supervisor->id,
         ]);
+
+        $this->actingAs($supervisor)->get(route('admin.assets.approvals.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/AssetApprovals')
+                ->has('requests.data', 0)
+                ->has('history.data', 1)
+                ->where('history.data.0.status', 'approved'));
+    }
+
+    public function test_saved_import_reversal_approval_resolves_the_batch_not_an_asset(): void
+    {
+        $supervisorRole = Role::create(['name' => 'IT Supervisor']);
+        $supervisor = User::factory()->create(['role_id' => $supervisorRole->id]);
+        $workbook = 'saved workbook contents';
+        Storage::fake('local');
+        Storage::disk('local')->put('saved-imports/masterlist.xlsx', $workbook);
+
+        $batch = AssetImportBatch::create([
+            'uploaded_by' => $supervisor->id,
+            'original_filename' => 'masterlist.xlsx',
+            'stored_path' => 'saved-imports/masterlist.xlsx',
+            'file_hash' => hash('sha256', $workbook),
+            'status' => 'completed',
+        ]);
+        $change = AssetChangeRequest::create([
+            'requested_by' => $supervisor->id,
+            'action' => 'admin.assets.import-batches.reverse',
+            'target_id' => $batch->id,
+            'summary' => 'Reverse saved import: masterlist.xlsx',
+            'status' => 'pending',
+        ]);
+
+        $archive = \Mockery::mock(OneDriveAssetPhotoService::class);
+        $archive->shouldReceive('archiveMasterlist')->once()->andReturn(['item_id' => 'archive-item']);
+        $this->app->instance(OneDriveAssetPhotoService::class, $archive);
+
+        $this->actingAs($supervisor)
+            ->post(route('admin.assets.approvals.approve', $change))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('reversed', $batch->fresh()->status);
+        $this->assertSame('approved', $change->fresh()->status);
     }
 
     public function test_evp_can_manage_it_associate_and_intern_delegations(): void

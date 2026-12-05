@@ -6,6 +6,7 @@ use App\Models\Asset;
 use App\Models\AssetPhotoSubmission;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
+use App\Services\ImageOptimizer;
 use App\Services\OneDriveAssetPhotoService;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
@@ -299,58 +300,7 @@ class AssetPhotoController extends Controller
 
     private function compressedJpeg($file): string
     {
-        $bytes = $file->get();
-        if (! function_exists('imagecreatefromstring') || ! function_exists('imagejpeg')) {
-            return $bytes;
-        }
-        $info = @getimagesizefromstring($bytes);
-        if (! $info || empty($info[0]) || empty($info[1])) {
-            return $bytes;
-        }
-        $memoryLimit = $this->memoryLimitBytes(ini_get('memory_limit'));
-        $estimated = (int) $info[0] * (int) $info[1] * 6;
-        if ($memoryLimit > 0 && memory_get_usage(true) + $estimated > (int) ($memoryLimit * 0.72)) {
-            return $bytes;
-        }
-        $image = @imagecreatefromstring($bytes);
-        if (! $image) {
-            return $bytes;
-        }
-        $width = imagesx($image);
-        $height = imagesy($image);
-        $max = 2200;
-        if ($width > $max || $height > $max) {
-            $scale = min($max / $width, $max / $height);
-            $targetWidth = max(1, (int) ($width * $scale));
-            $targetHeight = max(1, (int) ($height * $scale));
-            $targetMemory = $targetWidth * $targetHeight * 6;
-            if ($memoryLimit > 0 && memory_get_usage(true) + $targetMemory > (int) ($memoryLimit * 0.82)) {
-                imagedestroy($image);
-
-                return $bytes;
-            }
-            $resized = imagecreatetruecolor($targetWidth, $targetHeight);
-            imagecopyresampled($resized, $image, 0, 0, 0, 0, imagesx($resized), imagesy($resized), $width, $height);
-            imagedestroy($image);
-            $image = $resized;
-        }
-        ob_start();
-        imagejpeg($image, null, 82);
-        $compressed = ob_get_clean();
-        imagedestroy($image);
-
-        return $compressed ?: $bytes;
-    }
-
-    private function memoryLimitBytes(?string $limit): int
-    {
-        if (! $limit || $limit === '-1') {
-            return 0;
-        }
-        $unit = strtolower(substr($limit, -1));
-        $value = (float) $limit;
-
-        return (int) ($unit === 'g' ? $value * 1024 * 1024 * 1024 : ($unit === 'm' ? $value * 1024 * 1024 : ($unit === 'k' ? $value * 1024 : $value)));
+        return ImageOptimizer::compressToJpeg($file);
     }
 
     public function preview(Request $request, AssetPhotoSubmission $submission)

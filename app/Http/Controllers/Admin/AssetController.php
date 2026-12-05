@@ -29,6 +29,7 @@ use App\Support\AssetImportWorksheetSelector;
 use App\Support\ImportedPersonnelMatcher;
 use Illuminate\Support\Str;
 use App\Services\AccountabilityPdfService;
+use App\Services\ImageOptimizer;
 use Illuminate\Validation\ValidationException;
 
 class AssetController extends Controller
@@ -89,11 +90,24 @@ class AssetController extends Controller
             ->pluck('id')
             ->values()
             ->all();
+        $assets = Asset::select('id', 'name', 'asset_tag', 'image_path', 'branch')
+            ->withExists([
+                'photoSubmissions as has_pending_photo' => fn ($query) => $query->where('status', 'pending'),
+                'photoSubmissions as has_approved_photo' => fn ($query) => $query
+                    ->where('status', 'approved')
+                    ->whereNotNull('onedrive_item_id'),
+            ])
+            ->orderBy('asset_tag')
+            ->get()
+            ->each(function (Asset $asset) {
+                $asset->setAttribute('has_pending_photo', (bool) $asset->has_pending_photo);
+                $asset->setAttribute('has_approved_photo', (bool) $asset->has_approved_photo);
+            });
 
         return Inertia::render('Admin/AssetEntry', [
             // Entry-only roles can submit photos for any existing asset, but do
             // not receive the full asset-management record creation privileges.
-            'assets' => Asset::select('id', 'name', 'asset_tag', 'image_path', 'branch')->orderBy('asset_tag')->get(),
+            'assets' => $assets,
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'branches' => Branch::all(),
             'departments' => Department::all(),
@@ -1327,38 +1341,6 @@ public function update(Request $request, Asset $asset)
 
     private function compressedJpeg($file): string
     {
-        $bytes = $file->get();
-        if (! function_exists('imagecreatefromstring') || ! function_exists('imagejpeg')) return $bytes;
-        $info = @getimagesizefromstring($bytes);
-        if (!$info || empty($info[0]) || empty($info[1])) return $bytes;
-        $memoryLimit = $this->memoryLimitBytes(ini_get('memory_limit'));
-        $estimated = (int) $info[0] * (int) $info[1] * 6;
-        if ($memoryLimit > 0 && memory_get_usage(true) + $estimated > (int) ($memoryLimit * 0.72)) return $bytes;
-        $image = @imagecreatefromstring($bytes);
-        if (! $image) return $bytes;
-        $width = imagesx($image); $height = imagesy($image); $max = 2200;
-        if ($width > $max || $height > $max) {
-            $scale = min($max / $width, $max / $height);
-            $targetWidth = max(1, (int) ($width * $scale));
-            $targetHeight = max(1, (int) ($height * $scale));
-            $targetMemory = $targetWidth * $targetHeight * 6;
-            if ($memoryLimit > 0 && memory_get_usage(true) + $targetMemory > (int) ($memoryLimit * 0.82)) {
-                imagedestroy($image);
-                return $bytes;
-            }
-            $resized = imagecreatetruecolor($targetWidth, $targetHeight);
-            imagecopyresampled($resized, $image, 0, 0, 0, 0, imagesx($resized), imagesy($resized), $width, $height);
-            imagedestroy($image); $image = $resized;
-        }
-        ob_start(); imagejpeg($image, null, 82); $compressed = ob_get_clean(); imagedestroy($image);
-        return $compressed ?: $bytes;
-    }
-
-    private function memoryLimitBytes(?string $limit): int
-    {
-        if (!$limit || $limit === '-1') return 0;
-        $unit = strtolower(substr($limit, -1));
-        $value = (float) $limit;
-        return (int) ($unit === 'g' ? $value * 1024 * 1024 * 1024 : ($unit === 'm' ? $value * 1024 * 1024 : ($unit === 'k' ? $value * 1024 : $value)));
+        return ImageOptimizer::compressToJpeg($file);
     }
 }

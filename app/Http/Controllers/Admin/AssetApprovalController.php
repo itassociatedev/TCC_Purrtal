@@ -102,13 +102,17 @@ class AssetApprovalController extends Controller
         };
         $requestQuery = AssetChangeRequest::with(['requester:id,name', 'reviewer:id,name', 'approvedFor:id,name']);
         $requests = $formatRequestPage((clone $requestQuery)
-            ->where('status', '!=', 'rejected')
+            ->where('status', 'pending')
             ->latest()
-            ->paginate(25));
+            ->paginate(25, ['*'], 'requests_page'));
         $myRequests = $formatRequestPage((clone $requestQuery)
             ->where('requested_by', $user->id)
             ->latest()
             ->paginate(25, ['*'], 'my_requests_page'));
+        $history = $formatRequestPage((clone $requestQuery)
+            ->whereIn('status', ['approved', 'rejected'])
+            ->latest('reviewed_at')
+            ->paginate(25, ['*'], 'history_page'));
 
         $pendingSubmissions = AssetPhotoSubmission::with(['asset:id,name,asset_tag,branch,department,category', 'submitter:id,name'])
             ->where('status', 'pending')
@@ -153,6 +157,7 @@ class AssetApprovalController extends Controller
         return Inertia::render('Admin/AssetApprovals', [
             'requests' => $requests,
             'myRequests' => $myRequests,
+            'history' => $history,
             'pendingSubmissions' => $pendingSubmissions,
             'rejectedSubmissions' => $rejectedSubmissions,
             'pendingCount' => AssetPhotoSubmission::where('status', 'pending')->count(),
@@ -162,7 +167,9 @@ class AssetApprovalController extends Controller
             'canApprove' => AssetAccess::canReviewAssetActions($user),
             'canManageDelegations' => AssetAccess::canManageAssetDelegations($user),
             'initialTab' => $request->query('tab') === 'photos' ? 'photos' : 'changes',
-            'initialRequestView' => $request->query('view') === 'mine' ? 'mine' : 'queue',
+            'initialRequestView' => in_array($request->query('view'), ['mine', 'history'], true)
+                ? $request->query('view')
+                : 'queue',
             'initialPhotoTab' => $request->query('view') === 'mine' ? 'rejected' : 'pending',
         ]);
     }

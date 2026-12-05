@@ -178,6 +178,7 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers
 export default function AssetApprovals({
     requests,
     myRequests,
+    history,
     pendingSubmissions,
     rejectedSubmissions,
     pendingCount = 0,
@@ -194,11 +195,12 @@ export default function AssetApprovals({
     const assetLinks = getAssetLinks(auth);
     const requestRows = Array.isArray(requests) ? requests : (requests?.data || []);
     const myRequestRows = Array.isArray(myRequests) ? myRequests : (myRequests?.data || []);
+    const historyRows = Array.isArray(history) ? history : (history?.data || []);
     const delegationRows = Array.isArray(delegations) ? delegations : (delegations?.data || []);
     const [tab, setTab] = useState(initialTab);
     const [requestView, setRequestView] = useState(initialRequestView);
-    const requestPage = requestView === 'mine' ? myRequests : requests;
-    const visibleRequestRows = requestView === 'mine' ? myRequestRows : requestRows;
+    const requestPage = requestView === 'mine' ? myRequests : requestView === 'history' ? history : requests;
+    const visibleRequestRows = requestView === 'mine' ? myRequestRows : requestView === 'history' ? historyRows : requestRows;
     const [notes, setNotes] = useState({});
     const delegationForm = useForm({
         associate_id: '',
@@ -341,8 +343,14 @@ export default function AssetApprovals({
                 {tab === 'changes' && (
                 <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
                     <div className="border-b border-gray-200 p-5">
-                        <h1 className="text-lg font-black text-gray-900">{requestView === 'mine' ? 'My submissions and feedback' : 'Asset change requests'}</h1>
-                        <p className="mt-1 text-sm text-gray-500">Changes submitted by IT Associates and Interns remain unapplied until approved.</p>
+                        <h1 className="text-lg font-black text-gray-900">
+                            {requestView === 'mine' ? 'My submissions and feedback' : requestView === 'history' ? 'Asset approval history' : 'Asset change requests'}
+                        </h1>
+                        <p className="mt-1 text-sm text-gray-500">
+                            {requestView === 'history'
+                                ? 'Approved and rejected asset changes, including reviewer feedback.'
+                                : 'Changes submitted by IT Associates and Interns remain unapplied until approved.'}
+                        </p>
                         <div className="mt-4 flex gap-2" role="tablist" aria-label="Asset change request lists">
                             <button
                                 type="button"
@@ -362,8 +370,17 @@ export default function AssetApprovals({
                             >
                                 My submissions
                             </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={requestView === 'history'}
+                                onClick={() => setRequestView('history')}
+                                className={`rounded-md px-3 py-2 text-sm font-semibold ${requestView === 'history' ? 'bg-indigo-100 text-indigo-800' : 'text-gray-600 hover:bg-gray-100'}`}
+                            >
+                                History ({history?.total ?? historyRows.length})
+                            </button>
                         </div>
-                        {!canApprove && (
+                        {requestView === 'queue' && !canApprove && (
                             <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
                                 You can review request details, but only an IT Supervisor or currently delegated approver can approve or reject them.
                             </p>
@@ -371,7 +388,13 @@ export default function AssetApprovals({
                     </div>
                     <div className="divide-y divide-gray-100">
                         {visibleRequestRows.length === 0 ? (
-                            <p className="p-8 text-center text-sm text-gray-500">{requestView === 'mine' ? 'You have not submitted any asset changes.' : 'No asset change requests yet.'}</p>
+                            <p className="p-8 text-center text-sm text-gray-500">
+                                {requestView === 'mine'
+                                    ? 'You have not submitted any asset changes.'
+                                    : requestView === 'history'
+                                        ? 'No approved or rejected asset changes yet.'
+                                        : 'No pending asset change requests.'}
+                            </p>
                         ) : visibleRequestRows.map(change => (
                             <article key={change.id} className="space-y-4 p-5">
                                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

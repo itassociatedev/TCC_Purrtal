@@ -61,10 +61,15 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
     }, [assets]);
 
     // Searchable asset list
-    const matches = useMemo(() => assets.filter(asset =>
+    const selectedAssetId = form.data.asset_id;
+    const photoEligibleAssets = useMemo(() => assets.filter(asset => (
+        (!asset.image_path && !asset.has_approved_photo && !asset.has_pending_photo) ||
+        String(asset.id) === String(selectedAssetId)
+    )), [assets, selectedAssetId]);
+    const matches = useMemo(() => photoEligibleAssets.filter(asset =>
         (!photoBranch || String(asset.branch || '').trim().toLowerCase() === photoBranch.trim().toLowerCase()) &&
         `${asset.name} ${asset.asset_tag}`.toLowerCase().includes(search.toLowerCase())
-    ).slice(0, 30), [assets, search, photoBranch]);
+    ).slice(0, 30), [photoEligibleAssets, search, photoBranch]);
 
     const choosePhoto = file => {
         form.setData('photo', file);
@@ -79,8 +84,9 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
             forceFormData: true,
             preserveScroll: true,
             onSuccess: () => {
-                form.reset('photo');
+                form.reset('asset_id', 'photo');
                 setPreviewUrl('');
+                setSearch('');
                 setSuccessMessage('Photo submitted successfully and is now waiting for IT review.');
             }
         });
@@ -115,7 +121,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                 <form onSubmit={submit} className="space-y-5">
                     <div>
                         <h1 className="text-lg font-black text-gray-900">Submit an asset photo</h1>
-                        <p className="mt-1 text-sm text-gray-500">Use the phone camera or choose an existing image. Photos remain private until IT approves them.</p>
+                        <p className="mt-1 text-sm text-gray-500">Use the phone camera or choose an existing image. Photos remain private until IT approves them. Assets with an existing or pending photo are hidden from this selection.</p>
                     </div>
                     {successMessage && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{successMessage}</div>}
 
@@ -152,8 +158,15 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                                     {asset.asset_tag} — {asset.name}{asset.branch ? ` · ${asset.branch}` : ''}
                                 </button>
                             ))}
-                            {matches.length === 0 && (search || photoBranch) && <div className="px-3 py-2 text-sm text-gray-500">No assets found for the selected branch and search.</div>}
-                            {assets.length === 0 && <div className="px-3 py-2 text-sm text-gray-500">No assets available.</div>}
+                            {matches.length === 0 && (
+                                <div className="px-3 py-2 text-sm text-gray-500">
+                                    {photoEligibleAssets.length === 0
+                                        ? 'All assets already have a photo or are waiting for photo review.'
+                                        : (search || photoBranch)
+                                            ? 'No matching assets without a submitted photo were found.'
+                                            : 'No assets available for photo submission.'}
+                                </div>
+                            )}
                         </div>
                     </div>
 

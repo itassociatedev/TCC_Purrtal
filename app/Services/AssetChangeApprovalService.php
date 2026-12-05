@@ -206,7 +206,14 @@ class AssetChangeApprovalService
     private function dispatch(AssetChangeRequest $change, Request $request): mixed
     {
         $assets = app(AssetController::class);
-        $targetAsset = $change->target_id ? Asset::findOrFail($change->target_id) : null;
+        $assetTargetActions = [
+            'admin.assets.update',
+            'admin.assets.destroy',
+            'admin.assets.accountability',
+        ];
+        $targetAsset = $change->target_id && in_array($change->action, $assetTargetActions, true)
+            ? Asset::findOrFail($change->target_id)
+            : null;
 
         $response = match ($change->action) {
             'admin.assets.store' => $assets->store($request),

@@ -12,7 +12,7 @@ The module manages tagged assets, inventory details, assignment and accountabili
 
 - **Asset overview** is served by `Admin/AssetController@index` and rendered by `resources/js/Pages/Admin/Assets.jsx`.
 - IT Supervisors, Associates, and Interns see the Asset Management overview and its management controls. Associate and Intern write actions are stored as pending requests; they do not change assets until an IT Supervisor or active delegate approves them.
-- **Asset Approvals** is the IT review queue. IT Supervisors can create multiple time-bounded delegations for selected IT Associates or IT Interns and revoke them early. An active delegate can approve or reject requests, including their own submissions; the reviewer and delegating supervisor are recorded separately.
+- **Asset Approvals** is the IT review queue. Its History tab lists approved and rejected asset changes with reviewer feedback. IT Supervisors can create multiple time-bounded delegations for selected IT Associates or IT Interns and revoke them early. An active delegate can approve or reject requests, including their own submissions; the reviewer and delegating supervisor are recorded separately.
 - **Add asset** accepts the asset tag, name, category, classification, branch, department, area, supplier, purchase and warranty dates, condition, quantity, value, status, model, serial number, color, and optional image.
 - **Edit asset** updates inventory fields. An edit submitted with an image is staged for photo review; the live record stays unchanged until approval.
 - **View asset** opens the detail modal. It includes specifications, assignment, procurement and financial information, and an authenticated photo view when an approved image exists.
