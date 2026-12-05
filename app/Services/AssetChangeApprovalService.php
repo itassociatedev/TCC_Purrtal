@@ -86,7 +86,7 @@ class AssetChangeApprovalService
         $request = Request::create('/asset-change-approval/apply', 'POST', $payload, [], $files);
         $session = app('session')->driver();
         $session->forget('errors');
-        $request->setSession($session);
+        $request->setLaravelSession($session);
         $request->setUserResolver(fn () => $reviewer);
         $request->attributes->set('asset_change_approval_bypass', true);
 
