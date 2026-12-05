@@ -14,6 +14,7 @@ export default function SidebarLayout({
     children,
     sidebarLinks = [],
     activeModule = 'Dashboard',
+    activeSidebarLinkLabel = null,
     headerClassName = '',
     notificationSlot = null,
     previewProfile = null,
@@ -771,11 +772,11 @@ export default function SidebarLayout({
                                     return (
                                     <li key={index}>
                                         {link.isAction ? (
-                                            <button type="button" onClick={(e) => { e.preventDefault(); if (link.label !== 'Add Asset' && link.label !== 'Asset Entry') return; if (onTriggerAddModal) onTriggerAddModal(); else if (link.href && link.href !== '#') router.visit(link.href); }} className={`w-full flex items-center gap-2 rounded-lg px-4 py-2 text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition ease-in-out duration-150`}>
+                                            <button type="button" onClick={(e) => { e.preventDefault(); if (link.label !== 'Add Asset' && link.label !== 'Asset Entry') return; if (onTriggerAddModal) onTriggerAddModal(); else if (link.href && link.href !== '#') router.visit(link.href); }} className={`w-full flex items-center gap-2 rounded-lg px-4 py-2 text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition ease-in-out duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 focus-visible:ring-offset-1 ${(activeSidebarLinkLabel ? link.label === activeSidebarLinkLabel : link.active) ? 'bg-gray-100 pl-3 font-bold text-gray-900 shadow-[inset_4px_0_0_#000]' : ''}`}>
                                                 {renderSidebarIcon(link)} <span>{link.label}</span>
                                             </button>
                                         ) : (
-                                            <Link prefetch cacheFor="5s" href={link.href} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-gray-700 hover:bg-gray-100 hover:text-gray-900 ${link.active ? 'bg-gray-100 font-bold text-gray-900' : ''}`}>
+                                            <Link prefetch cacheFor="5s" href={link.href} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-gray-700 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 focus-visible:ring-offset-1 ${(activeSidebarLinkLabel ? link.label === activeSidebarLinkLabel : link.active) ? 'bg-gray-100 pl-3 font-bold text-gray-900 shadow-[inset_4px_0_0_#000]' : ''}`}>
                                                 {renderSidebarIcon(link)} <span>{link.label}</span>
                                             </Link>
                                         )}

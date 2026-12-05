@@ -198,6 +198,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const paginationScrollY = useRef(null);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const assetFormRef = useRef(null);
+    const openAddQueryHandledRef = useRef(false);
     const [isEditMode, setIsEditMode] = useState(false);
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [viewingAsset, setViewingAsset] = useState(null);
@@ -690,13 +692,36 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     );
 
     const openAddModal = () => {
+        setActiveTab('addAsset');
+        setCurrentPage(1);
         setIsEditMode(false); reset(); setImagePreview(null); clearErrors();
         setUnitIndex(0); setPreviewTags([]); setUnitPreviews({});
         const makati = (safeBranches || []).map(b => (typeof b === 'object' ? b?.name : b)).find(name => String(name || '').toLowerCase() === 'makati');
         setData('branch', makati || 'Makati');
         setIsModalOpen(true);
     };
-    const closeModal = () => { setIsModalOpen(false); setImagePreview(null); setUnitIndex(0); setPreviewTags([]); setUnitPreviews({}); reset(); };
+
+    useEffect(() => {
+        if (!canManageAssets || openAddQueryHandledRef.current) return;
+
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('openAdd') !== '1') return;
+
+        openAddQueryHandledRef.current = true;
+        url.searchParams.delete('openAdd');
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        openAddModal();
+    });
+
+    const closeModal = () => {
+        setIsModalOpen(false);
+        setImagePreview(null);
+        setUnitIndex(0);
+        setPreviewTags([]);
+        setUnitPreviews({});
+        reset();
+        setActiveTab('overview');
+    };
 
     // Keep the tag in step with the branch while adding a new asset.
     const qtyNumber = Math.min(50, Math.max(1, parseInt(data.qty, 10) || 1));
@@ -1040,10 +1065,29 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
 
     const viewingAssetPhoto = viewingAsset ? assetPhotoUrl(viewingAsset) : null;
+    const isInlineAddMode = activeTab === 'addAsset' && isModalOpen && !isEditMode;
+    const displayedAssetLinks = assetLinks.map(link => {
+        if (!isInlineAddMode || !['Asset Overview', 'Add Asset'].includes(link.label)) return link;
+        return { ...link, active: link.label === 'Add Asset' };
+    });
+
+    useEffect(() => {
+        if (isModalOpen && !isEditMode) {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    }, [isModalOpen, isEditMode]);
+
+    const AssetFormWrapper = isEditMode ? Modal : 'section';
+    const assetFormWrapperProps = isEditMode
+        ? { show: true, onClose: closeModal, maxWidth: '5xl' }
+        : {
+            ref: assetFormRef,
+            className: 'max-w-[100rem] mx-auto sm:px-6 lg:px-8 mt-0 mb-6 bg-white rounded-xl shadow-sm border border-gray-200',
+        };
 
     if (!isAllowedToView) {
         return (
-            <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks}>
+            <SidebarLayout activeModule="Assets" sidebarLinks={displayedAssetLinks} activeSidebarLinkLabel={isInlineAddMode ? 'Add Asset' : null}>
                 <div className="flex justify-center items-center h-full pt-32">
                     <div className="bg-red-50 text-red-700 p-8 rounded-lg shadow-sm font-bold text-center max-w-lg">
                         <svg className="w-12 h-12 text-red-500 mx-auto mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1059,7 +1103,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     return (
         <SidebarLayout 
             activeModule="Assets" 
-            sidebarLinks={assetLinks} 
+            sidebarLinks={displayedAssetLinks}
+            activeSidebarLinkLabel={isInlineAddMode ? 'Add Asset' : null}
             onTriggerAddModal={canManageAssets ? openAddModal : null} 
             header={
                 <div className="flex flex-col 2xl:flex-row justify-between items-start 2xl:items-center w-full gap-4">
@@ -1091,19 +1136,21 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             }
         >
             <Head title={isSuperAdmin ? "Asset Management" : "My Accountability"} />
-            <div className="pt-2 pb-6 sm:pb-12">
+            <div className={`${activeTab === 'addAsset' ? 'pt-2 pb-0' : 'pt-2 pb-6 sm:pb-12'}`}>
                 <div className="max-w-[100rem] mx-auto sm:px-6 lg:px-8">
 
-                    <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-6 overflow-visible">
-                        <div className="flex items-center gap-2 px-4 pt-3 border-b border-gray-200" role="tablist" aria-label="Asset views">
-                            <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { setActiveTab('overview'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'overview' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Overview</button>
-                            <button type="button" role="tab" aria-selected={activeTab === 'assetList'} onClick={() => { setActiveTab('assetList'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'assetList' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Asset List</button>
+                    {activeTab !== 'addAsset' && (
+                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-6 overflow-visible">
+                            <div className="flex items-center gap-2 px-4 pt-3 border-b border-gray-200" role="tablist" aria-label="Asset views">
+                                <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { closeModal(); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'overview' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Overview</button>
+                                <button type="button" role="tab" aria-selected={activeTab === 'assetList'} onClick={() => { closeModal(); setActiveTab('assetList'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'assetList' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Asset List</button>
+                            </div>
+                            <div className="p-4">
+                                {activeTab === 'overview' && renderFilterPanel()}
+                                {activeTab === 'assetList' && renderFilterPanel()}
+                            </div>
                         </div>
-                        <div className="p-4">
-                            {activeTab === 'overview' && renderFilterPanel()}
-                            {activeTab === 'assetList' && renderFilterPanel()}
-                        </div>
-                    </div>
+                    )}
 
                     {activeTab === 'overview' && <>
                     <div className="grid gap-6 mb-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
@@ -1443,7 +1490,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 </div>
             </Modal>
 
-            <Modal show={isModalOpen} onClose={closeModal} maxWidth="5xl">
+            {isModalOpen && (isEditMode || activeTab === 'addAsset') && (
+            <AssetFormWrapper {...assetFormWrapperProps}>
                 <form onSubmit={handleSubmit} className="p-8">
                     <h2 className="text-2xl font-black text-gray-900 mb-6 border-b pb-4">
                         {isEditMode ? 'Edit Asset Record' : 'Register New Asset'}
@@ -1653,7 +1701,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         </PrimaryButton>
                     </div>
                 </form>
-            </Modal>
+            </AssetFormWrapper>
+            )}
 
             <Modal show={isViewModalOpen} onClose={closeViewModal} maxWidth="3xl">
                 {viewingAsset && (

@@ -801,7 +801,7 @@ export const getAssetLinks = (auth) => {
     if (isFullManager) {
         links.push({
             label: 'Add Asset',
-            href: `${route('admin.assets.entry')}?openAdd=1`,
+            href: `${route('admin.assets.index')}?openAdd=1`,
             active: false,
             isAction: true,
         });
