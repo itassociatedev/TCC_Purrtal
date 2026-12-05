@@ -9,6 +9,8 @@ import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal'; 
+import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
@@ -43,11 +45,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const userName = getSafeStr(auth?.user?.name);
     const userId = String(auth?.user?.id || '');
 
-    const isSuperAdmin = ['admin', 'super admin', 'director of corporate services and operations'].includes(userRole)
-        || ['ralph ranie saura', 'reuben mikko s. capuno', 'patrick mimay', 'robert liton', 'donald rey saberon'].includes(userName);
+    const isSuperAdmin = ['admin', 'super admin', 'executive vice president', 'evp', 'director of corporate services and operations'].includes(userRole)
+        || ['ralph ranie saura', 'ralph rainie saura', 'reuben mikko s. capuno', 'patrick mimay', 'robert liton', 'donald rey saberon'].includes(userName);
+    const isIT = userDepartment.includes('information technology')
+        || userDepartment === 'it'
+        || /\bit\b|information technology/.test(`${userRole} ${userPosition}`);
+    const isItSupervisor = isIT && /\b(supervisor|team leader|tl)\b/.test(`${userRole} ${userPosition}`);
+    const isItAssociateOrIntern = isIT && /\b(associate|member|intern)\b/.test(`${userRole} ${userPosition}`);
     const isAudit = userRole.includes('audit') || userPosition.includes('audit') || userDepartment.includes('audit') || userRole.includes('view only');
-    const canManageAssets = isSuperAdmin;
-    const isAllowedToView = isSuperAdmin || !isAudit;
+    const canManageAssets = isSuperAdmin || isItSupervisor || isItAssociateOrIntern;
+    const canSeeAllAssets = isSuperAdmin || isIT;
+    const isAllowedToView = canSeeAllAssets || !isAudit;
 
     // SAFE DATA ARRAYS
     const rawAssets = getArray(assets);
@@ -67,6 +75,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     ].filter(Boolean))]
     .filter(dept => String(dept).toUpperCase() !== 'IT')
     .sort();
+    const assetDepartments = [...new Set([
+        ...safeDepartments.map(d => typeof d === 'object' ? d.name : d),
+        ...rawAssets.map(a => a?.department),
+        ...safeUsers.map(u => typeof u?.department === 'object' ? u?.department?.name : u?.department)
+    ].filter(Boolean))].sort();
 
     const existingCategories = [...new Set(rawAssets.map(a => a?.category).filter(Boolean))];
     const [customCategories, setCustomCategories] = useState([]);
@@ -93,7 +106,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [alertDialog, setAlertDialog] = useState({ isOpen: false, title: '', message: '', type: 'success' });
     const closeAlert = () => setAlertDialog(prev => ({ ...prev, isOpen: false }));
 
-    const safeAssets = isSuperAdmin
+    const safeAssets = canSeeAllAssets
         ? rawAssets
         : rawAssets.filter(asset => {
             if (!asset) return false;
@@ -175,7 +188,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, []);
 
     const classifications = ['Capex', 'Non-Capex', 'Consumable'];
-    const conditions = ['Good', 'Broken', 'For Repair', 'Defective', 'For checking', 'Missing'];
+    const conditions = ['Good', 'Broken', 'For Repair', 'Defective', 'For checking', 'Missing', 'Obsolete'];
 
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
@@ -217,6 +230,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [isSavedImportsOpen, setIsSavedImportsOpen] = useState(false);
     const [savedImports, setSavedImports] = useState([]);
     const [savedImportsLoading, setSavedImportsLoading] = useState(false);
+    const [savedImportsPage, setSavedImportsPage] = useState(1);
+    const [savedImportsLastPage, setSavedImportsLastPage] = useState(1);
+    const [savedImportsTotal, setSavedImportsTotal] = useState(0);
+    const [importDeleteConfirmation, setImportDeleteConfirmation] = useState({ stage: 0, batch: null });
+    const [isReversingImport, setIsReversingImport] = useState(false);
 
     const [userSearchTerm, setUserSearchTerm] = useState('');
     const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
@@ -474,7 +492,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const stats = useMemo(() => {
         let totalItems = 0; let totalValue = 0; let needsMaintenance = 0; let totalCurrentValue = 0; let totalAccumulatedDepreciation = 0;
         const branchBreakdown = {};
-        const conditionBreakdown = { 'Good': 0, 'Broken': 0, 'For Repair': 0, 'Defective': 0, 'For checking': 0, 'Missing': 0 };
+        const conditionBreakdown = { 'Good': 0, 'Broken': 0, 'For Repair': 0, 'Defective': 0, 'For checking': 0, 'Missing': 0, 'Obsolete': 0 };
         const uniquePersonnel = new Set();
 
         safeBranches.forEach(b => {
@@ -703,17 +721,33 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const isMulti = !isEditMode && qtyNumber >= 2;
     useEffect(() => {
         if (!isModalOpen || isEditMode) return undefined;
-        if (!data.branch) { setPreviewTags([]); setData('asset_tag', ''); return undefined; }
+        if (!data.branch) {
+            setPreviewTags([]);
+            setData('asset_tag', '');
+            clearErrors('asset_tag');
+            return undefined;
+        }
         let cancelled = false;
+        clearErrors('asset_tag');
         fetch(route('admin.assets.next-tag', { branch: data.branch, count: qtyNumber }), { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
-            .then(response => (response.ok ? response.json() : { tags: [] }))
+            .then(response => {
+                if (!response.ok) throw new Error('Unable to load the asset tag preview.');
+                return response.json();
+            })
             .then(result => {
                 if (cancelled) return;
-                const tags = result.tags || [];
+                const tags = Array.isArray(result.tags) ? result.tags : [];
                 setPreviewTags(tags);
                 setData('asset_tag', tags[0] || '');
+                if (!tags.length) setError('asset_tag', 'A tag could not be generated for this branch.');
             })
-            .catch(() => {});
+            .catch(error => {
+                if (cancelled) return;
+                console.error('Unable to load the asset tag preview.', error);
+                setPreviewTags([]);
+                setData('asset_tag', '');
+                setError('asset_tag', 'Unable to load the asset tag preview. Please try again.');
+            });
         return () => { cancelled = true; };
     }, [isModalOpen, isEditMode, data.branch, qtyNumber]);
 
@@ -837,13 +871,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const openImportModal = () => { setImportFile(null); setImportError(''); setImportFallbackBranch(''); setIsImportModalOpen(true); };
     const closeImportModal = () => { setIsImportModalOpen(false); setImportFile(null); setImportError(''); setImportFallbackBranch(''); setIsUploading(false); };
 
-    const loadSavedImports = async () => {
+    const loadSavedImports = async (page = savedImportsPage) => {
+        const requestedPage = Math.max(1, Number(page) || 1);
         setSavedImportsLoading(true);
         try {
-            const response = await fetch(route('admin.assets.import-batches'), { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+            const response = await fetch(`${route('admin.assets.import-batches')}?page=${requestedPage}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
             if (!response.ok) throw new Error('Unable to load saved imports.');
             const payload = await response.json();
             setSavedImports(Array.isArray(payload?.data) ? payload.data : []);
+            setSavedImportsPage(Number(payload?.current_page) || requestedPage);
+            setSavedImportsLastPage(Math.max(1, Number(payload?.last_page) || 1));
+            setSavedImportsTotal(Number(payload?.total) || 0);
         } catch (error) {
             setAlertDialog({ isOpen: true, title: 'Saved Imports', message: error.message, type: 'error' });
         } finally {
@@ -853,23 +891,35 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
     const openSavedImports = () => {
         setIsSavedImportsOpen(true);
-        loadSavedImports();
+        loadSavedImports(1);
     };
 
-    const requestImportReversal = (batch) => {
-        triggerConfirm(
-            'Reverse Import Batch',
-            `Reverse ${batch.original_filename}? New assets from this batch will be removed and previous asset details will be restored. This cannot be undone.`,
-            () => router.post(route('admin.assets.import-batches.reverse', batch.id), {}, {
-                preserveScroll: true,
-                onSuccess: () => {
-                    loadSavedImports();
-                    setAlertDialog({ isOpen: true, title: 'Import Reversed', message: 'The import batch was reversed successfully.', type: 'success' });
-                },
-                onError: errors => setAlertDialog({ isOpen: true, title: 'Reversal Blocked', message: errors?.message || errors?.batch || 'The batch could not be reversed because an affected asset changed.', type: 'error' }),
-            }),
-            'danger'
-        );
+    const requestImportDelete = (batch) => {
+        setImportDeleteConfirmation({ stage: 1, batch });
+    };
+
+    const closeImportDeleteConfirmation = () => {
+        if (!isReversingImport) setImportDeleteConfirmation({ stage: 0, batch: null });
+    };
+
+    const confirmImportDelete = () => {
+        const batch = importDeleteConfirmation.batch;
+        if (!batch || isReversingImport) return;
+
+        router.post(route('admin.assets.import-batches.reverse', batch.id), {}, {
+            preserveScroll: true,
+            onStart: () => setIsReversingImport(true),
+            onSuccess: () => {
+                closeImportDeleteConfirmation();
+                loadSavedImports(savedImportsPage);
+                setAlertDialog({ isOpen: true, title: 'Import Changes Deleted', message: 'Assets created by this import were removed and updated assets were restored. The workbook was archived to OneDrive and remains available in Saved Imports.', type: 'success' });
+            },
+            onError: errors => {
+                closeImportDeleteConfirmation();
+                setAlertDialog({ isOpen: true, title: 'Delete Blocked', message: errors?.message || errors?.batch || 'The import could not be undone because an affected asset changed.', type: 'error' });
+            },
+            onFinish: () => setIsReversingImport(false),
+        });
     };
 
     const handleImportSubmit = (e) => {
@@ -890,10 +940,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
             router.post(route('admin.assets.import-workbook'), formData, {
                 forceFormData: true, preserveScroll: true,
-                onSuccess: () => {
+                onSuccess: (page) => {
                     clearTimeout(uploadTimeout);
                     closeImportModal();
-                    setAlertDialog({ isOpen: true, title: 'Success', message: 'Your assets have been successfully imported!', type: 'success' });
+                    setAlertDialog({ isOpen: true, title: 'Import Complete', message: page?.props?.flash?.success || 'Your assets have been successfully imported!', type: 'success' });
                 },
                 onError: (err) => { clearTimeout(uploadTimeout); setImportError(err.file || "Import failed."); setIsUploading(false); },
                 onFinish: () => { clearTimeout(uploadTimeout); setIsUploading(false); }
@@ -1032,7 +1082,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         link.setAttribute("download", `Filtered_Assets_Export_${new Date().toISOString().split('T')[0]}.csv`);
         document.body.appendChild(link); link.click(); document.body.removeChild(link);
 
-        if (isSuperAdmin) {
+        if (canManageAssets) {
             try {
                 router.post(route('admin.assets.log-export'), {}, { preserveScroll: true, preserveState: true });
             } catch (e) { console.log('Export logged locally'); }
@@ -1060,11 +1110,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         <SidebarLayout 
             activeModule="Assets" 
             sidebarLinks={assetLinks} 
-            onTriggerAddModal={canManageAssets ? openAddModal : null} 
             header={
                 <div className="flex flex-col 2xl:flex-row justify-between items-start 2xl:items-center w-full gap-4">
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                        {isSuperAdmin ? 'Asset Management' : 'My Accountability'} 
+                        {canManageAssets ? 'Asset Management' : 'My Accountability'}
                         {!canManageAssets && <span className="text-xs ml-2 bg-indigo-100 text-indigo-800 px-2 py-1 rounded-full uppercase tracking-wider">{userDepartment || 'Department'} View</span>}
                     </h2>
                     
@@ -1090,7 +1139,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 </div>
             }
         >
-            <Head title={isSuperAdmin ? "Asset Management" : "My Accountability"} />
+            <Head title={canManageAssets ? "Asset Management" : "My Accountability"} />
             <div className="pt-2 pb-6 sm:pb-12">
                 <div className="max-w-[100rem] mx-auto sm:px-6 lg:px-8">
 
@@ -1310,6 +1359,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                             asset?.condition === 'Defective' ? 'bg-orange-50 text-orange-700 border-orange-200' :
                                                             asset?.condition === 'For checking' ? 'bg-blue-50 text-blue-700 border-blue-200' :
                                                             asset?.condition === 'Missing' ? 'bg-gray-100 text-gray-700 border-gray-300' :
+                                                            asset?.condition === 'Obsolete' ? 'bg-gray-200 text-gray-800 border-gray-400' :
                                                             'bg-yellow-50 text-yellow-700 border-yellow-200'
                                                         }`}>
                                                             {asset?.condition || 'Unknown'}
@@ -1452,7 +1502,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-x-8 gap-y-6">
                         <div className="space-y-4">
                             <h3 className="text-xs font-black text-indigo-500 uppercase tracking-widest border-b border-indigo-100 pb-2">Basic Info</h3>
-                            <div><InputLabel value="Asset Name" /><TextInput className="w-full mt-1 text-sm font-bold" value={data.name || ''} onChange={e => setData('name', e.target.value)} required /></div>
+                            <div><InputLabel value="Asset Name *" /><TextInput className="w-full mt-1 text-sm font-bold" value={data.name || ''} onChange={e => setData('name', e.target.value)} required /></div>
                             <div>
                                 <InputLabel value="Asset Tag" />
                                 {isMulti ? (
@@ -1462,6 +1512,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 ) : (
                                     <TextInput className="w-full mt-1 text-sm font-mono font-bold bg-gray-100 text-gray-500 cursor-not-allowed" value={data.asset_tag || ''} readOnly tabIndex={-1} placeholder={!isEditMode && !data.branch ? 'Choose a branch to generate a tag' : ''} />
                                 )}
+                                {errors.asset_tag && <InputError message={errors.asset_tag} className="mt-1" />}
                                 <p className="mt-1 text-xs text-gray-500">
                                     {isEditMode
                                         ? 'Asset tags are assigned automatically and cannot be changed.'
@@ -1493,12 +1544,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             
                             <div><InputLabel value="Classification" /><TextInput className="w-full mt-1 text-sm font-bold" value={data.classification || ''} onChange={e => setData('classification', e.target.value)} placeholder="e.g. Laptop, Chair" /></div>
                             <div>
-                                <InputLabel value="Condition" />
-                                <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={unitValue('condition', 'Good') || 'Good'} onChange={e => setUnitValue('condition', e.target.value)}>
+                                <InputLabel value="Condition *" />
+                                <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={unitValue('condition', 'Good') || 'Good'} onChange={e => setUnitValue('condition', e.target.value)}>
                                     <option value="Good">Good</option>
                                     <option value="Broken">Broken</option>
                                     <option value="For Repair">For Repair</option><option value="Defective">Defective</option><option value="For checking">For checking</option>
-                                    <option value="Missing">Missing</option>
+                                    <option value="Missing">Missing</option><option value="Obsolete">Obsolete</option>
                                 </select>
                             </div>
                         </div>
@@ -1511,8 +1562,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <div><InputLabel value="Color" /><TextInput className="w-full mt-1 text-sm font-bold" value={unitValue('color')} onChange={e => setUnitValue('color', e.target.value)} /></div>
                             <div><InputLabel value="Remarks" /><textarea rows={3} maxLength={1000} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm" value={unitValue('remarks')} onChange={e => setUnitValue('remarks', e.target.value)} placeholder="Optional notes about this asset" />{errors?.remarks && <p className="mt-1 text-xs font-bold text-red-600">{errors.remarks}</p>}</div>
                             <div>
-                                <InputLabel value="Asset Status" />
-                                <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.asset_status || 'New'} onChange={e => setData('asset_status', e.target.value)}>
+                                <InputLabel value="Asset Status *" />
+                                <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.asset_status || 'New'} onChange={e => setData('asset_status', e.target.value)}>
                                     <option value="New">New</option>
                                     <option value="Assigned">Assigned</option>
                                     <option value="In Storage">In Storage</option>
@@ -1527,7 +1578,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                         <div className="space-y-4">
                             <h3 className="text-xs font-black text-amber-500 uppercase tracking-widest border-b border-amber-100 pb-2">Location & Records</h3>
-                            <div className="relative">
+                            {isEditMode && <div className="relative">
                                 <InputLabel value="Assigned Personnel" />
                                 <div className="relative mt-1">
                                     <input
@@ -1559,11 +1610,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         </ul>
                                     </div>
                                 )}
-                            </div>
+                            </div>}
 
                             <div>
-                                <InputLabel value="Branch" />
-                                <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => setData('branch', e.target.value)}>
+                                <InputLabel value={isEditMode ? 'Branch' : 'Branch *'} />
+                                <select required={!isEditMode} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => setData('branch', e.target.value)}>
                                     <option value="">Select Branch</option>
                                     {safeBranches.map((b, idx) => { if(!b) return null; const bn = typeof b === 'object' ? (b.name || '') : String(b); return bn ? <option key={idx} value={bn}>{bn}</option> : null; })}
                                 </select>
@@ -1573,9 +1624,23 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <InputLabel value="Department" />
                                 <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.department || ''} onChange={e => setData('department', e.target.value)}>
                                     <option value="">Select Department</option>
-                                    {allDepartments.map((dept, idx) => <option key={idx} value={dept}>{dept}</option>)}
+                                    {assetDepartments.map((dept, idx) => <option key={idx} value={dept}>{dept}</option>)}
                                 </select>
                             </div>
+                            {!isEditMode && (
+                                <AssetsAddAccountabilityFields
+                                    users={safeUsers}
+                                    leaderUserIds={leaderUserIds}
+                                    branch={data.branch}
+                                    department={data.department}
+                                    accountabilityType={data.accountability_type}
+                                    userId={data.user_id}
+                                    userIds={data.user_ids}
+                                    teamLeaderId={data.team_leader_id}
+                                    errors={errors}
+                                    onChange={changes => setData(current => ({ ...current, ...changes }))}
+                                />
+                            )}
 
                             <div>
                                 <InputLabel value="Area" className="font-black text-xs" />
@@ -1614,21 +1679,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + ' (Optional)' : 'Asset Image (Optional)'} className="mb-2" />
                         <div className="flex flex-col sm:flex-row gap-6 items-start">
                             <div className="w-full sm:w-1/3">
-                                <input 
-                                    type="file" accept="image/*" capture="environment"
-                                    onChange={e => {
-                                        const file = e.target.files[0];
+                                <AssetImageSourceButtons onSelect={file => {
+                                        clearErrors('image', `units.${unitIndex}.image`);
                                         if (isMulti) {
                                             setUnitValue('image', file || null);
                                             setUnitPreviews(previews => ({ ...previews, [unitIndex]: file ? URL.createObjectURL(file) : null }));
                                             return;
                                         }
                                         setData('image', file);
-                                        if (file) setImagePreview(URL.createObjectURL(file));
-                                    }}
-                                    className="w-full block text-xs text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-xs file:font-black file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer border border-gray-200 rounded" 
-                                />
-                                <p className="mt-1 text-xs text-gray-500">On a phone, this opens the camera and requests permission when required. Existing image upload remains available.</p>
+                                        setImagePreview(file ? URL.createObjectURL(file) : null);
+                                    }} />
+                                <p className="mt-1 text-xs text-gray-500">Choose an existing image or take a picture. For multiple assets, each photo is saved with the selected tag.</p>
                                 {errors.image && <InputError message={errors.image} className="mt-2" />}
                             </div>
                             <div className="w-full sm:w-2/3">
@@ -1673,6 +1734,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     viewingAsset?.condition === 'Defective' ? 'bg-orange-50 text-orange-700 border-orange-200' :
                                     viewingAsset?.condition === 'For checking' ? 'bg-blue-50 text-blue-700 border-blue-200' :
                                     viewingAsset?.condition === 'Missing' ? 'bg-gray-100 text-gray-700 border-gray-300' :
+                                    viewingAsset?.condition === 'Obsolete' ? 'bg-gray-200 text-gray-800 border-gray-400' :
                                     'bg-yellow-50 text-yellow-700 border-yellow-200'
                                 }`}>
                                     {viewingAsset?.condition || 'Unknown'}
@@ -1785,7 +1847,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             </div>
                         </div>
 
-                        <div className="mt-8 flex justify-end">
+                        <div className="mt-8 flex justify-end gap-3">
+                            {viewingAsset?.image_path && (
+                                <a
+                                    href={route('admin.assets.sticker', viewingAsset.id)}
+                                    className="inline-flex items-center rounded-md border border-indigo-600 bg-indigo-600 px-4 py-2 text-xs font-black uppercase tracking-widest text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+                                >
+                                    Download Sticker PDF
+                                </a>
+                            )}
                             <PrimaryButton type="button" onClick={closeViewModal} className="font-black tracking-widest uppercase text-xs">Close</PrimaryButton>
                         </div>
                     </div>
@@ -2083,9 +2153,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     <div className="flex items-center justify-between border-b pb-4">
                         <div>
                             <h2 className="text-xl font-black text-gray-900 uppercase tracking-wider">Saved Imports</h2>
-                            <p className="mt-1 text-sm text-gray-500">Download original workbooks or request a protected batch reversal.</p>
+                            <p className="mt-1 text-sm text-gray-500">Download original workbooks or remove the asset changes made by an import. The workbook is kept.</p>
                         </div>
-                        <SecondaryButton type="button" onClick={loadSavedImports} disabled={savedImportsLoading}>Refresh</SecondaryButton>
+                        <SecondaryButton type="button" onClick={() => loadSavedImports(savedImportsPage)} disabled={savedImportsLoading}>Refresh</SecondaryButton>
                     </div>
                     {savedImportsLoading ? (
                         <div className="py-12 text-center text-sm font-bold text-gray-500">Loading import history...</div>
@@ -2104,14 +2174,57 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                             <td className="px-3 py-3 text-gray-700">{batch.uploader?.name || 'System'}</td>
                                             <td className="px-3 py-3 text-xs text-gray-700">{batch.created_count || 0} created · {batch.updated_count || 0} updated</td>
                                             <td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-black uppercase ${batch.status === 'reversed' ? 'bg-gray-100 text-gray-600' : batch.status === 'failed' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>{batch.status}</span></td>
-                                            <td className="px-3 py-3"><div className="flex flex-wrap gap-2"><a href={route('admin.assets.import-batches.download', batch.id)} className="text-xs font-black text-indigo-700 hover:underline">Download</a>{batch.status === 'completed' && <button type="button" onClick={() => requestImportReversal(batch)} className="text-xs font-black text-red-700 hover:underline">Request Reversal</button>}</div></td>
+                                            <td className="px-3 py-3"><div className="flex flex-wrap gap-2"><a href={route('admin.assets.import-batches.download', batch.id)} className="text-xs font-black text-indigo-700 hover:underline">Download</a>{batch.status === 'completed' && <button type="button" onClick={() => requestImportDelete(batch)} className="text-xs font-black text-red-700 hover:underline">Delete</button>}</div></td>
                                         </tr>
                                     ))}
                                 </tbody>
                             </table>
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+                                <p className="text-xs text-gray-500">
+                                    Showing {(savedImportsPage - 1) * 10 + 1}–{Math.min(savedImportsPage * 10, savedImportsTotal)} of {savedImportsTotal} workbook(s)
+                                </p>
+                                {savedImportsLastPage > 1 && (
+                                    <div className="flex items-center gap-2">
+                                        <SecondaryButton type="button" onClick={() => loadSavedImports(savedImportsPage - 1)} disabled={savedImportsLoading || savedImportsPage <= 1}>Previous</SecondaryButton>
+                                        <span className="text-xs font-bold text-gray-600">Page {savedImportsPage} of {savedImportsLastPage}</span>
+                                        <SecondaryButton type="button" onClick={() => loadSavedImports(savedImportsPage + 1)} disabled={savedImportsLoading || savedImportsPage >= savedImportsLastPage}>Next</SecondaryButton>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     )}
                     <div className="mt-6 flex justify-end border-t pt-4"><PrimaryButton type="button" onClick={() => setIsSavedImportsOpen(false)}>Close</PrimaryButton></div>
+                </div>
+            </Modal>
+
+            <Modal show={importDeleteConfirmation.stage === 1} onClose={closeImportDeleteConfirmation} maxWidth="sm">
+                <div className="p-6">
+                    <h2 className="text-lg font-black text-gray-900 uppercase tracking-wider">Delete Imported Asset Changes?</h2>
+                    <p className="mt-2 text-sm text-gray-600">
+                        This will remove assets created by <span className="font-bold">{importDeleteConfirmation.batch?.original_filename}</span> and restore assets it updated. The workbook will be archived to OneDrive and remain available for download in Saved Imports. Continue to the final confirmation?
+                    </p>
+                    <div className="mt-6 flex justify-end gap-3">
+                        <SecondaryButton type="button" onClick={closeImportDeleteConfirmation}>Cancel</SecondaryButton>
+                        <button type="button" onClick={() => setImportDeleteConfirmation(previous => ({ ...previous, stage: 2 }))} className="inline-flex items-center rounded-md border border-transparent bg-red-600 px-4 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-red-500">
+                            Continue
+                        </button>
+                    </div>
+                </div>
+            </Modal>
+
+            <Modal show={importDeleteConfirmation.stage === 2} onClose={closeImportDeleteConfirmation} maxWidth="sm">
+                <div className="p-6">
+                    <h2 className="text-lg font-black text-gray-900 uppercase tracking-wider">Confirm Delete</h2>
+                    <p className="mt-2 text-sm text-gray-600">
+                        Confirm again: undo the asset changes from <span className="font-bold">{importDeleteConfirmation.batch?.original_filename}</span>. Newly created assets will be removed, updated assets restored, and the workbook archived to OneDrive while remaining available for download in Saved Imports. This cannot be undone.
+                    </p>
+                    <div className="mt-6 flex justify-end gap-3">
+                        <SecondaryButton type="button" onClick={closeImportDeleteConfirmation} disabled={isReversingImport}>Cancel</SecondaryButton>
+                        <SecondaryButton type="button" onClick={() => setImportDeleteConfirmation(previous => ({ ...previous, stage: 1 }))} disabled={isReversingImport}>Back</SecondaryButton>
+                        <button type="button" onClick={confirmImportDelete} disabled={isReversingImport} className="inline-flex items-center rounded-md border border-transparent bg-red-600 px-4 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-red-500 disabled:cursor-wait disabled:opacity-50">
+                            {isReversingImport ? 'Deleting…' : 'Confirm Delete'}
+                        </button>
+                    </div>
                 </div>
             </Modal>
 

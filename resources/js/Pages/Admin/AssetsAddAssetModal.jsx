@@ -4,48 +4,92 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import SelectInput from '@/Components/SelectInput';
+import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 
-export default function AddAssetModal({ show, onClose, suppliers, departments, branches, onSubmit }) {
+const optionName = option => typeof option === 'object' ? option?.name : option;
+
+const initialFormData = branch => ({
+    name: '',
+    asset_tag: '',
+    category: '',
+    classification: '',
+    department: '',
+    branch,
+    area: '',
+    assigned_personnel: '',
+    user_id: '',
+    user_ids: [],
+    team_leader_id: '',
+    accountability_type: 'personal',
+    purchase_date: '',
+    supplier_id: '',
+    warranty_expiration: '',
+    condition: 'Good',
+    unit_value: '',
+    qty: 1,
+    asset_status: 'New',
+    model_no: '',
+    serial_no: '',
+    color: '',
+    remarks: '',
+    image: null,
+});
+
+export default function AddAssetModal({ show, onClose, suppliers = [], departments = [], branches = [], users = [], leaderUserIds = [], onSubmit }) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [imagePreview, setImagePreview] = useState('');
-    const form = useForm({
-        name: '',
-        asset_tag: '',
-        category: '',
-        classification: '',
-        department: '',
-        branch: 'Makati',
-        area: '',
-        assigned_personnel: '',
-        purchase_date: '',
-        supplier_id: '',
-        warranty_expiration: '',
-        condition: 'Good',
-        unit_value: '',
-        qty: 1,
-        asset_status: 'New',
-        model_no: '',
-        serial_no: '',
-        color: '',
-        remarks: '',
-        image: null,
-    });
+    const branchOptions = [...new Set((Array.isArray(branches) ? branches : []).map(optionName).filter(Boolean))];
+    if (!branchOptions.length) branchOptions.push('Greenhills', 'Makati', 'Alabang');
+    const departmentOptions = [...new Set((Array.isArray(departments) ? departments : []).map(optionName).filter(Boolean))];
+    const defaultBranch = branchOptions.find(branch => String(branch).toLowerCase() === 'makati') || branchOptions[0] || '';
+    const form = useForm(initialFormData(defaultBranch));
 
     useEffect(() => {
         if (!show) return undefined;
-        if (!form.data.branch) { form.setData('asset_tag', ''); return undefined; }
+        form.setData(initialFormData(defaultBranch));
+        form.clearErrors();
+        setImagePreview('');
+        setIsSubmitting(false);
+    }, [show, defaultBranch]);
+
+    useEffect(() => {
+        if (!show) return undefined;
+        if (!form.data.branch) {
+            form.setData('asset_tag', '');
+            form.clearErrors('asset_tag');
+            return undefined;
+        }
+
         let cancelled = false;
+        form.clearErrors('asset_tag');
         fetch(route('admin.assets.next-tag', { branch: form.data.branch, count: Math.min(50, Math.max(1, parseInt(form.data.qty, 10) || 1)) }), { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
-            .then(response => (response.ok ? response.json() : { tag: null }))
+            .then(response => {
+                if (!response.ok) throw new Error('Unable to load the asset tag preview.');
+                return response.json();
+            })
             .then(result => {
                 if (cancelled) return;
-                const tags = result.tags || [];
+                const tags = Array.isArray(result.tags) ? result.tags : [];
                 form.setData('asset_tag', tags.length > 1 ? tags[0] + ' to ' + tags[tags.length - 1] : (tags[0] || ''));
+                if (!tags.length) form.setError('asset_tag', 'A tag could not be generated for this branch.');
             })
-            .catch(() => {});
+            .catch(error => {
+                if (cancelled) return;
+                console.error('Unable to load the asset tag preview.', error);
+                form.setData('asset_tag', '');
+                form.setError('asset_tag', 'Unable to load the asset tag preview. Please try again.');
+            });
         return () => { cancelled = true; };
     }, [show, form.data.branch, form.data.qty]);
+
+    const handleClose = () => {
+        form.setData(initialFormData(defaultBranch));
+        form.clearErrors();
+        setImagePreview('');
+        setIsSubmitting(false);
+        onClose?.();
+    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
@@ -55,9 +99,8 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
             preserveScroll: true,
             onSuccess: () => {
                 setIsSubmitting(false);
-                form.reset();
                 onSubmit?.();
-                onClose();
+                handleClose();
             },
             onError: (errors) => {
                 setIsSubmitting(false);
@@ -67,12 +110,12 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
     };
 
     return (
-        <Modal show={show} onClose={onClose} maxWidth="xl">
+        <Modal show={show} onClose={handleClose} maxWidth="xl">
             <form onSubmit={handleSubmit}>
                 <div className="p-6">
                     <div className="flex justify-between items-center mb-4">
                         <h2 className="text-xl font-bold text-gray-900">Add New Asset</h2>
-                        <SecondaryButton onClick={onClose}>Close</SecondaryButton>
+                        <SecondaryButton type="button" onClick={handleClose}>Close</SecondaryButton>
                     </div>
                     {Object.keys(form.errors).length > 0 && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{Object.values(form.errors).join(' ')}</div>}
 
@@ -80,7 +123,7 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Asset Name *</label>
-                                <TextInput value={form.data.name} onChange={e => form.setData('name', e.target.value)} className="mt-1 w-full" />
+                                <TextInput value={form.data.name} onChange={e => form.setData('name', e.target.value)} className="mt-1 w-full" required />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Asset Tag</label>
@@ -103,19 +146,34 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Department</label>
-                                <TextInput value={form.data.department} onChange={e => form.setData('department', e.target.value)} className="mt-1 w-full" />
+                                <select value={form.data.department} onChange={e => form.setData('department', e.target.value)} className="mt-1 w-full rounded-md border-gray-300">
+                                    <option value="">Select department</option>
+                                    {departmentOptions.map(department => <option key={department} value={department}>{department}</option>)}
+                                </select>
                             </div>
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Branch</label>
-                                <TextInput value={form.data.branch} onChange={e => form.setData('branch', e.target.value)} className="mt-1 w-full" list="asset-branch-options" placeholder="Greenhills, Makati or Alabang" />
-                                <datalist id="asset-branch-options"><option value="Greenhills" /><option value="Makati" /><option value="Alabang" /></datalist>
+                                <label className="block text-sm font-medium text-gray-700">Branch *</label>
+                                <select required value={form.data.branch} onChange={e => form.setData('branch', e.target.value)} className="mt-1 w-full rounded-md border-gray-300">
+                                    <option value="">Select branch</option>
+                                    {branchOptions.map(branch => <option key={branch} value={branch}>{branch}</option>)}
+                                </select>
                             </div>
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700">Assigned Personnel</label>
-                                <TextInput value={form.data.assigned_personnel} onChange={e => form.setData('assigned_personnel', e.target.value)} className="mt-1 w-full" />
+                            <div className="md:col-span-2">
+                                <AssetsAddAccountabilityFields
+                                    users={users}
+                                    leaderUserIds={leaderUserIds}
+                                    branch={form.data.branch}
+                                    department={form.data.department}
+                                    accountabilityType={form.data.accountability_type}
+                                    userId={form.data.user_id}
+                                    userIds={form.data.user_ids}
+                                    teamLeaderId={form.data.team_leader_id}
+                                    errors={form.errors}
+                                    onChange={changes => form.setData(current => ({ ...current, ...changes }))}
+                                />
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Area</label>
@@ -151,6 +209,7 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Condition *</label>
                                 <select
+                                    required
                                     value={form.data.condition}
                                     onChange={e => form.setData('condition', e.target.value)}
                                     className="mt-1 w-full rounded-md border-gray-300"
@@ -158,15 +217,16 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                                     <option value="Excellent">Excellent</option>
                                     <option value="Good">Good</option>
                                     <option value="Fair">Fair</option>
-                                    <option value="Poor">Poor</option><option value="Defective">Defective</option><option value="For checking">For checking</option>
+                                    <option value="Poor">Poor</option><option value="Defective">Defective</option><option value="For checking">For checking</option><option value="Obsolete">Obsolete</option>
                                 </select>
                             </div>
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700">Status</label>
+                                <label className="block text-sm font-medium text-gray-700">Asset Status *</label>
                                 <select
+                                    required
                                     value={form.data.asset_status}
                                     onChange={e => form.setData('asset_status', e.target.value)}
                                     className="mt-1 w-full rounded-md border-gray-300"
@@ -225,14 +285,20 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
 
                         <div>
                             <label className="block text-sm font-medium text-gray-700">Asset Photo (optional)</label>
-                            <label className="mt-1 flex cursor-pointer items-center justify-between rounded-lg border-2 border-dashed border-indigo-200 bg-indigo-50 px-4 py-3 hover:bg-indigo-100"><span className="text-sm font-black text-indigo-800">Choose photo or open camera</span><span className="rounded-md bg-indigo-600 px-3 py-2 text-xs font-black text-white">Choose file</span><input type="file" accept="image/*" capture="environment" onChange={e => { const file = e.target.files[0]; form.setData('image', file); setImagePreview(file ? URL.createObjectURL(file) : ''); }} className="sr-only" /></label>
+                            <div className="mt-2">
+                                <AssetImageSourceButtons onSelect={file => {
+                                    form.setData('image', file);
+                                    form.clearErrors('image');
+                                    setImagePreview(file ? URL.createObjectURL(file) : '');
+                                }} />
+                            </div>
                             {imagePreview && <img src={imagePreview} alt="New asset preview" className="mt-3 max-h-48 w-full rounded-md object-contain border bg-gray-50 p-2" />}
-                            <p className="mt-1 text-xs text-gray-500">On a phone, this opens the camera when available. Use a JPG, PNG, or WebP image up to 5 MB.</p>
+                            <p className="mt-1 text-xs text-gray-500">Choose an existing image or take a new picture. JPG, PNG, or WebP images up to 5 MB are accepted.</p>
                         </div>
                     </div>
 
                     <div className="mt-6 flex justify-end gap-3">
-                        <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+                        <SecondaryButton type="button" onClick={handleClose}>Cancel</SecondaryButton>
                         <PrimaryButton disabled={isSubmitting || form.processing}>
                             {isSubmitting || form.processing ? 'Saving...' : 'Save Asset'}
                         </PrimaryButton>

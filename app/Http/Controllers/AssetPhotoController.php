@@ -5,12 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Asset;
 use App\Models\AssetPhotoSubmission;
 use App\Models\User;
+use App\Notifications\AssetReviewFeedback;
 use App\Services\OneDriveAssetPhotoService;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
@@ -19,48 +21,16 @@ class AssetPhotoController extends Controller
     public function capture(Request $request)
     {
         abort_unless(AssetAccess::canEnter($request->user()), 403);
-        $user = $request->user();
-        $assets = Asset::select('id', 'name', 'asset_tag', 'image_path')->orderBy('asset_tag')->get();
-        $pendingAssetIds = AssetPhotoSubmission::where('status', 'pending')->pluck('asset_id');
-        $requestedAsset = $assets->firstWhere('id', (int) $request->query('asset_id'));
-        $nextAsset = $requestedAsset && blank($requestedAsset->image_path) && ! $pendingAssetIds->contains($requestedAsset->id)
-            ? $requestedAsset
-            : $assets->first(fn ($asset) => blank($asset->image_path) && ! $pendingAssetIds->contains($asset->id));
 
-        // Entry users see only their own rejected submissions here. Reviewers
-        // can access the broader history from the separate review screen.
-        $rejectedQuery = AssetPhotoSubmission::with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name'])
-            ->where('status', 'rejected');
-        if (! AssetAccess::isFullManager($user)) {
-            $rejectedQuery->where('submitted_by', $user->id);
-        }
-        $rejectedSubmissions = $rejectedQuery->latest()->get();
-        $this->attachDraftAssetData($rejectedSubmissions);
-
-        return Inertia::render('Assets/PhotoCapture', [
-            'assets' => $assets,
-            'nextAssetId' => $nextAsset?->id,
-            'rejectedSubmissions' => $rejectedSubmissions,
-        ]);
+        return redirect()->route('admin.assets.entry', $request->only('asset_id'));
     }
 
     public function index(Request $request)
     {
         $user = $request->user();
-        abort_unless(AssetAccess::canReviewPhotos($user), 403);
+        abort_unless(AssetAccess::canViewPhotoReview($user), 403);
 
-        // Rejected history visibility: IT interns + full-access see all; others see only own
-        $rejectedQuery = AssetPhotoSubmission::with(['asset:id,name,asset_tag,branch,department,category', 'submitter:id,name', 'reviewer:id,name'])
-            ->where('status', 'rejected');
-        if (! AssetAccess::isItIntern($user) && ! AssetAccess::isFullManager($user)) {
-            $rejectedQuery->where('submitted_by', $user->id);
-        }
-
-        return Inertia::render('Assets/PhotoReview', [
-            'pendingCount' => AssetPhotoSubmission::where('status', 'pending')->count(),
-            'pendingSubmissions' => $this->reviewQueue(),
-            'rejectedSubmissions' => $rejectedQuery->latest()->paginate(25),
-        ]);
+        return redirect()->route('admin.assets.approvals.index', ['tab' => 'photos']);
     }
 
     public function submit(Request $request)
@@ -87,9 +57,15 @@ class AssetPhotoController extends Controller
         $user = $request->user();
         abort_unless(AssetAccess::canReviewPhotos($user), 403);
 
-        $data = $request->validate(['decision' => ['required', 'in:approved,rejected'], 'reason' => ['nullable', 'string', 'max:1000']]);
+        $data = $request->validate([
+            'decision' => ['required', 'in:approved,rejected'],
+            'reason' => ['required_if:decision,rejected', 'nullable', 'string', 'max:1000'],
+        ]);
         abort_if($submission->status !== 'pending', 422, 'Only pending photos can be reviewed.');
-        $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id);
+        $delegation = AssetAccess::isItSupervisor($user) || AssetAccess::isFullManager($user)
+            ? null
+            : AssetAccess::activeAssetDelegation($user);
+        $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, $delegation?->supervisor_id);
         if ($error) {
             return back()->withErrors(['photo' => $error]);
         }
@@ -108,14 +84,17 @@ class AssetPhotoController extends Controller
             'ids' => ['required', 'array', 'min:1'],
             'ids.*' => ['integer', 'exists:asset_photo_submissions,id'],
             'decision' => ['required', 'in:approved,rejected'],
-            'reason' => ['nullable', 'string', 'max:1000'],
+            'reason' => ['required_if:decision,rejected', 'nullable', 'string', 'max:1000'],
         ]);
 
         $processed = 0;
         $failed = [];
+        $delegation = AssetAccess::isItSupervisor($user) || AssetAccess::isFullManager($user)
+            ? null
+            : AssetAccess::activeAssetDelegation($user);
         $submissions = AssetPhotoSubmission::whereIn('id', $data['ids'])->where('status', 'pending')->get();
         foreach ($submissions as $submission) {
-            $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id);
+            $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, $delegation?->supervisor_id);
             if ($error) {
                 $failed[] = ($submission->asset?->asset_tag ?? $submission->asset_data['asset_tag'] ?? 'Submission '.$submission->id).': '.$error;
             } else {
@@ -130,11 +109,10 @@ class AssetPhotoController extends Controller
         return back()->with('success', "{$processed} photo(s) {$data['decision']} successfully.");
     }
 
-    private function applyDecision(AssetPhotoSubmission $submission, string $decision, ?string $reason, int $reviewerId): ?string
+    private function applyDecision(AssetPhotoSubmission $submission, string $decision, ?string $reason, int $reviewerId, ?int $reviewedOnBehalfOfId = null): ?string
     {
         if ($decision === 'rejected') {
-            // Rejected originals are not needed for history; retain only the
-            // submission metadata and optional reviewer message in the DB.
+            // Rejected originals are not needed for history; retain metadata and reviewer feedback.
             if (filled($submission->temporary_path) && Storage::disk('local')->exists($submission->temporary_path)) {
                 if (! Storage::disk('local')->delete($submission->temporary_path)) {
                     return 'The rejected photo could not be deleted from temporary storage. It remains pending; please retry.';
@@ -145,9 +123,17 @@ class AssetPhotoController extends Controller
                 'status' => 'rejected',
                 'rejection_reason' => $reason,
                 'reviewed_by' => $reviewerId,
+                'reviewed_on_behalf_of_id' => $reviewedOnBehalfOfId,
                 'reviewed_at' => now(),
                 'temporary_path' => '',
             ]);
+            $submission->loadMissing(['asset', 'submitter']);
+            $assetTag = $submission->asset?->asset_tag ?? data_get($submission->asset_data, 'asset_tag');
+            $submission->submitter?->notify(new AssetReviewFeedback(
+                'Your asset photo submission was rejected.',
+                ($assetTag ? $assetTag.': ' : '').$reason,
+                route('admin.assets.entry')
+            ));
 
             return null;
         }
@@ -169,7 +155,7 @@ class AssetPhotoController extends Controller
                 : null;
             $oldItemId = $oldSubmission?->onedrive_item_id;
 
-            DB::transaction(function () use ($submission, $contents, $mimeType, $extension, $reviewerId, &$uploaded, &$oldImagePath) {
+            DB::transaction(function () use ($submission, $contents, $mimeType, $extension, $reviewerId, $reviewedOnBehalfOfId, &$uploaded, &$oldImagePath) {
                 $locked = AssetPhotoSubmission::whereKey($submission->id)->lockForUpdate()->first();
                 if (! $locked || $locked->status !== 'pending') {
                     throw new \RuntimeException('This photo submission has already been reviewed.');
@@ -177,9 +163,35 @@ class AssetPhotoController extends Controller
 
                 if ($locked->submission_type === 'new_asset') {
                     $asset = new Asset;
-                    $asset->fill($locked->asset_data ?? []);
+                    $assetData = $locked->asset_data ?? [];
+                    $accountability = $assetData['_accountability'] ?? null;
+                    unset($assetData['_accountability']);
+                    $asset->fill($assetData);
                     $this->applyDerivedAssetFields($asset);
                     $asset->save();
+
+                    $accountabilityType = $accountability['type'] ?? $asset->accountability_type ?? 'personal';
+                    $accountableIds = array_values(array_unique(array_map(
+                        'intval',
+                        $accountability['user_ids'] ?? array_filter([$asset->user_id])
+                    )));
+                    if ($accountabilityType === 'personal') {
+                        $accountableIds = array_slice($accountableIds, 0, 1);
+                    }
+                    $teamLeaderId = isset($accountability['team_leader_id'])
+                        ? (int) $accountability['team_leader_id']
+                        : null;
+                    $pivotData = array_fill_keys($accountableIds, [
+                        'is_team_leader' => false,
+                        'accountability_type' => $accountabilityType,
+                    ]);
+                    if ($accountabilityType === 'shared') {
+                        if (!$teamLeaderId || !in_array($teamLeaderId, $accountableIds, true)) {
+                            throw new \RuntimeException('The pending asset is missing a valid shared-accountability team leader.');
+                        }
+                        $pivotData[$teamLeaderId]['is_team_leader'] = true;
+                    }
+                    $asset->accountableUsers()->sync($pivotData);
                 } else {
                     $asset = Asset::lockForUpdate()->find($locked->asset_id);
                     if (! $asset) {
@@ -215,6 +227,7 @@ class AssetPhotoController extends Controller
                     'asset_id' => $asset->id,
                     'status' => 'approved',
                     'reviewed_by' => $reviewerId,
+                    'reviewed_on_behalf_of_id' => $reviewedOnBehalfOfId,
                     'reviewed_at' => now(),
                     'onedrive_item_id' => $uploaded['item_id'],
                     'onedrive_url' => $uploaded['url'],
@@ -252,20 +265,6 @@ class AssetPhotoController extends Controller
         }
 
         return null;
-    }
-
-    private function reviewQueue()
-    {
-        $page = AssetPhotoSubmission::with(['asset:id,name,asset_tag,branch,department,category', 'submitter:id,name'])
-            ->where('status', 'pending')->latest()->paginate(25);
-
-        $page->getCollection()->each(function (AssetPhotoSubmission $submission) {
-            if (! $submission->asset && $submission->asset_data) {
-                $submission->setRelation('asset', new Asset($submission->asset_data));
-            }
-        });
-
-        return $page;
     }
 
     private function attachDraftAssetData($submissions): void
@@ -357,7 +356,7 @@ class AssetPhotoController extends Controller
     public function preview(Request $request, AssetPhotoSubmission $submission)
     {
         $user = $request->user();
-        abort_unless(AssetAccess::canReviewPhotos($user) || (AssetAccess::canEnter($user) && $submission->submitted_by === $user->id), 403);
+        abort_unless(AssetAccess::canViewPhotoReview($user) || (AssetAccess::canEnter($user) && $submission->submitted_by === $user->id), 403);
         abort_unless($submission->status === 'pending' && filled($submission->temporary_path), 404);
         abort_unless(Storage::disk('local')->exists($submission->temporary_path), 404);
 
@@ -374,14 +373,80 @@ class AssetPhotoController extends Controller
             ->first();
         abort_unless($submission, 404);
 
+        return $this->approvedImageResponse($submission, 'private, max-age=300');
+    }
+
+    public function showPublicAsset(Asset $asset)
+    {
+        abort_if(blank($asset->image_path), 404);
+
+        return Inertia::render('PublicAssetImage', [
+            'asset' => [
+                'name' => $asset->name,
+                'assetTag' => $asset->asset_tag,
+                'branch' => $asset->branch,
+                'location' => $asset->area,
+                'assignedPersonnel' => $asset->assigned_personnel,
+                'imageUrl' => URL::signedRoute('assets.public-image-file', ['asset' => $asset->id]),
+            ],
+        ]);
+    }
+
+    public function showPublicImage(Asset $asset)
+    {
+        return redirect()->to(URL::signedRoute('assets.public-view', ['asset' => $asset->id]));
+    }
+
+    public function showPublicImageFile(Asset $asset)
+    {
+        $submission = $asset->photoSubmissions()
+            ->where('status', 'approved')
+            ->whereNotNull('onedrive_item_id')
+            ->latest('reviewed_at')
+            ->first();
+
+        if ($submission) {
+            return $this->approvedImageResponse($submission, 'public, max-age=300', true);
+        }
+
+        $path = (string) $asset->image_path;
+        abort_if($path === '' || preg_match('/^https?:\/\//i', $path), 404);
+        if (str_starts_with($path, '/storage/')) {
+            $path = substr($path, strlen('/storage/'));
+        } else {
+            abort_if(str_starts_with($path, '/'), 404);
+        }
+        abort_if($path === '' || str_contains($path, '..'), 404);
+        abort_unless(Storage::disk('public')->exists($path), 404);
+
+        $contents = Storage::disk('public')->get($path);
+        $image = @getimagesizefromstring($contents);
+        $contentType = $image['mime'] ?? '';
+        abort_unless(in_array($contentType, ['image/jpeg', 'image/png', 'image/webp'], true), 404);
+
+        return response($contents, 200, [
+            'Content-Type' => $contentType,
+            'Cache-Control' => 'public, max-age=300',
+            'X-Robots-Tag' => 'noindex, nofollow',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    private function approvedImageResponse(AssetPhotoSubmission $submission, string $cacheControl, bool $public = false)
+    {
         $file = app(OneDriveAssetPhotoService::class)->download($submission->onedrive_item_id);
         $contentType = strtolower(trim(explode(';', $file['content_type'])[0]));
         abort_unless(in_array($contentType, ['image/jpeg', 'image/png', 'image/webp'], true), 502, 'OneDrive returned an unsupported asset image.');
 
-        return response($file['contents'], 200, [
+        $headers = [
             'Content-Type' => $contentType,
-            'Cache-Control' => 'private, max-age=300',
+            'Cache-Control' => $cacheControl,
             'X-Content-Type-Options' => 'nosniff',
-        ]);
+        ];
+        if ($public) {
+            $headers['X-Robots-Tag'] = 'noindex, nofollow';
+        }
+
+        return response($file['contents'], 200, $headers);
     }
 }

@@ -775,22 +775,23 @@ export const getAssetLinks = (auth) => {
     const userName = auth?.user?.name?.toLowerCase().trim() || '';
 
     // Define who is allowed
-    const isSuperAdmin = userRole === 'admin' || userRole === 'super admin' || userRole === 'director of corporate services and operations';
-    const fullManagerNames = ['ralph ranie saura', 'reuben mikko s. capuno', 'patrick mimay', 'robert liton', 'donald rey saberon'];
+    const isSuperAdmin = ['admin', 'super admin', 'executive vice president', 'evp', 'director of corporate services and operations'].includes(userRole);
+    const fullManagerNames = ['ralph ranie saura', 'ralph rainie saura', 'reuben mikko s. capuno', 'patrick mimay', 'robert liton', 'donald rey saberon'];
     const isFullManager = isSuperAdmin || fullManagerNames.includes(userName);
     const isAudit = userRole.includes('audit') || userDepartment.includes('audit');
     const isIT = userDepartment === 'it'
         || userDepartment.includes('information technology')
         || userRole.includes('information technology')
         || /(^|\s)it(\s|$)/i.test(`${userRole} ${userPosition}`);
-    const isItIntern = isIT && (userRole.includes('intern') || userRole.includes('trainee') || userPosition.includes('intern') || userPosition.includes('trainee'));
+    const isItSupervisor = isIT && /\b(supervisor|team leader|tl)\b/i.test(`${userRole} ${userPosition}`);
+    const isItAssociateOrIntern = isIT && /\b(associate|member|intern)\b/i.test(`${userRole} ${userPosition}`);
     const canEnterAssets = isFullManager || isIT || ['inventory', 'procurement', 'audit'].some(value => userDepartment.includes(value) || userRole.includes(value));
     const canPrintAssetStickers = isIT || userDepartment.includes('inventory') || userRole.includes('inventory') || userPosition.includes('inventory');
 
     const links = [];
 
     // Both Admin and Audit can see the overview page
-    if (isFullManager || (isIT && !isItIntern)) {
+    if (isFullManager || isIT) {
         links.push({
             label: 'Asset Overview',
             href: route('admin.assets.index'),
@@ -798,34 +799,19 @@ export const getAssetLinks = (auth) => {
         });
     }
 
-    if (isFullManager) {
-        links.push({
-            label: 'Add Asset',
-            href: `${route('admin.assets.entry')}?openAdd=1`,
-            active: false,
-            isAction: true,
-        });
-    } else if (canEnterAssets) {
+    if (canEnterAssets) {
         links.push({
             label: 'Asset Entry',
             href: route('admin.assets.entry'),
-            active: false,
+            active: route().current('admin.assets.entry'),
         });
     }
 
-    if (isIT) {
+    if (isFullManager || isItSupervisor || isItAssociateOrIntern) {
         links.push({
-            label: 'Asset Review',
-            href: route('asset-photo-review.index'),
-            active: route().current('asset-photo-review.*'),
-        });
-    }
-
-    if (canEnterAssets) {
-        links.push({
-            label: 'Asset Photo Capture',
-            href: route('asset-photos.capture'),
-            active: route().current('asset-photos.capture'),
+            label: 'Asset Approvals',
+            href: route('admin.assets.approvals.index'),
+            active: route().current('admin.assets.approvals.*'),
         });
     }
 

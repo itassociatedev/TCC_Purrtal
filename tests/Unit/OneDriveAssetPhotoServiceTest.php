@@ -15,7 +15,8 @@ beforeEach(function () {
         'client_secret' => 'secret-test',
         'user_id' => 'onedrive-owner@example.test',
         'site_id' => null,
-        'folder_path' => 'TCC Purrtal/Asset Photos',
+        'folder_path' => 'Asset management',
+        'removed_masterlist_folder' => 'Removed Masterlists',
         'branch_folders' => ['GH' => 'Greenhills', 'MKT' => 'Makati', 'ALB' => 'Alabang'],
     ]);
 });
@@ -36,7 +37,7 @@ it('uploads to the configured branch folder using the asset tag and submission v
         ->and($result['branch_code'])->toBe('GH');
 
     Http::assertSent(fn ($request) => $request->method() === 'PUT'
-        && str_contains($request->url(), 'Asset%20Photos/Greenhills/GH-00044-91.jpg:/content')
+        && str_contains($request->url(), 'Asset%20management/Greenhills/GH-00044-91.jpg:/content')
         && $request->body() === $imageBytes
         && $request->hasHeader('Content-Type', 'image/jpeg')
         && $request->hasHeader('Authorization', 'Bearer test-token'));
@@ -54,7 +55,36 @@ it('uses the asset tag branch code if the branch name is missing', function () {
 
     expect($result['branch_code'])->toBe('MKT')
         ->and($result['filename'])->toBe('MKT-00045-92.jpg');
-    Http::assertSent(fn ($request) => str_contains($request->url(), 'Asset%20Photos/Makati/MKT-00045-92.jpg:/content'));
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'Asset%20management/Makati/MKT-00045-92.jpg:/content'));
+});
+
+it('archives a masterlist in the removed masterlists folder without altering its contents', function () {
+    Http::fake([
+        'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']),
+        'https://graph.microsoft.com/v1.0/*' => Http::response(['id' => 'drive-item-48', 'webUrl' => 'https://onedrive.example.test/archive']),
+    ]);
+    $workbook = 'saved-workbook-bytes';
+
+    $result = app(OneDriveAssetPhotoService::class)->archiveMasterlist(
+        $workbook,
+        'batch-12-masterlist.xlsx',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+
+    expect($result['item_id'])->toBe('drive-item-48')
+        ->and($result['filename'])->toBe('batch-12-masterlist.xlsx');
+    Http::assertSent(fn ($request) => $request->method() === 'PUT'
+        && str_contains($request->url(), 'Asset%20management/Removed%20Masterlists/batch-12-masterlist.xlsx:/content')
+        && $request->body() === $workbook
+        && $request->hasHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        && $request->hasHeader('Authorization', 'Bearer test-token'));
+});
+
+it('does not archive a masterlist when OneDrive is disabled', function () {
+    config()->set('services.onedrive.enabled', false);
+
+    expect(fn () => app(OneDriveAssetPhotoService::class)->archiveMasterlist('workbook', 'batch-13.xlsx', 'application/octet-stream'))
+        ->toThrow(RuntimeException::class, 'OneDrive is not enabled');
 });
 
 it('refuses to upload an asset whose branch cannot be routed safely', function () {

@@ -52,8 +52,47 @@ class AdminMiddleware
         // Accountability (assets) is not an ACL module; it uses the same asset admin roles as AssetController
         if ($module === 'assets') {
             $routeName = $request->route()?->getName();
-            if (in_array($routeName, ['admin.assets.index', 'admin.assets.entry', 'admin.assets.store'], true)) {
+            if (in_array($routeName, ['admin.assets.approvals.index', 'admin.assets.approvals.files.download'], true)) {
+                return AssetAccess::canViewAssetApprovals($user);
+            }
+            if (in_array($routeName, ['admin.assets.approvals.approve', 'admin.assets.approvals.reject'], true)) {
+                return AssetAccess::canReviewAssetActions($user);
+            }
+            if (in_array($routeName, ['admin.assets.approvals.delegations.store', 'admin.assets.approvals.delegations.revoke'], true)) {
+                return AssetAccess::canManageAssetDelegations($user);
+            }
+            if (in_array($routeName, [
+                'admin.assets.index',
+                'admin.assets.entry',
+                'admin.assets.next-tag',
+                'admin.assets.import-batches',
+                'admin.assets.import-batches.download',
+                'admin.assets.template',
+                'admin.assets.export-excel',
+                'admin.assets.log-template',
+                'admin.assets.log-export',
+                'admin.assets.sticker',
+                'admin.assets.stickers',
+                'admin.assets.stickers.pdf',
+            ], true)) {
                 return AssetAccess::canEnter($user);
+            }
+
+            if (in_array($routeName, [
+                'admin.assets.store',
+                'admin.assets.update',
+                'admin.assets.destroy',
+                'admin.assets.bulk-transfer',
+                'admin.assets.bulk-delete',
+                'admin.assets.unassign',
+                'admin.assets.accountability',
+                'admin.assets.import',
+                'admin.assets.import-workbook',
+                'admin.assets.import-batches.reverse',
+            ], true)) {
+                return AssetAccess::canManageAssets($user)
+                    || AssetAccess::requiresAssetApproval($user)
+                    || ($routeName === 'admin.assets.store' && AssetAccess::canEnter($user));
             }
 
             return AssetAccess::isFullManager($user);

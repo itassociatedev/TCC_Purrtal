@@ -42,7 +42,8 @@ return [
         'client_secret' => env('ONEDRIVE_CLIENT_SECRET'),
         'user_id' => env('ONEDRIVE_USER_ID'),
         'site_id' => env('ONEDRIVE_SITE_ID'),
-        'folder_path' => env('ONEDRIVE_FOLDER_PATH', 'TCC Purrtal/Asset Photos'),
+        'folder_path' => env('ONEDRIVE_FOLDER_PATH', 'Asset management'),
+        'removed_masterlist_folder' => env('ONEDRIVE_REMOVED_MASTERLIST_FOLDER', 'Removed Masterlists'),
         'branch_folders' => [
             'GH' => env('ONEDRIVE_BRANCH_FOLDER_GH', 'Greenhills'),
             'MKT' => env('ONEDRIVE_BRANCH_FOLDER_MKT', 'Makati'),

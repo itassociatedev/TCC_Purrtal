@@ -1,6 +1,6 @@
 # TCC Purrtal Asset Management
 
-**Purpose:** Working guide to the asset-management module in this repository. This reflects the checked-in implementation on `project-brave` at commit `1bf60b7` (25 November 2026). It is a code review and operating map, not a claim that every workflow has been exercised against a live tenant or production database.
+**Purpose:** Working guide to the asset-management module in this repository, including the IT asset-approval workflow. The approval workflow is implemented in the current working tree and has not been exercised against a live tenant or production database.
 
 ## What the module does
 
@@ -11,9 +11,12 @@ The module manages tagged assets, inventory details, assignment and accountabili
 ### Asset inventory
 
 - **Asset overview** is served by `Admin/AssetController@index` and rendered by `resources/js/Pages/Admin/Assets.jsx`.
+- IT Supervisors, Associates, and Interns see the Asset Management overview and its management controls. Associate and Intern write actions are stored as pending requests; they do not change assets until an IT Supervisor or active delegate approves them.
+- **Asset Approvals** is the IT review queue. IT Supervisors can create multiple time-bounded delegations for selected IT Associates or IT Interns and revoke them early. An active delegate can approve or reject requests, including their own submissions; the reviewer and delegating supervisor are recorded separately.
 - **Add asset** accepts the asset tag, name, category, classification, branch, department, area, supplier, purchase and warranty dates, condition, quantity, value, status, model, serial number, color, and optional image.
 - **Edit asset** updates inventory fields. An edit submitted with an image is staged for photo review; the live record stays unchanged until approval.
 - **View asset** opens the detail modal. It includes specifications, assignment, procurement and financial information, and an authenticated photo view when an approved image exists.
+- **Print Asset Stickers** provides searchable multi-asset A4 PDF downloads, and the asset detail modal can download an individual sticker when an image link exists. The QR opens a signed public asset card with the photo, name, tag, branch, location, and assigned personnel; it omits financial details and does not require a Purrtal login. Sticker downloads remain protected.
 - **Delete asset** removes the record. The current deletion flow does not remove the corresponding approved OneDrive file; see the audit notes.
 - The `asset_tag` identifies the inventory item. It is separate from `serial_no` and `model_no`.
 
@@ -21,6 +24,7 @@ The module manages tagged assets, inventory details, assignment and accountabili
 
 - The accountability type is **Personal** or **Shared**. It is stored on the asset and on each `asset_user` assignment row.
 - Personal accountability selects one employee. Shared accountability selects multiple employees and marks one pivot row as team leader.
+- Add Asset on both Asset Entry and Asset Overview supports Personal/Shared accountability. Shared mode preselects employees in the chosen branch/department scope while allowing manual additions and removals across departments; photo-pending assets sync these assignments when approved.
 - The accountability editor can auto-select employees using branch and department. It matches the staff branch/department values against the entered values after trimming and lowercasing. Branch membership can come from a user's branch field or branch memberships.
 - Changing scope replaces the selected team and chooses a leader candidate based on position labels (team leader, supervisor, manager/head, then other). The manager can change the leader and individual members before saving.
 - Bulk transfer can update accountability type, assignees, leader, branch, and department for selected assets. Unassign clears pivot assignments, sets status to **In Storage**, and clears the legacy single-user fields.
@@ -29,8 +33,8 @@ The module manages tagged assets, inventory details, assignment and accountabili
 
 ### Import, export, and history
 
-- **Workbook import** (`importSpreadsheet`) accepts CSV, TXT, XLSX, and XLS up to 20 MB. It scans the first 60 rows for Name and Tag columns, identifies branch from tag, row, workbook metadata, or a user-selected fallback, then creates or updates records by case-insensitive asset tag.
-- Workbook imports create a batch with a copy of the uploaded file, per-record before-values or created-record markers, and a post-import hash. Full managers can download batch files and reverse a batch if the assets still match their post-import hashes.
+- **Workbook import** (`importSpreadsheet`) accepts CSV, TXT, XLSX, and XLS up to 20 MB. It scans the first 60 rows for an asset-name column plus either a Tag column or recognizable asset details such as Branch, Area, or Serial No. For Excel workbooks, it prefers a worksheet whose name contains "Corrected" when that sheet has a valid header; otherwise, it uses the first matching worksheet. Tags are optional; missing tags are generated automatically, using the branch prefix when a branch can be determined. Branch is identified from a tag, row, workbook metadata, or a user-selected fallback; records are created or updated by case-insensitive asset tag. Assigned personnel names match case-insensitively; if no exact name is found, a unique first-and-last-name match can link an employee when middle names are omitted. Ambiguous or unmatched names remain as text without an employee link and are reported in the import result.
+- Workbook imports create a batch with a copy of the uploaded file, per-record before-values or created-record markers, and a post-import hash. The Saved Imports list is paginated at 10 workbooks per page. Its two-step **Delete** action reverses the batch only if assets still match their post-import hashes: assets created by the batch are removed and updated assets are restored. The saved Excel workbook remains available for download.
 - A separate **legacy CSV import** (`import`) remains available in the controller. It uses a simpler parser and has no batch/reversal record. Confirm which import action the UI invokes before relying on reversal/history.
 - **CSV export** includes inventory fields, computed depreciation/book values, and a photo link. Exports are logged in system logs.
 - **PDF masterlist** is generated for selected asset IDs. The asset overview also contains a client-side spreadsheet export/template flow.
@@ -38,12 +42,14 @@ The module manages tagged assets, inventory details, assignment and accountabili
 
 ### Asset photo capture and review
 
-- Asset entry and the separate photo capture page accept JPG/JPEG, PNG, or WebP images up to 10 MB for photo submissions. The asset-create/edit form's image validation is 5 MB.
+- Asset Entry accepts JPG/JPEG, PNG, or WebP images up to 10 MB for photo submissions. The asset-create/edit form's image validation is 5 MB.
 - A submission is stored in private Laravel storage and remains pending. New assets submitted with a photo are drafts; replacement details and photos also remain staged until approved.
-- IT reviewers can preview, approve, reject with an optional reason, or process a selection in bulk. Rejected history is scoped to the submitter for most users; IT interns and full managers can see wider history.
+- Photo review is part of **Asset Approvals → Photo Submissions**; the former standalone review URL redirects there. All IT users can view pending photo submissions. Only IT Supervisors, full managers, and Associates with an active approval delegation can approve or reject, including bulk decisions. Rejection requires a feedback message, which is retained in history and sent to the submitter in an in-app notification. Rejected history is scoped to the submitter for most users; IT interns and full managers can see wider history.
 - When OneDrive is enabled, approval gets a Graph token using client credentials, uploads the photo to the branch folder using a tag-and-revision filename, then records the Graph item ID and URL. The UI retrieves approved image bytes through an authenticated app endpoint.
 - Branch folder mapping supports Greenhills (`GH`), Makati (`MKT`), and Alabang (`ALB`). Unknown branches fail closed rather than routing the file to an arbitrary folder.
 - Replacement uploads use a new versioned file. The previous Graph file is removed only after the new asset photo reference is committed successfully.
+- Deleting a Saved Import archives its workbook in the OneDrive `Removed Masterlists` folder before reversing its asset changes. The local workbook remains available for download; if OneDrive archiving fails, no asset changes are reversed.
+- New Saved Import workbooks are stored on Laravel's private `local` disk. Existing batches are checked on `local`, the configured default disk, and `public` for compatibility.
 - OneDrive environment variables and Entra setup are described in [ONEDRIVE_ASSET_PHOTOS.md](ONEDRIVE_ASSET_PHOTOS.md). Do not put credentials in frontend code or commit `.env` secrets.
 
 ## Data model and main code locations
@@ -52,28 +58,31 @@ The module manages tagged assets, inventory details, assignment and accountabili
 |---|---|
 | Asset record and accountability relation | `app/Models/Asset.php`; `asset_user` pivot; migrations `2026_11_22_000002_create_asset_accountability_table.php` and `2026_11_22_000005_add_accountability_type_to_asset_user_table.php` |
 | Inventory, import, transfer, export | `app/Http/Controllers/Admin/AssetController.php` |
-| Import batch downloads and reversal | `app/Http/Controllers/Admin/AssetImportBatchController.php`; `AssetImportBatch` and `AssetImportItem` models |
+| Import batch downloads, pagination, and two-step reversal | `app/Http/Controllers/Admin/AssetImportBatchController.php`; `AssetImportBatch` and `AssetImportItem` models |
 | Feature access decisions | `app/Support/AssetAccess.php`; `app/Http/Middleware/AdminMiddleware.php` |
+| Asset change approval queue and replay | `app/Models/AssetChangeRequest.php`; `app/Services/AssetChangeApprovalService.php`; `app/Http/Middleware/QueueAssetChangesForApproval.php` |
+| Supervisor delegation and approvals page | `app/Models/AssetApprovalDelegation.php`; `app/Http/Controllers/Admin/AssetApprovalController.php`; `resources/js/Pages/Admin/AssetApprovals.jsx` |
 | Photo submission, review, and image streaming | `app/Http/Controllers/AssetPhotoController.php`; `AssetPhotoSubmission` model |
 | Graph and OneDrive file operations | `app/Services/OneDriveAssetPhotoService.php`; `config/services.php` |
 | Staff assets and PDF route | `app/Http/Controllers/Staff/MyAssetController.php`; `app/Services/AccountabilityPdfService.php` |
 | Main inventory and accountability interfaces | `resources/js/Pages/Admin/Assets.jsx`; `AssetsAccountabilityModal.jsx`; `AssetEntry.jsx`; `AssetsAddAssetModal.jsx` |
-| Staff and photo interfaces | `resources/js/Pages/Admin/MyAsset.jsx`; `resources/js/Pages/Assets/PhotoCapture.jsx`; `PhotoReview.jsx` |
+| Staff and photo interfaces | `resources/js/Pages/Admin/MyAsset.jsx`; `resources/js/Pages/Admin/AssetEntry.jsx`; `PhotoReview.jsx` |
 | Relevant routes | `routes/web.php` |
 
 Core tables include `assets`, `asset_user`, `asset_photo_submissions`, `asset_import_batches`, and `asset_import_items`. Personal/shared membership is in the pivot; `assets.user_id` and `assigned_personnel` remain for legacy and list compatibility.
 
 ## Access control
 
-- All shown routes require authentication. Staff asset routes use the authenticated route group.
+- All shown routes require authentication except the signed public asset-card and image routes used by sticker QR codes. Staff asset routes use the authenticated route group.
 - Photo capture/submission checks `AssetAccess::canEnter`; photo review/decision checks `canReviewPhotos`; approved-photo streaming checks `canViewOverview`.
+- Sticker downloads require authentication, `AdminMiddleware`, and `AssetAccess::canViewOverview`. The signed public asset card exposes only asset name, tag, branch, location, assigned personnel, and the image URL; it omits financial fields and other asset data. The separate signed image endpoint returns image bytes for the card, and legacy signed image links redirect to the card.
 - Admin asset routes also pass through `AdminMiddleware`. Asset entry/store has a narrower `canEnter` allowance; other asset management operations require the full-manager policy or an explicit module grant.
 - The React overview has its own role-based display logic. Backend checks are the enforcement boundary; hiding a button in the UI is not authorization.
 - Review role mappings before changing staff roles or Access Control settings. `AssetAccess` includes name-based full-manager exceptions as well as role/department checks, which is operationally sensitive and should eventually be moved to managed roles/permissions.
 
 ## Audit findings from code review
 
-1. **Approved OneDrive images can be orphaned when assets are deleted.** Single and bulk delete only check Laravel's public storage and then delete the database asset. Approved Graph items are not removed. Import reversal can also delete a newly imported asset and cascade away its photo submission reference without deleting the Graph item. This can leave inaccessible files in OneDrive.
+1. **Approved OneDrive images can be orphaned when assets are deleted.** Single and bulk delete only check Laravel's public storage and then delete the database asset. Approved Graph items are not removed. Import reversal now archives the workbook, but can still delete a newly imported asset and cascade away its photo submission reference without deleting the Graph item. This can leave inaccessible photo files in OneDrive.
 2. **Import batch reversal does not restore accountability pivot rows.** Workbook import updates asset columns such as `user_id` and `assigned_personnel`, but does not snapshot or sync `asset_user`. A reversal restores recorded asset fields only. If an imported update changes the legacy assignee, the pivot can remain inconsistent; if a created record had later photo/accountability changes that are not captured by the asset hash, those relations are outside the reversal check.
 3. **The legacy CSV importer is materially less safe than the workbook importer.** It overwrites records by tag without creating a reversible batch, and it does not preserve the original workbook or before-values. Prefer workbook import and confirm the UI is not exposing the legacy path for routine imports.
 4. **Depreciation is hard-coded in export/UI logic.** The current calculation assumes 60 months and straight-line depreciation. Confirm the accounting policy before using those values for reporting.

@@ -24,10 +24,7 @@ class OneDriveAssetPhotoService
         $assetTag = trim($assetTag, '.-_');
         $filename = ($assetTag !== '' ? $assetTag : 'asset-'.$asset->id).'-'.$revision.'.'.$extension;
         $folder = trim((string) ($config['folder_path'] ?? ''), '/').'/'.trim((string) $branchFolder, '/');
-        $path = collect(array_filter([$folder, $filename]))
-            ->flatMap(fn (string $part) => explode('/', $part))
-            ->map(fn (string $part) => rawurlencode($part))
-            ->implode('/');
+        $path = $this->encodedPath([$folder, $filename]);
 
         $response = Http::withToken($this->token())
             ->withBody($contents, $mimeType)
@@ -39,6 +36,38 @@ class OneDriveAssetPhotoService
             'url' => $response->json('webUrl'),
             'filename' => $filename,
             'branch_code' => $branchCode,
+        ];
+    }
+
+    public function archiveMasterlist(string $contents, string $filename, string $mimeType): array
+    {
+        $config = config('services.onedrive');
+        if (!($config['enabled'] ?? false)) {
+            throw new RuntimeException('OneDrive is not enabled for masterlist archiving.');
+        }
+
+        $folder = trim((string) ($config['folder_path'] ?? ''), '/');
+        $archiveFolder = trim((string) ($config['removed_masterlist_folder'] ?? ''), '/');
+        $filename = basename(str_replace('\\', '/', $filename));
+        if (blank($folder) || blank($archiveFolder) || blank($filename) || \in_array($filename, ['.', '..'], true)) {
+            throw new RuntimeException('The OneDrive masterlist archive folder or filename is incomplete.');
+        }
+
+        $path = $this->encodedPath([$folder, $archiveFolder, $filename]);
+        $response = Http::withToken($this->token())
+            ->withBody($contents, $mimeType)
+            ->put($this->driveRoot($config).'/root:/'.$path.':/content')
+            ->throw();
+
+        $itemId = $response->json('id');
+        if (blank($itemId)) {
+            throw new RuntimeException('OneDrive did not return an item ID for the archived masterlist.');
+        }
+
+        return [
+            'item_id' => $itemId,
+            'url' => $response->json('webUrl'),
+            'filename' => $filename,
         ];
     }
 
@@ -98,6 +127,15 @@ class OneDriveAssetPhotoService
         }
 
         return 'https://graph.microsoft.com/v1.0/users/'.rawurlencode($config['user_id']).'/drive';
+    }
+
+    private function encodedPath(array $parts): string
+    {
+        return collect(array_filter($parts, fn ($part) => filled($part)))
+            ->flatMap(fn (string $part) => explode('/', trim($part, '/')))
+            ->filter(fn (string $part) => $part !== '')
+            ->map(fn (string $part) => rawurlencode($part))
+            ->implode('/');
     }
 
     private function branchCode(Asset $asset): string

@@ -47,6 +47,15 @@ Route::get('/', function () {
 Route::post('/forgot-password-notify', [AuthenticatedSessionController::class, 'requestPasswordReset'])
     ->name('password.request.admin');
 
+Route::get('/assets/{asset}/public-image', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicImage'])
+    ->middleware('signed')->name('assets.public-image');
+
+Route::get('/assets/{asset}/public-image-file', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicImageFile'])
+    ->middleware('signed')->name('assets.public-image-file');
+
+Route::get('/assets/{asset}/public-view', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicAsset'])
+    ->middleware('signed')->name('assets.public-view');
+
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/notifications/ticketing-feed', function (Request $request) {
         $query = NotificationController::ticketRecipient($request)->notifications()->where('type', \App\Notifications\TicketNotification::class);
@@ -174,7 +183,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::patch('/asset-photos/{submission}', [\App\Http\Controllers\AssetPhotoController::class, 'decide'])->name('asset-photos.decide');
     Route::post('/asset-photos/bulk-decide', [\App\Http\Controllers\AssetPhotoController::class, 'bulkDecide'])->name('asset-photos.bulk-decide');
 
-    // Admin-prefixed aliases for photo review (matching transcript's preferred route names)
+    // Keep existing photo-review URLs and decision endpoints compatible; the index redirects to Asset Approvals.
     Route::get('/asset-photo-review', [\App\Http\Controllers\AssetPhotoController::class, 'index'])->name('asset-photo-review.index');
     Route::post('/asset-photo-review', [\App\Http\Controllers\AssetPhotoController::class, 'submit'])->name('asset-photo-review.submit');
     // Register fixed paths before the {submission} route so "bulk-decide" is not
@@ -440,28 +449,36 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::put('/resource-links/{resourceLink}', [ResourceLinkController::class, 'update'])->name('.resource-links.update');
     Route::delete('/resource-links/{resourceLink}', [ResourceLinkController::class, 'destroy'])->name('.resource-links.destroy');
 
-    Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->name('.assets.bulk-transfer');
-    Route::post('/assets/bulk-delete', [\App\Http\Controllers\Admin\AssetController::class, 'bulkDelete'])->name('.assets.bulk-delete'); 
-    Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->name('.assets.unassign');
-    Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->name('.assets.accountability');
-    Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetController::class, 'import'])->name('.assets.import');
-    Route::post('/assets/import-workbook', [\App\Http\Controllers\Admin\AssetController::class, 'importSpreadsheet'])->name('.assets.import-workbook');
+    Route::get('/assets/approvals', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'index'])->name('.assets.approvals.index');
+    Route::get('/assets/approvals/{change}/files/{file}', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'downloadFile'])->whereNumber('file')->name('.assets.approvals.files.download');
+    Route::post('/assets/approvals/{change}/approve', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'approve'])->name('.assets.approvals.approve');
+    Route::post('/assets/approvals/{change}/reject', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'reject'])->name('.assets.approvals.reject');
+    Route::post('/assets/approvals/delegations', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'storeDelegation'])->name('.assets.approvals.delegations.store');
+    Route::delete('/assets/approvals/delegations/{delegation}', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'revokeDelegation'])->name('.assets.approvals.delegations.revoke');
+
+    Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-transfer');
+    Route::post('/assets/bulk-delete', [\App\Http\Controllers\Admin\AssetController::class, 'bulkDelete'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-delete');
+    Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.unassign');
+    Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.accountability');
+    Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetController::class, 'import'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import');
+    Route::post('/assets/import-workbook', [\App\Http\Controllers\Admin\AssetController::class, 'importSpreadsheet'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-workbook');
     Route::get('/assets/import-batches', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'index'])->name('.assets.import-batches');
     Route::get('/assets/import-batches/{batch}/download', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'download'])->name('.assets.import-batches.download');
-    Route::post('/assets/import-batches/{batch}/reverse', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'reverse'])->name('.assets.import-batches.reverse');
+    Route::post('/assets/import-batches/{batch}/reverse', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'reverse'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-batches.reverse');
     Route::post('/assets/log-template', [\App\Http\Controllers\Admin\AssetController::class, 'logTemplateDownload'])->name('.assets.log-template');
     Route::get('/assets/import-template', [\App\Http\Controllers\Admin\AssetController::class, 'downloadTemplate'])->name('.assets.template');
     Route::post('/assets/log-export', [\App\Http\Controllers\Admin\AssetController::class, 'logExport'])->name('.assets.log-export');
 
+    Route::get('/assets/{asset}/sticker', [\App\Http\Controllers\Admin\AssetController::class, 'sticker'])->name('.assets.sticker');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
     Route::get('/assets/stickers', [\App\Http\Controllers\Admin\AssetController::class, 'stickers'])->name('.assets.stickers');
     Route::get('/assets/stickers/pdf', [\App\Http\Controllers\Admin\AssetController::class, 'stickerPdf'])->name('.assets.stickers.pdf');
     Route::get('/asset-entry', [\App\Http\Controllers\Admin\AssetController::class, 'entry'])->name('.assets.entry');
     Route::match(['get', 'post'], '/assets/export-excel', [\App\Http\Controllers\Admin\AssetController::class, 'exportExcel'])->name('.assets.export-excel');
     Route::get('/assets/next-tag', [\App\Http\Controllers\Admin\AssetController::class, 'nextTag'])->name('.assets.next-tag');
-    Route::post('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'store'])->name('.assets.store');
-    Route::put('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'update'])->name('.assets.update');
-    Route::delete('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'destroy'])->name('.assets.destroy');
+    Route::post('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'store'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.store');
+    Route::put('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'update'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.update');
+    Route::delete('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'destroy'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.destroy');
 });
 
 // ACCESS CONTROL MODULE (Admin only)

@@ -93,7 +93,7 @@ export default function AssetStickers({ auth, assets = [] }) {
                             </table>
                         </div>
                         <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-500">
-                            {filteredAssets.length} asset(s) shown - {selectedAssets.length} selected. The QR area will remain blank in the generated stickers.
+                            {filteredAssets.length} asset(s) shown - {selectedAssets.length} selected. Assets with linked images get a QR code that opens the image directly; stickers without an image keep a blank QR box.
                         </div>
                     </div>
                 </div>
