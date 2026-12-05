@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Illuminate\View\ViewErrorBag;
+use Illuminate\Support\ViewErrorBag;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -84,23 +84,25 @@ class AssetChangeApprovalService
         $payload = $change->payload ?? [];
         $files = $this->restoreFiles($change->files ?? []);
         $request = Request::create('/asset-change-approval/apply', 'POST', $payload, [], $files);
-        $request->setContainer(app());
-        $request->setRedirector(app('redirect'));
         $session = app('session')->driver();
         $session->forget('errors');
         $request->setSession($session);
         $request->setUserResolver(fn () => $reviewer);
         $request->attributes->set('asset_change_approval_bypass', true);
 
+        $application = app();
+        $originalRequest = $application->make('request');
         $guard = Auth::guard();
         $currentUser = $guard->user();
-        $guard->setUser($reviewer);
 
         try {
+            $application->instance('request', $request);
+            $guard->setUser($reviewer);
             $response = $this->dispatch($change, $request);
             $this->ensureNoRedirectErrors($response);
         } finally {
             $guard->setUser($currentUser);
+            $application->instance('request', $originalRequest);
         }
     }
 
