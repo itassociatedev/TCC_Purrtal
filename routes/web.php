@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\CompanyContentController;
 use App\Http\Controllers\Admin\SystemLogController;
 use App\Http\Controllers\Admin\ResourceLinkController;
 use App\Http\Controllers\Admin\AssetController;
+use App\Http\Controllers\Admin\AssetSettingsController;
 use App\Http\Middleware\AdminMiddleware;
 use App\Http\Middleware\CheckDutyMealAccess;
 use App\Http\Controllers\Admin\DocumentController;
@@ -441,7 +442,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::delete('/resource-links/{resourceLink}', [ResourceLinkController::class, 'destroy'])->name('.resource-links.destroy');
 
     Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->name('.assets.bulk-transfer');
-    Route::post('/assets/bulk-delete', [\App\Http\Controllers\Admin\AssetController::class, 'bulkDelete'])->name('.assets.bulk-delete'); 
+    Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetController::class, 'bulkArchive'])->name('.assets.bulk-archive');
     Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->name('.assets.unassign');
     Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->name('.assets.accountability');
     Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetController::class, 'import'])->name('.assets.import');
@@ -453,7 +454,16 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/import-template', [\App\Http\Controllers\Admin\AssetController::class, 'downloadTemplate'])->name('.assets.template');
     Route::post('/assets/log-export', [\App\Http\Controllers\Admin\AssetController::class, 'logExport'])->name('.assets.log-export');
 
+    Route::get('/assets/settings', [AssetSettingsController::class, 'index'])->name('.assets.settings');
+    Route::post('/assets/settings/options', [AssetSettingsController::class, 'storeOption'])->name('.assets.settings.options.store');
+    Route::put('/assets/settings/options/{option}', [AssetSettingsController::class, 'updateOption'])->name('.assets.settings.options.update');
+    Route::delete('/assets/settings/options/{option}', [AssetSettingsController::class, 'destroyOption'])->name('.assets.settings.options.destroy');
+
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
+    Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetController::class, 'archived'])->name('.assets.archived');
+    Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
+    Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetController::class, 'archive'])->name('.assets.archive');
+    Route::post('/assets/archived/{archivedAsset}/restore', [\App\Http\Controllers\Admin\AssetController::class, 'restore'])->name('.assets.archived.restore');
     Route::get('/assets/stickers', [\App\Http\Controllers\Admin\AssetController::class, 'stickers'])->name('.assets.stickers');
     Route::get('/assets/stickers/pdf', [\App\Http\Controllers\Admin\AssetController::class, 'stickerPdf'])->name('.assets.stickers.pdf');
     Route::get('/asset-entry', [\App\Http\Controllers\Admin\AssetController::class, 'entry'])->name('.assets.entry');
@@ -461,7 +471,6 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/next-tag', [\App\Http\Controllers\Admin\AssetController::class, 'nextTag'])->name('.assets.next-tag');
     Route::post('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'store'])->name('.assets.store');
     Route::put('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'update'])->name('.assets.update');
-    Route::delete('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'destroy'])->name('.assets.destroy');
 });
 
 // ACCESS CONTROL MODULE (Admin only)

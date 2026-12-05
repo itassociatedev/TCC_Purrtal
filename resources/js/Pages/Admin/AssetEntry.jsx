@@ -6,7 +6,7 @@ import TextInput from '@/Components/TextInput';
 import AssetsAddAssetModal from '@/Pages/Admin/AssetsAddAssetModal';
 import { getAssetLinks } from '@/Config/navigation';
 
-export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], rejectedPhotoSubmissions = [], canEnterAssets = false, canAddAssetRecords = false }) {
+export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, rejectedPhotoSubmissions = [], canEnterAssets = false, canAddAssetRecords = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
     const assetPerms = auth?.user?.asset_permissions || {};
@@ -153,6 +153,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
             suppliers={suppliers}
             departments={departments}
             branches={branches}
+            assetOptions={assetOptions}
             onSubmit={() => setShowAddModal(false)}
         />
     </SidebarLayout>;

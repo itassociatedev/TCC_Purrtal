@@ -1,5 +1,6 @@
 import { Head } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
+import downloadSound from '@/Assets/sound_garage-cat-meow-7-fx-306186.mp3';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { getAssetLinks } from '@/Config/navigation';
@@ -8,6 +9,7 @@ export default function AssetStickers({ auth, assets = [] }) {
     const assetLinks = getAssetLinks(auth);
     const [search, setSearch] = useState('');
     const [selectedAssets, setSelectedAssets] = useState([]);
+    const [currentPage, setCurrentPage] = useState(1);
 
     const filteredAssets = useMemo(() => {
         const term = search.trim().toLowerCase();
@@ -17,8 +19,20 @@ export default function AssetStickers({ auth, assets = [] }) {
             .some(value => String(value || '').toLowerCase().includes(term)));
     }, [assets, search]);
 
-    const visibleIds = filteredAssets.map(asset => asset.id);
+    // Match the Asset List: show ten rows normally, and keep filtered matches together.
+    const isFiltering = search.trim().length > 0;
+    const pageSize = isFiltering ? Math.max(10, filteredAssets.length) : 10;
+    const totalPages = Math.max(1, Math.ceil(filteredAssets.length / pageSize));
+    const paginatedAssets = useMemo(() => {
+        const start = (currentPage - 1) * pageSize;
+        return filteredAssets.slice(start, start + pageSize);
+    }, [filteredAssets, currentPage, pageSize]);
+    const visibleIds = paginatedAssets.map(asset => asset.id);
     const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedAssets.includes(id));
+
+    const changePage = (page) => {
+        setCurrentPage(Math.max(1, Math.min(totalPages, page)));
+    };
 
     const toggleAsset = (id) => {
         setSelectedAssets(previous => previous.includes(id)
@@ -34,6 +48,10 @@ export default function AssetStickers({ auth, assets = [] }) {
 
     const downloadStickers = () => {
         if (selectedAssets.length === 0) return;
+
+        const audio = new Audio(downloadSound);
+        audio.play().catch(() => {});
+
         const query = new URLSearchParams();
         selectedAssets.forEach(id => query.append('ids[]', id));
         window.location.href = `${route('admin.assets.stickers.pdf')}?${query.toString()}`;
@@ -41,19 +59,16 @@ export default function AssetStickers({ auth, assets = [] }) {
 
     return (
         <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={
-            <div className="flex flex-col gap-1">
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">Print Asset Stickers</h2>
-                <p className="text-sm text-gray-500">Select assets to create printable A4 sticker sheets.</p>
-            </div>
+            <h2 className="font-semibold text-xl text-gray-800 leading-tight">Print Asset Stickers</h2>
         }>
             <Head title="Print Asset Stickers" />
             <div className="pt-2 pb-6 sm:pb-10">
                 <div className="max-w-[100rem] mx-auto sm:px-6 lg:px-8">
-                    <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                    <div className="bg-white rounded-lg shadow border border-gray-200 w-full flex flex-col mb-6 overflow-hidden">
                         <div className="p-4 border-b border-gray-200 flex flex-col lg:flex-row lg:items-end gap-4">
                             <div className="flex-1">
                                 <label htmlFor="sticker-search" className="block text-xs font-black uppercase tracking-wider text-gray-500">Search Assets</label>
-                                <input id="sticker-search" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by asset name, tag, branch, or department..." className="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" />
+                                <input id="sticker-search" type="search" value={search} onChange={event => { setSearch(event.target.value); setCurrentPage(1); }} placeholder="Search by asset name, tag, branch, or department..." className="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" />
                             </div>
                             <div className="flex flex-wrap items-center gap-3">
                                 <button type="button" onClick={toggleVisibleAssets} disabled={visibleIds.length === 0} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">
@@ -65,36 +80,42 @@ export default function AssetStickers({ auth, assets = [] }) {
                             </div>
                         </div>
 
-                        <div className="overflow-x-auto">
-                            <table className="min-w-full divide-y divide-gray-200">
-                                <thead className="bg-gray-50">
+                        <div className="overflow-auto max-h-[550px] w-full relative">
+                            <table className="min-w-full table-auto divide-y divide-gray-200 relative">
+                                <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
-                                        <th className="w-12 px-4 py-3 text-left">
-                                            <input type="checkbox" aria-label="Select visible assets" checked={allVisibleSelected} onChange={toggleVisibleAssets} disabled={visibleIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm focus:ring-indigo-500" />
+                                        <th className="px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200">
+                                            <input type="checkbox" aria-label="Select visible assets" checked={allVisibleSelected} onChange={toggleVisibleAssets} disabled={visibleIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" />
                                         </th>
-                                        <th className="px-4 py-3 text-left text-xs font-black uppercase tracking-wider text-gray-500">Asset Name</th>
-                                        <th className="px-4 py-3 text-left text-xs font-black uppercase tracking-wider text-gray-500">Asset Tag / Number</th>
-                                        <th className="px-4 py-3 text-left text-xs font-black uppercase tracking-wider text-gray-500">Branch</th>
-                                        <th className="px-4 py-3 text-left text-xs font-black uppercase tracking-wider text-gray-500">Department</th>
+                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
+                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag / Number</th>
+                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</th>
+                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-gray-100 bg-white">
-                                    {filteredAssets.map(asset => (
-                                        <tr key={asset.id} className={selectedAssets.includes(asset.id) ? 'bg-indigo-50' : 'hover:bg-gray-50'}>
-                                            <td className="px-4 py-3"><input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={() => toggleAsset(asset.id)} aria-label={`Select ${asset.name || 'asset'}`} className="rounded border-gray-300 text-indigo-600 shadow-sm focus:ring-indigo-500" /></td>
-                                            <td className="px-4 py-3 text-sm font-bold text-gray-900">{asset.name || 'Unnamed Asset'}</td>
-                                            <td className="px-4 py-3 text-sm font-mono text-gray-700">{asset.asset_tag || 'No Asset Tag'}</td>
-                                            <td className="px-4 py-3 text-sm text-gray-600">{asset.branch || 'Unassigned'}</td>
-                                            <td className="px-4 py-3 text-sm text-gray-600">{asset.department || '-'}</td>
+                                <tbody className="bg-white divide-y divide-gray-200">
+                                    {paginatedAssets.map(asset => (
+                                        <tr key={asset.id} className={`hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${selectedAssets.includes(asset.id) ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
+                                            <td className="px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={() => toggleAsset(asset.id)} aria-label={`Select ${asset.name || 'asset'}`} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" /></td>
+                                            <td className="px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700">{asset.name || 'Unnamed Asset'}</td>
+                                            <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset.asset_tag || 'No Asset Tag'}</td>
+                                            <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-600">{asset.branch || 'Unassigned'}</td>
+                                            <td className="px-4 py-4 whitespace-nowrap">{asset.department || '-'}</td>
                                         </tr>
                                     ))}
-                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-10 text-center text-sm text-gray-500">No assets match your search.</td></tr>}
+                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-12 text-center text-sm text-gray-500">No assets match your search.</td></tr>}
                                 </tbody>
                             </table>
                         </div>
-                        <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-500">
-                            {filteredAssets.length} asset(s) shown - {selectedAssets.length} selected. The QR area will remain blank in the generated stickers.
+                        <div className="bg-white px-5 py-3 border-t border-gray-200 flex flex-wrap gap-3 items-center justify-between">
+                            <p className="text-sm text-gray-500 font-medium">Showing <span className="font-bold text-gray-900">{filteredAssets.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, filteredAssets.length)}</span> of <span className="font-bold text-gray-900">{filteredAssets.length}</span> filtered result(s). <span className="ml-1">{selectedAssets.length} selected.</span></p>
+                            <div className="flex items-center gap-2">
+                                <button type="button" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Previous</button>
+                                <span className="flex items-center gap-1 text-xs font-bold text-gray-600">Page <input aria-label="Page number" type="number" min="1" max={totalPages} value={currentPage} onChange={event => changePage(Number(event.target.value) || 1)} className="w-16 rounded border-gray-300 px-2 py-1 text-center text-xs" /> of {totalPages}</span>
+                                <button type="button" disabled={currentPage === totalPages} onClick={() => changePage(currentPage + 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Next</button>
+                            </div>
                         </div>
+                        <div className="bg-gray-50 px-5 py-2 text-xs text-gray-500 border-t border-gray-200">The QR area will remain blank in the generated stickers.</div>
                     </div>
                 </div>
             </div>

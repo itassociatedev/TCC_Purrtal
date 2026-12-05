@@ -19,6 +19,12 @@ const getArray = (val) => {
     return [];
 };
 
+const branchName = branch => typeof branch === 'object' ? branch?.name : branch;
+const branchLabel = branch => {
+    const name = branchName(branch);
+    return typeof branch === 'object' && branch?.parent ? `${name} (${branch.parent})` : name;
+};
+
 const getSafeStr = (val) => {
     if (val === null || val === undefined) return '';
     return String(val).toLowerCase().trim();
@@ -32,7 +38,7 @@ const leaderPriority = (user) => {
     return 3;
 };
 
-export default function Assets({ auth, assets, suppliers, branches, users, departments, leaderUserIds = [] }) {
+export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [] }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -54,32 +60,25 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const safeUsers = getArray(users);
     const safeSuppliers = getArray(suppliers);
     const safeDepartments = getArray(departments);
+    const configuredCategories = getArray(assetOptions?.categories);
+    const configuredStatuses = getArray(assetOptions?.statuses);
+    const configuredConditions = getArray(assetOptions?.conditions);
+    const areasByBranch = assetOptions?.areasByBranch || {};
 
     let safeBranches = getArray(branches);
     if (safeBranches.length === 0) safeBranches = getArray(system?.branches);
     if (safeBranches.length === 0) safeBranches = ['Makati', 'Greenhills', 'Alabang'];
-    const branchOptions = [...new Set([...safeBranches.map(b => typeof b === 'object' ? b?.name : b), 'Unassigned'].filter(Boolean))];
+    const branchOptions = [...new Set([...safeBranches.map(branchName), 'Unassigned'].filter(Boolean))];
 
-    const allDepartments = [...new Set([
-        ...safeDepartments.map(d => typeof d === 'object' ? d.name : d),
-        ...rawAssets.map(a => a?.department),
-        ...safeUsers.map(u => typeof u?.department === 'object' ? u?.department?.name : u?.department)
-    ].filter(Boolean))]
-    .filter(dept => String(dept).toUpperCase() !== 'IT')
-    .sort();
+    const allDepartments = [...new Set(safeDepartments.map(d => typeof d === 'object' ? d.name : d).filter(Boolean))].sort();
 
     const existingCategories = [...new Set(rawAssets.map(a => a?.category).filter(Boolean))];
-    const [customCategories, setCustomCategories] = useState([]);
-    const allCategories = [...new Set([...existingCategories, ...customCategories])].sort();
+    const allCategories = [...new Set([...configuredCategories, ...existingCategories])].sort();
 
     // GET ALL UNIQUE PERSONNEL FOR FILTER
     const allPersonnel = [...new Set(rawAssets.map(a => a?.user?.name || a?.assigned_personnel).filter(Boolean))].sort();
 
     // DYNAMIC AREA STATE WITH TARGETED ASSIGNMENT UTILITIES
-    const existingAreas = [...new Set(rawAssets.map(a => a?.area).filter(Boolean))];
-    const [customAreas, setCustomAreas] = useState([]);
-    const allAreas = [...new Set([...existingAreas, ...customAreas])].sort();
-
     // CUSTOM CONFIRMATION DIALOG STATE
     const [confirmDialog, setConfirmDialog] = useState({
         isOpen: false, title: '', message: '', actionType: 'danger', onConfirm: null,
@@ -175,7 +174,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, []);
 
     const classifications = ['Capex', 'Non-Capex', 'Consumable'];
-    const conditions = ['Good', 'Broken', 'For Repair', 'Defective', 'For checking', 'Missing'];
+    const conditions = [...new Set([...configuredConditions, ...rawAssets.map(asset => asset?.condition).filter(Boolean)])].sort();
 
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
@@ -222,25 +221,33 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
     const [userSearchTerm, setUserSearchTerm] = useState('');
     const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
+    const [sharedEmployeeSearch, setSharedEmployeeSearch] = useState('');
+    const [isSharedEmployeeDropdownOpen, setIsSharedEmployeeDropdownOpen] = useState(false);
+    const sharedEmployeeSearchInputRef = useRef(null);
     const [imagePreview, setImagePreview] = useState(null);
     // Add Asset with quantity 2 or more: one set of per-unit details (serial, model, color, remarks, condition, photo) per tag.
     const [unitIndex, setUnitIndex] = useState(0);
     const [previewTags, setPreviewTags] = useState([]);
     const [unitPreviews, setUnitPreviews] = useState({});
 
-    const [isAddCategoryModalOpen, setIsAddCategoryModalOpen] = useState(false);
-    const [newCategoryName, setNewCategoryName] = useState('');
-    
-    const [isAddAreaModalOpen, setIsAddAreaModalOpen] = useState(false);
-    const [newAreaName, setNewAreaName] = useState('');
-    
-    const { data, setData, post, put, delete: destroy, processing, reset, clearErrors, errors, setError, transform } = useForm({
+    const { data, setData, post, put, processing, reset, clearErrors, errors, setError, transform } = useForm({
         id: '', name: '', asset_tag: '', category: '', classification: '', department: '',
         branch: '', user_id: '', assigned_personnel: '', area: '', purchase_date: '', supplier_id: '', supplier_name: '',
         warranty_expiration: '', condition: 'Good', unit_value: 0, qty: 1, asset_status: 'New',
         accountability_type: 'personal', user_ids: [], team_leader_id: '',
         model_no: '', serial_no: '', color: '', remarks: '', image: null
     });
+    const categoryOptionsFor = selected => [...new Set([...configuredCategories, ...(selected ? [selected] : [])])].sort();
+    const conditionOptionsFor = selected => [...new Set([...configuredConditions, ...(selected ? [selected] : [])])].sort();
+    const statusOptionsFor = selected => [...new Set([...configuredStatuses, ...(selected ? [selected] : [])])].sort();
+    const areaOptionsFor = (branch, selected) => [...new Set([
+        ...getArray(areasByBranch[branch]),
+        ...(selected ? [selected] : []),
+    ])].sort();
+    const changeAssetBranch = branch => {
+        const validAreas = getArray(areasByBranch[branch]);
+        setData({ ...data, branch, area: validAreas.includes(data.area) ? data.area : '' });
+    };
 
     const bulkTransferForm = useForm({
         ids: [], user_id: '', user_ids: [], team_leader_id: '', accountability_type: 'personal', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
@@ -252,6 +259,26 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         const candidates = selectedLeaders.length ? selectedLeaders : selectedTransferUsers;
         return [...candidates].sort((a, b) => leaderPriority(a) - leaderPriority(b));
     }, [leaderUserIds, selectedTransferUsers]);
+    const sharedEmployeeChoices = useMemo(() => {
+        const selectedIds = new Set((data?.user_ids || []).map(Number));
+        const searchTerm = getSafeStr(sharedEmployeeSearch);
+
+        return safeUsers.filter(user => {
+            if (!user?.id || selectedIds.has(Number(user.id))) return false;
+
+            const details = `${user.name} ${user.position?.name || user.position} ${user.department?.name || user.department}`;
+            return getSafeStr(details).includes(searchTerm);
+        });
+    }, [data?.user_ids, safeUsers, sharedEmployeeSearch]);
+    const selectSharedEmployee = user => {
+        const selectedIds = data.user_ids || [];
+        if (selectedIds.some(id => Number(id) === Number(user.id))) return;
+
+        setData('user_ids', [...selectedIds, Number(user.id)]);
+        setSharedEmployeeSearch('');
+        setIsSharedEmployeeDropdownOpen(true);
+        sharedEmployeeSearchInputRef.current?.focus();
+    };
 
     useEffect(() => {
         if (!isTransferModalOpen) {
@@ -274,10 +301,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             return;
         }
 
+        const selectedBranch = safeBranches.find(location => getSafeStr(branchName(location)) === branch);
+        const employeeBranchNames = [branch, getSafeStr(selectedBranch?.parent)].filter(Boolean);
         const autoSelected = safeUsers.filter(user => {
             const userBranches = [user.branch?.name || user.branch, user.branch_name, ...(user.branches || []).map(item => item?.name || item)];
             const userDepartment = getSafeStr(user.department?.name || user.department);
-            const matchesBranch = !branch || userBranches.some(value => getSafeStr(value?.name || value) === branch);
+            const matchesBranch = !branch || userBranches.some(value => employeeBranchNames.includes(getSafeStr(value?.name || value)));
             return matchesBranch && (!department || userDepartment === department);
         });
         const userIds = autoSelected.map(user => Number(user.id));
@@ -286,52 +315,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             .sort((a, b) => leaderPriority(a) - leaderPriority(b))[0];
         setData({ ...data, user_ids: userIds, team_leader_id: automaticLeader?.id || '' });
     }, [isTransferModalOpen, data.accountability_type, data.branch, data.department, safeUsers, leaderUserIds]);
-
-    const handleAddCategory = (e) => {
-        e.preventDefault();
-        const cat = newCategoryName.trim();
-        if (!cat) return;
-        setCustomCategories(prev => [...new Set([...prev, cat])]);
-        setData('category', cat);
-        setIsAddCategoryModalOpen(false);
-        setNewCategoryName('');
-    };
-
-    const handleDeleteCategory = (catName) => {
-        if (!catName) return;
-        triggerConfirm(
-            'Delete Category',
-            `⚠️ Are you sure you want to remove the category "${catName}" from the selection options?`,
-            () => {
-                setCustomCategories(prev => prev.filter(c => c !== catName));
-                if (data.category === catName) setData('category', '');
-            },
-            'danger'
-        );
-    };
-
-    const handleAddArea = (e) => {
-        e.preventDefault();
-        const area = newAreaName.trim();
-        if (!area) return;
-        setCustomAreas(prev => [...new Set([...prev, area])]);
-        setData('area', area);
-        setIsAddAreaModalOpen(false);
-        setNewAreaName('');
-    };
-
-    const handleDeleteArea = (areaName) => {
-        if (!areaName) return;
-        triggerConfirm(
-            'Delete Area',
-            `⚠️ Are you sure you want to remove the area "${areaName}" from the selection options?`,
-            () => {
-                setCustomAreas(prev => prev.filter(a => a !== areaName));
-                if (data.area === areaName) setData('area', '');
-            },
-            'danger'
-        );
-    };
 
     const safeFormatDate = (dateString) => {
         if (!dateString) return '-';
@@ -477,6 +460,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         let totalItems = 0; let totalValue = 0; let needsMaintenance = 0; let totalCurrentValue = 0; let totalAccumulatedDepreciation = 0;
         const branchBreakdown = {};
         const conditionBreakdown = { 'Good': 0, 'Broken': 0, 'For Repair': 0, 'Defective': 0, 'For checking': 0, 'Missing': 0 };
+        const maintenanceConditions = new Set(conditions.map(getSafeStr).filter(condition => !['good', 'excellent', 'fair'].includes(condition)));
         const uniquePersonnel = new Set();
 
         safeBranches.forEach(b => {
@@ -505,7 +489,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             if (asset?.user_id) uniquePersonnel.add(`id_${asset.user_id}`);
             else if (asset?.assigned_personnel) uniquePersonnel.add(`name_${getSafeStr(asset.assigned_personnel)}`);
 
-            if (['Broken', 'For Repair', 'Defective', 'For checking', 'Missing'].includes(asset?.condition)) needsMaintenance++;
+            if (maintenanceConditions.has(getSafeStr(asset?.condition))) needsMaintenance++;
 
             const branchKey = getBranchValue(asset?.branch) || 'Unassigned';
             if (!branchBreakdown[branchKey]) branchBreakdown[branchKey] = { items: 0, value: 0, currentValue: 0 };
@@ -520,7 +504,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         const assignedCount = uniquePersonnel.size;
 
         return { totalItems, totalValue, totalCurrentValue, totalAccumulatedDepreciation, assignedCount, needsMaintenance, branchBreakdown, conditionBreakdown };
-    }, [safeAssets, safeBranches, activeFilters]);
+    }, [safeAssets, safeBranches, activeFilters, conditions]);
 
     const filteredAssets = useMemo(() => {
         return safeAssets.filter(asset => matchesAssetFilters(asset, activeFilters));
@@ -584,14 +568,14 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         ); 
     };
     
-    const handleBulkDelete = () => { 
+    const handleBulkArchive = () => {
         triggerConfirm(
-            'Bulk Delete Asset Records',
-            `Are you sure you want to delete ${selectedAssets.length} selected asset(s)?`,
+            'Archive Selected Assets',
+            `Move ${selectedAssets.length} selected asset(s) to Archived Assets? They will no longer appear in the overview.`,
             () => {
-                router.post(route('admin.assets.bulk-delete'), { ids: selectedAssets }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); } });
+                router.post(route('admin.assets.bulk-archive'), { ids: selectedAssets }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); } });
             },
-            'danger'
+            'warning'
         );
     };
 
@@ -663,7 +647,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 </select>
             </div>
             <div className="w-full"><InputLabel value="Condition" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCondition} onChange={e => { updateActiveFilter('filterCondition', e.target.value); setCurrentPage(1); }}><option value="">All</option>{conditions.map(condition => <option key={condition} value={condition}>{condition}</option>)}</select></div>
-            <div className="w-full"><InputLabel value="Branch" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterBranch} onChange={e => { updateActiveFilter('filterBranch', e.target.value); setCurrentPage(1); }}><option value="">All Branches</option>{branchOptions.map((branch, idx) => <option key={idx} value={branch}>{branch}</option>)}</select></div>
+            <div className="w-full"><InputLabel value="Branch" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterBranch} onChange={e => { updateActiveFilter('filterBranch', e.target.value); setCurrentPage(1); }}><option value="">All Branches</option>{branchOptions.map((branch, idx) => { const location = safeBranches.find(item => branchName(item) === branch); return <option key={idx} value={branch}>{branchLabel(location) || branch}</option>; })}</select></div>
             <div className="w-full"><InputLabel value="Category" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCategory} onChange={e => { updateActiveFilter('filterCategory', e.target.value); setCurrentPage(1); }}><option value="">All Categories</option>{allCategories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
             {isSuperAdmin && (
                 <div className="w-full">
@@ -784,7 +768,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setIsAssetPhotoExpanded(false);
         setTimeout(() => setViewingAsset(null), 300);
     };
-    const closeTransferModal = () => { setIsTransferModalOpen(false); reset(); };
+    const closeTransferModal = () => {
+        setIsTransferModalOpen(false);
+        setSharedEmployeeSearch('');
+        setIsSharedEmployeeDropdownOpen(false);
+        reset();
+    };
     const closeAccountabilityModal = () => { setIsAccountabilityModalOpen(false); setSelectedAssetForAccountability(null); };
     const openAccountabilityModal = (asset) => { setSelectedAssetForAccountability(asset); setIsAccountabilityModalOpen(true); };
 
@@ -794,15 +783,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             ...asset, supplier_id: asset?.supplier_id || '', user_id: asset?.user_id || '', branch: getBranchValue(asset?.branch), image: null 
         });
         setImagePreview(assetPhotoUrl(asset));
-        
-        if (asset.category && !allCategories.includes(asset.category)) {
-            setCustomCategories(prev => [...prev, asset.category]);
-        }
-        
-        if (asset.area && !allAreas.includes(asset.area)) {
-            setCustomAreas(prev => [...prev, asset.area]);
-        }
-
         setIsModalOpen(true);
     };
 
@@ -813,6 +793,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         transferScopeRef.current = null;
         setData({ ...asset, user_id: type === 'personal' ? (asset?.user_id || '') : '', user_ids: existingIds, team_leader_id: asset?.accountableUsers?.find(user => user.pivot?.is_team_leader)?.id || (type === 'personal' ? existingIds[0] || '' : ''), accountability_type: type, assigned_personnel: '', department: asset?.department || '', branch: getBranchValue(asset?.branch), area: asset?.area || '', asset_status: 'Assigned', supplier_id: asset?.supplier_id || '' });
         setUserSearchTerm('');
+        setSharedEmployeeSearch('');
+        setIsSharedEmployeeDropdownOpen(false);
         setIsTransferModalOpen(true);
     };
 
@@ -850,12 +832,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         }
     };
     
-    const handleDelete = (id) => { 
+    const handleArchive = (id) => {
         triggerConfirm(
-            'Delete Asset',
-            'Are you sure you want to delete this asset?',
-            () => destroy(route('admin.assets.destroy', id)),
-            'danger'
+            'Archive Asset',
+            'Move this asset to Archived Assets? It will no longer appear in the overview.',
+            () => router.post(route('admin.assets.archive', id), {}, { preserveScroll: true }),
+            'warning'
         );
     };
 
@@ -1276,7 +1258,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                     {!isAudit && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2"><PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer</PrimaryButton><SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton><SecondaryButton onClick={handleBulkDelete} className="!border-red-200 !text-red-600 hover:!bg-red-50 !py-1.5 !px-3 text-xs font-bold">Bulk Delete</SecondaryButton></div></div>
+                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2"><PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer</PrimaryButton><SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton><SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Archive Selected</SecondaryButton></div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
                     )}
@@ -1433,7 +1415,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                             <button onClick={() => openTransferModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Trans</button>
                                                             <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>
                                                             <button onClick={() => openAccountabilityModal(asset)} className="text-blue-600 hover:text-blue-900 font-bold text-xs">Acc</button>
-                                                            <button onClick={() => handleDelete(asset?.id)} className="text-red-600 hover:text-red-900 font-bold text-xs">Del</button>
+                                                            <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">Archive</button>
                                                         </div>
                                                     </td>
                                                 )}
@@ -1481,7 +1463,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         ) : (
                             <PrimaryButton 
                                 onClick={() => { confirmDialog.onConfirm(); closeConfirm(); }} 
-                                className="bg-emerald-600 hover:bg-emerald-700 font-black uppercase tracking-wider text-xs"
+                                className={`${confirmDialog.actionType === 'warning' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'} font-black uppercase tracking-wider text-xs`}
                             >
                                 Confirm
                             </PrimaryButton>
@@ -1521,32 +1503,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             
                             <div>
                                 <InputLabel value="Category" />
-                                <div className="flex gap-2 items-center mt-1">
-                                    <select className="w-full border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.category || ''} onChange={e => setData('category', e.target.value)}>
-                                        <option value="">Select Category</option>
-                                        {allCategories.map((cat, idx) => <option key={idx} value={cat}>{cat}</option>)}
-                                    </select>
-                                    <SecondaryButton type="button" onClick={() => setIsAddCategoryModalOpen(true)} className="!px-3 !py-2 h-[38px]" title="Add New Category">➕</SecondaryButton>
-                                    <SecondaryButton 
-                                        type="button" 
-                                        onClick={() => handleDeleteCategory(data.category)} 
-                                        className="!px-3 !py-2 h-[38px] !text-red-600 hover:!bg-red-50" 
-                                        title="Delete Selected Category"
-                                        disabled={!data.category}
-                                    >
-                                        🗑️
-                                    </SecondaryButton>
-                                </div>
+                                <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.category || ''} onChange={e => setData('category', e.target.value)}>
+                                    <option value="">Select Category</option>
+                                    {categoryOptionsFor(data.category).map(category => <option key={category} value={category}>{category}</option>)}
+                                </select>
                             </div>
                             
                             <div><InputLabel value="Classification" /><TextInput className="w-full mt-1 text-sm font-bold" value={data.classification || ''} onChange={e => setData('classification', e.target.value)} placeholder="e.g. Laptop, Chair" /></div>
                             <div>
                                 <InputLabel value="Condition" />
                                 <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={unitValue('condition', 'Good') || 'Good'} onChange={e => setUnitValue('condition', e.target.value)}>
-                                    <option value="Good">Good</option>
-                                    <option value="Broken">Broken</option>
-                                    <option value="For Repair">For Repair</option><option value="Defective">Defective</option><option value="For checking">For checking</option>
-                                    <option value="Missing">Missing</option>
+                                    {conditionOptionsFor(unitValue('condition', 'Good')).map(condition => <option key={condition} value={condition}>{condition}</option>)}
                                 </select>
                             </div>
                         </div>
@@ -1561,10 +1528,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <div>
                                 <InputLabel value="Asset Status" />
                                 <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.asset_status || 'New'} onChange={e => setData('asset_status', e.target.value)}>
-                                    <option value="New">New</option>
-                                    <option value="Assigned">Assigned</option>
-                                    <option value="In Storage">In Storage</option>
-                                    <option value="Disposed">Disposed</option>
+                                    {statusOptionsFor(data.asset_status || 'New').map(status => <option key={status} value={status}>{status}</option>)}
                                 </select>
                             </div>
                             <div className="grid grid-cols-2 gap-4">
@@ -1611,9 +1575,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                             <div>
                                 <InputLabel value="Branch" />
-                                <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => setData('branch', e.target.value)}>
+                                <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
                                     <option value="">Select Branch</option>
-                                    {safeBranches.map((b, idx) => { if(!b) return null; const bn = typeof b === 'object' ? (b.name || '') : String(b); return bn ? <option key={idx} value={bn}>{bn}</option> : null; })}
+                                    {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
                                 </select>
                             </div>
                             
@@ -1627,22 +1591,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                             <div>
                                 <InputLabel value="Area" className="font-black text-xs" />
-                                <div className="flex gap-2 items-center mt-1">
-                                    <select className="block w-full border-gray-300 rounded-md shadow-sm text-sm font-bold flex-1" value={data.area || ''} onChange={e => setData('area', e.target.value)}>
-                                        <option value="">Select Area</option>
-                                        {allAreas.map((area, idx) => <option key={idx} value={area}>{area}</option>)}
-                                    </select>
-                                    <SecondaryButton type="button" onClick={() => setIsAddAreaModalOpen(true)} className="!px-3 !py-2 h-[38px]" title="Add New Area">➕</SecondaryButton>
-                                    <SecondaryButton 
-                                        type="button" 
-                                        onClick={() => handleDeleteArea(data.area)} 
-                                        className="!px-3 !py-2 h-[38px] !text-red-600 hover:!bg-red-50" 
-                                        title="Delete Selected Area"
-                                        disabled={!data.area}
-                                    >
-                                        🗑️
-                                    </SecondaryButton>
-                                </div>
+                                <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.area || ''} onChange={e => setData('area', e.target.value)} disabled={!data.branch}>
+                                    <option value="">Select Area</option>
+                                    {areaOptionsFor(data.branch, data.area).map(area => <option key={area} value={area}>{area}</option>)}
+                                </select>
                             </div>
 
                             <div><InputLabel value="Supplier Name" /><TextInput className="w-full mt-1 text-sm font-bold" value={data.supplier_name || ''} onChange={e => setData('supplier_name', e.target.value)} placeholder="e.g. PC Express" /></div>
@@ -1784,7 +1736,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <div className="pb-1"><span className="text-gray-500 font-bold text-xs">Remarks:</span> <p className="mt-1 whitespace-pre-line break-words font-black text-gray-900 text-xs">{viewingAsset?.remarks || 'None'}</p></div>
                             </div>
 
-                            <div className="space-y-4 bg-indigo-50/50 p-5 rounded-lg border border-indigo-50">
+                            <div className="asset-detail-assignment-panel space-y-4 bg-indigo-50/50 p-5 rounded-lg border border-indigo-50">
                                 <h4 className="text-[11px] font-black text-indigo-400 uppercase tracking-wider mb-2">Assignment Details</h4>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2">
                                     <span className="text-gray-500 font-bold text-xs">Assigned To:</span> 
@@ -1802,7 +1754,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <div className="flex justify-between pb-1"><span className="text-gray-500 font-bold text-xs">Area:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.area || 'N/A'}</span></div>
                             </div>
 
-                            <div className="space-y-4 bg-emerald-50/50 p-5 rounded-lg border border-emerald-50 md:col-span-2">
+                            <div className="asset-detail-financial-panel space-y-4 bg-emerald-50/50 p-5 rounded-lg border border-emerald-50 md:col-span-2">
                                 <h4 className="text-[11px] font-black text-emerald-500 uppercase tracking-wider mb-2">Procurement & Financials</h4>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                                     <div className="flex justify-between border-b border-emerald-100 pb-2"><span className="text-gray-500 font-bold text-xs">Supplier:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.supplier_name || 'N/A'}</span></div>
@@ -1826,7 +1778,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         <span className="text-gray-500 font-bold text-xs">Accumulated Depreciation:</span> 
                                         <span className="font-black text-red-500 text-xs">- ₱{getDepreciationData(viewingAsset).accumulated.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
                                     </div>
-                                    <div className="flex justify-between pb-1 pt-2 bg-emerald-100/50 px-2 rounded -mx-2">
+                                    <div className="asset-detail-current-value flex justify-between pb-1 pt-2 bg-emerald-100/50 px-2 rounded -mx-2">
                                         <span className="text-emerald-800 font-black text-xs uppercase">Current Book Value:</span> 
                                         <span className="font-black text-emerald-700 text-sm">₱{getDepreciationData(viewingAsset).current.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
                                     </div>
@@ -1872,52 +1824,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         />
                     </div>
                 </div>
-            </Modal>
-
-            <Modal show={isAddCategoryModalOpen} onClose={() => setIsAddCategoryModalOpen(false)} maxWidth="sm">
-                <form onSubmit={handleAddCategory} className="p-6">
-                    <h2 className="text-lg font-black text-gray-900 mb-4 uppercase tracking-wider">Add New Category</h2>
-                    <div>
-                        <InputLabel value="Category Name" className="font-black text-xs" />
-                        <TextInput 
-                            className="w-full mt-1 text-sm font-bold" 
-                            value={newCategoryName} 
-                            onChange={e => setNewCategoryName(e.target.value)} 
-                            placeholder="e.g. IT Equipment, Vehicles..." 
-                            required autoFocus
-                        />
-                        <p className="text-[10px] text-gray-500 mt-2 font-bold">
-                            Typing a category here allows you to immediately assign it to an asset. 
-                        </p>
-                    </div>
-                    <div className="mt-6 flex justify-end gap-3">
-                        <SecondaryButton type="button" onClick={() => setIsAddCategoryModalOpen(false)} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" className="font-black uppercase tracking-wider text-xs">Apply Category</PrimaryButton>
-                    </div>
-                </form>
-            </Modal>
-
-            <Modal show={isAddAreaModalOpen} onClose={() => setIsAddAreaModalOpen(false)} maxWidth="sm">
-                <form onSubmit={handleAddArea} className="p-6">
-                    <h2 className="text-lg font-black text-gray-900 mb-4 uppercase tracking-wider">Add New Area</h2>
-                    <div>
-                        <InputLabel value="Area Name" className="font-black text-xs" />
-                        <TextInput 
-                            className="w-full mt-1 text-sm font-bold" 
-                            value={newAreaName} 
-                            onChange={e => setNewAreaName(e.target.value)} 
-                            placeholder="e.g. IT Office, Warehouse..." 
-                            required autoFocus
-                        />
-                        <p className="text-[10px] text-gray-500 mt-2 font-bold">
-                            Typing an area here allows you to immediately assign it to an asset. 
-                        </p>
-                    </div>
-                    <div className="mt-6 flex justify-end gap-3">
-                        <SecondaryButton type="button" onClick={() => setIsAddAreaModalOpen(false)} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" className="font-black uppercase tracking-wider text-xs">Apply Area</PrimaryButton>
-                    </div>
-                </form>
             </Modal>
 
             <Modal show={isBulkTransferModalOpen} onClose={closeBulkTransferModal} maxWidth="md">
@@ -1971,7 +1877,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <InputLabel value="New Branch" className="font-black text-xs" />
                             <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={bulkTransferForm.data.branch || ''} onChange={e => bulkTransferForm.setData('branch', e.target.value)}>
                                 <option value="">Select Branch</option>
-                                {safeBranches.map((b, idx) => { if(!b) return null; const bn = typeof b === 'object' ? (b.name || '') : String(b); return bn ? <option key={idx} value={bn}>{bn}</option> : null; })}
+                                {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
                             </select>
                         </div>
                         
@@ -1995,14 +1901,71 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     <h2 className="text-xl font-black text-gray-900 mb-6 uppercase tracking-wider">Transfer Asset</h2>
                     <div className="space-y-4">
                         <div className="flex flex-wrap gap-5 text-sm font-bold">
-                            <label className="flex items-center gap-2"><input type="radio" checked={data.accountability_type === 'personal'} onChange={() => setData({ accountability_type: 'personal', user_ids: [], team_leader_id: '', user_id: '' })} /> Personal Accountability</label>
+                            <label className="flex items-center gap-2"><input type="radio" checked={data.accountability_type === 'personal'} onChange={() => { setData({ accountability_type: 'personal', user_ids: [], team_leader_id: '', user_id: '' }); setIsSharedEmployeeDropdownOpen(false); }} /> Personal Accountability</label>
                             <label className="flex items-center gap-2"><input type="radio" checked={data.accountability_type === 'shared'} onChange={() => setData('accountability_type', 'shared')} /> Shared Accountability</label>
                         </div>
                         {data.accountability_type === 'shared' && <div className="rounded-md border border-indigo-100 bg-indigo-50/50 p-3">
                             <div className="flex items-center justify-between"><p className="text-xs font-bold text-gray-600">Shared employees</p><button type="button" className="text-xs font-bold text-red-700 underline" onClick={() => setData('user_ids', data.team_leader_id ? [Number(data.team_leader_id)] : [])}>Clear selected</button></div>
                             <div className="mt-2 rounded-md border border-indigo-200 bg-white p-2"><p className="mb-1 text-[11px] font-black uppercase tracking-wide text-gray-500">Selected employees ({selectedTransferUsers.length})</p>{selectedTransferUsers.length ? <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">{selectedTransferUsers.map(user => { const isTeamLeader = Number(user.id) === Number(data.team_leader_id); return <span key={user.id} className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-1 text-xs font-bold text-indigo-800">{user.name}{isTeamLeader ? ' • team leader' : <button type="button" onClick={() => setData({ ...data, user_ids: data.user_ids.filter(id => Number(id) !== Number(user.id)), team_leader_id: Number(data.team_leader_id) === Number(user.id) ? '' : data.team_leader_id })} className="font-black text-red-600" aria-label={`Remove ${user.name}`}>×</button>}</span>; })}</div> : <p className="text-xs text-gray-500">No employees selected.</p>}</div>
-                            <select value="" onChange={e => { const id = Number(e.target.value); if (id && !data.user_ids.map(Number).includes(id)) setData('user_ids', [...data.user_ids, id]); }} className="mt-2 w-full rounded-md border-gray-300 text-sm"><option value="">Choose an employee to add…</option>{safeUsers.filter(user => !data.user_ids.map(Number).includes(Number(user.id)) && `${user.name} ${getSafeStr(user.position?.name || user.position)} ${getSafeStr(user.department?.name || user.department)}`.toLowerCase().includes(getSafeStr(userSearchTerm))).map(user => <option key={user.id} value={user.id}>{user.name} — {user.position?.name || user.position || 'No position'} ({user.department?.name || user.department || 'No department'})</option>)}</select>
-                            <input type="text" value={userSearchTerm} onChange={e => setUserSearchTerm(e.target.value)} className="mt-2 w-full rounded-md border-gray-300 text-sm" placeholder="Filter the employee dropdown by name, position, or department..." />
+                            <div
+                                className="relative mt-2"
+                                onBlur={event => {
+                                    if (!event.currentTarget.contains(event.relatedTarget)) setIsSharedEmployeeDropdownOpen(false);
+                                }}
+                            >
+                                <input
+                                    ref={sharedEmployeeSearchInputRef}
+                                    type="text"
+                                    value={sharedEmployeeSearch}
+                                    onFocus={() => setIsSharedEmployeeDropdownOpen(true)}
+                                    onChange={event => {
+                                        setSharedEmployeeSearch(event.target.value);
+                                        setIsSharedEmployeeDropdownOpen(true);
+                                    }}
+                                    onKeyDown={event => {
+                                        if (event.key === 'Escape') setIsSharedEmployeeDropdownOpen(false);
+                                        if (event.key === 'ArrowDown' && isSharedEmployeeDropdownOpen && sharedEmployeeChoices.length) {
+                                            event.preventDefault();
+                                            document.getElementById('shared-employee-options')?.querySelector('button')?.focus();
+                                        }
+                                        if (event.key === 'Enter') {
+                                            event.preventDefault();
+                                            if (isSharedEmployeeDropdownOpen && sharedEmployeeChoices.length) selectSharedEmployee(sharedEmployeeChoices[0]);
+                                        }
+                                    }}
+                                    aria-label="Search employees to add"
+                                    aria-expanded={isSharedEmployeeDropdownOpen}
+                                    aria-controls={isSharedEmployeeDropdownOpen ? 'shared-employee-options' : undefined}
+                                    aria-autocomplete="list"
+                                    autoComplete="off"
+                                    className="w-full rounded-md border-gray-300 bg-white py-2 pl-3 pr-10 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                                    placeholder="Choose an employee or type to search..."
+                                />
+                                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
+                                    <svg className="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                        <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
+                                    </svg>
+                                </div>
+                                {isSharedEmployeeDropdownOpen && (
+                                    <div id="shared-employee-options" role="listbox" aria-label="Matching employees" className="absolute z-50 mt-1 max-h-52 w-full overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+                                        {sharedEmployeeChoices.length ? sharedEmployeeChoices.map(user => (
+                                            <button
+                                                key={user.id}
+                                                type="button"
+                                                role="option"
+                                                aria-selected="false"
+                                                onMouseDown={event => event.preventDefault()}
+                                                onClick={() => selectSharedEmployee(user)}
+                                                className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 focus:bg-indigo-50 focus:text-indigo-700 focus:outline-none"
+                                            >
+                                                {user.name} — {user.position?.name || user.position || 'No position'} ({user.department?.name || user.department || 'No department'})
+                                            </button>
+                                        )) : (
+                                            <p className="px-3 py-2 text-sm text-gray-500">No matching employees.</p>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
                             <select className="mt-2 w-full rounded-md border-gray-300 text-sm" value={data.team_leader_id || ''} onChange={e => setData('team_leader_id', e.target.value)}><option value="">Select team leader</option>{transferLeaderCandidates.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
                         </div>}
                         {data.accountability_type === 'personal' && <>
@@ -2043,9 +2006,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                         <div>
                             <InputLabel value="New Branch" className="font-black text-xs" />
-                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => setData('branch', e.target.value)}>
+                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
                                 <option value="">Select Branch</option>
-                                {safeBranches.map((b, idx) => { if(!b) return null; const bn = typeof b === 'object' ? (b.name || '') : String(b); return bn ? <option key={idx} value={bn}>{bn}</option> : null; })}
+                                {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
                             </select>
                         </div>
                         
@@ -2059,22 +2022,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         
                         <div>
                             <InputLabel value="Area" className="font-black text-xs" />
-                            <div className="flex gap-2 items-center mt-1">
-                                <select className="block w-full border-gray-300 rounded-md shadow-sm text-sm font-bold flex-1" value={data.area || ''} onChange={e => setData('area', e.target.value)}>
-                                    <option value="">Select Area</option>
-                                    {allAreas.map((area, idx) => <option key={idx} value={area}>{area}</option>)}
-                                </select>
-                                <SecondaryButton type="button" onClick={() => setIsAddAreaModalOpen(true)} className="!px-3 !py-2 h-[38px]" title="Add New Area">➕</SecondaryButton>
-                                <SecondaryButton 
-                                    type="button" 
-                                    onClick={() => handleDeleteArea(data.area)} 
-                                    className="!px-3 !py-2 h-[38px] !text-red-600 hover:!bg-red-50" 
-                                    title="Delete Selected Area"
-                                    disabled={!data.area}
-                                >
-                                    🗑️
-                                </SecondaryButton>
-                            </div>
+                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.area || ''} onChange={e => setData('area', e.target.value)} disabled={!data.branch}>
+                                <option value="">Select Area</option>
+                                {areaOptionsFor(data.branch, data.area).map(area => <option key={area} value={area}>{area}</option>)}
+                            </select>
                         </div>
 
                     </div>
@@ -2112,9 +2063,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <InputLabel value="Fallback Branch (optional)" className="font-black text-xs" />
                             <select value={importFallbackBranch} onChange={e => setImportFallbackBranch(e.target.value)} className="mt-2 block w-full rounded-md border-gray-300 text-sm font-bold">
                                 <option value="">Use workbook Branch value</option>
-                                {branchOptions.filter(branch => branch !== 'Unassigned').map(branch => <option key={branch} value={branch}>{branch}</option>)}
+                                {branchOptions.filter(branch => branch !== 'Unassigned').map(branch => {
+                                    const location = safeBranches.find(item => branchName(item) === branch);
+                                    return <option key={branch} value={branch}>{branchLabel(location) || branch}</option>;
+                                })}
                             </select>
-                            <p className="mt-1 text-xs text-gray-500">Branch prefix wins first: GH, MKT, or ALB. If no prefix exists, the workbook value is used, then this fallback.</p>
+                            <p className="mt-1 text-xs text-gray-500">Branch prefix wins first: GH, MKT, ALB, MPF, or MBO. If no prefix exists, the workbook value is used, then this fallback.</p>
                         </div>
                     </div>
                     

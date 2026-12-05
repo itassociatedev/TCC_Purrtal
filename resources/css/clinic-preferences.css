@@ -32,9 +32,9 @@ html[data-clinic-theme=dark] :is(.clinic-shell,[role=dialog]) :is([class*="bg-wh
 html[data-clinic-theme=dark] :is(.clinic-shell,[role=dialog]) :is(.text-black,.text-gray-900,.text-gray-800,.text-gray-700,.text-slate-900,.text-slate-800,.text-slate-700,h1,h2,h3,h4,label,legend){color:#e2e8f0!important}
 html[data-clinic-theme=dark] :is(.clinic-shell,[role=dialog]) :is(.text-gray-600,.text-gray-500,.text-slate-600,.text-slate-500){color:#a9b6ca!important}
 html[data-clinic-theme=dark] :is(.clinic-shell,[role=dialog]) :is(.border-gray-100,.border-gray-200,.border-slate-200,.divide-gray-200){border-color:#354153!important}
-html[data-clinic-theme=dark] .clinic-sidebar a{color:#bac7da!important}
-html[data-clinic-theme=dark] .clinic-sidebar :is(a:hover,a[aria-current=page],a.bg-gray-100,a.bg-indigo-50){background:#303a4c!important;color:#fff!important;box-shadow:inset 3px 0 #e2e8f0}
-html[data-clinic-theme=dark] .clinic-sidebar a[aria-current=page] :is(svg,span){color:#fff!important}
+html[data-clinic-theme=dark] .clinic-sidebar :is(a,button){color:#bac7da!important}
+html[data-clinic-theme=dark] .clinic-sidebar :is(a:hover,a[aria-current=page],a.bg-gray-100,a.bg-indigo-50,button:hover,button.bg-gray-100,button.bg-indigo-50){background:#303a4c!important;color:#fff!important;box-shadow:inset 3px 0 #e2e8f0}
+html[data-clinic-theme=dark] .clinic-sidebar :is(a:hover,a[aria-current=page],a.bg-gray-100,a.bg-indigo-50,button:hover,button.bg-gray-100,button.bg-indigo-50) :is(svg,span){color:#fff!important}
 html[data-clinic-theme=dark] :is(.clinic-shell,[role=dialog],.clinic-guest) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea){background:#111923!important;border-color:#46536a!important;color:#e2e8f0!important;--tw-ring-color:#94a3b8}
 html[data-clinic-theme=dark] :is(.clinic-shell,[role=dialog]) input::placeholder,html[data-clinic-theme=dark] :is(.clinic-shell,[role=dialog]) textarea::placeholder{color:#8999b0!important}
 html[data-clinic-theme=dark] .clinic-content table thead th{background:#263143!important;color:#cbd5e1!important;border-color:#354153}

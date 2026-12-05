@@ -45,13 +45,17 @@ class AdminMiddleware
 
     private function userCanAccessAdminModule($user, ?string $module, Request $request): bool
     {
+        $routeName = $request->route()?->getName();
+        if ($module === 'assets' && str_starts_with((string) $routeName, 'admin.assets.settings')) {
+            return AssetAccess::canManageAssetSettings($user);
+        }
+
         if ($user->canAccessModule($module)) {
             return true;
         }
 
         // Accountability (assets) is not an ACL module; it uses the same asset admin roles as AssetController
         if ($module === 'assets') {
-            $routeName = $request->route()?->getName();
             if (in_array($routeName, ['admin.assets.index', 'admin.assets.entry', 'admin.assets.store'], true)) {
                 return AssetAccess::canEnter($user);
             }

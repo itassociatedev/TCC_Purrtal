@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
@@ -24,6 +25,7 @@ class Asset extends Model
         'supplier_id',
         'supplier_name',
         'warranty_expiration',
+        'deviation',
         'condition',
         'unit_value',
         'qty',
@@ -37,7 +39,25 @@ class Asset extends Model
         'image_path',
         'accountability_form',
         'accountability_type',
+        'archived_at',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'archived_at' => 'datetime',
+        ];
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->whereNull('archived_at');
+    }
+
+    public function scopeArchived(Builder $query): Builder
+    {
+        return $query->whereNotNull('archived_at');
+    }
 
     // This links the asset back to your PR/PO Supplier list!
     public function supplier()

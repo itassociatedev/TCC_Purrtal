@@ -166,3 +166,6 @@
 :root[data-clinic-theme="dark"][data-clinic-appearance] :is([class*="bg-white/"],[class*="bg-gray-50/"],[class*="bg-slate-50/"]) { background-color:#1d2532f2!important; }
 :root[data-clinic-theme="dark"][data-clinic-appearance] :is(.from-white,.from-gray-50,.from-slate-50) { --tw-gradient-from:#1d2532 var(--tw-gradient-from-position)!important; --tw-gradient-to:rgb(29 37 50 / 0) var(--tw-gradient-to-position)!important; --tw-gradient-stops:var(--tw-gradient-from),var(--tw-gradient-to)!important; }
 :root[data-clinic-theme="dark"][data-clinic-appearance] :is(.to-white,.to-gray-50,.to-slate-50) { --tw-gradient-to:#263143 var(--tw-gradient-to-position)!important; }
+html[data-clinic-theme=dark] [role=dialog] .asset-detail-assignment-panel { background-color:#252d45!important;border-color:#414c70!important; }
+html[data-clinic-theme=dark] [role=dialog] .asset-detail-financial-panel { background-color:#153b33!important;border-color:#387769!important; }
+html[data-clinic-theme=dark] [role=dialog] .asset-detail-current-value { background-color:#245348!important; }

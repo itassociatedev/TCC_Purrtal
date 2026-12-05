@@ -1,0 +1,220 @@
+<?php
+
+use App\Exports\ArchivedAssetsExport;
+use App\Exports\AssetTemplateExport;
+use App\Http\Controllers\Admin\AssetController;
+use App\Models\ArchivedAsset;
+use App\Models\Asset;
+use App\Models\Role;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Maatwebsite\Excel\Events\AfterSheet;
+use Tests\TestCase;
+
+uses(TestCase::class);
+
+beforeEach(function () {
+    Schema::dropIfExists('system_logs');
+    Schema::dropIfExists('archived_assets');
+    Schema::dropIfExists('asset_import_items');
+    Schema::dropIfExists('asset_user');
+    Schema::dropIfExists('asset_photo_submissions');
+    Schema::dropIfExists('assets');
+    Schema::create('assets', function (Blueprint $table) {
+        $table->id();
+        $table->string('name');
+        $table->string('asset_tag')->unique();
+        $table->string('category')->nullable();
+        $table->string('classification')->nullable();
+        $table->string('department')->nullable();
+        $table->string('branch')->nullable();
+        $table->string('assigned_personnel')->nullable();
+        $table->unsignedBigInteger('user_id')->nullable();
+        $table->string('accountability_type', 20)->default('personal');
+        $table->string('area')->nullable();
+        $table->date('purchase_date')->nullable();
+        $table->unsignedBigInteger('supplier_id')->nullable();
+        $table->string('supplier_name')->nullable();
+        $table->date('warranty_expiration')->nullable();
+        $table->string('deviation')->nullable();
+        $table->string('condition')->default('Good');
+        $table->decimal('unit_value', 12, 2)->default(0);
+        $table->integer('qty')->default(1);
+        $table->decimal('total_value', 12, 2)->default(0);
+        $table->string('asset_status')->default('New');
+        $table->string('image_path')->nullable();
+        $table->string('model_no')->nullable();
+        $table->string('serial_no')->nullable();
+        $table->string('color')->nullable();
+        $table->text('remarks')->nullable();
+        $table->string('photo_path')->nullable();
+        $table->string('accountability_form')->nullable();
+        $table->timestamp('archived_at')->nullable()->index();
+        $table->timestamps();
+    });
+    Schema::create('system_logs', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('user_id')->nullable();
+        $table->string('action');
+        $table->string('module');
+        $table->text('description');
+        $table->string('ip_address')->nullable();
+        $table->text('user_agent')->nullable();
+        $table->timestamps();
+    });
+    Schema::create('asset_user', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('asset_id');
+        $table->unsignedBigInteger('user_id');
+        $table->string('accountability_type', 20)->default('personal');
+        $table->boolean('is_team_leader')->default(false);
+        $table->timestamps();
+        $table->unique(['asset_id', 'user_id']);
+    });
+    Schema::create('asset_photo_submissions', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('asset_id');
+        $table->string('submission_type', 30)->default('photo_update');
+        $table->json('asset_data')->nullable();
+        $table->unsignedBigInteger('submitted_by')->nullable();
+        $table->unsignedBigInteger('reviewed_by')->nullable();
+        $table->string('temporary_path');
+        $table->string('status', 20)->default('pending');
+        $table->text('rejection_reason')->nullable();
+        $table->string('onedrive_item_id')->nullable();
+        $table->string('onedrive_url')->nullable();
+        $table->timestamp('reviewed_at')->nullable();
+        $table->timestamps();
+    });
+    Schema::create('asset_import_items', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('asset_id')->nullable();
+        $table->unsignedBigInteger('asset_import_batch_id')->nullable();
+        $table->boolean('created_by_batch')->default(false);
+        $table->json('before_values')->nullable();
+        $table->string('after_hash')->nullable();
+        $table->timestamps();
+    });
+
+    $migration = require base_path('database/migrations/2026_12_05_000002_create_archived_assets_table.php');
+    $migration->up();
+    $migration = require base_path('database/migrations/2026_12_05_000003_move_archived_assets_out_of_assets_table.php');
+    $migration->up();
+
+    $admin = new User(['name' => 'Test Admin']);
+    $admin->setRelation('role', new Role(['name' => 'Admin']));
+    Auth::setUser($admin);
+});
+
+test('archiving removes the asset row and keeps a full archive snapshot', function () {
+    $activeAsset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Active Laptop', 'asset_tag' => 'GH-90001']));
+    $archivedAsset = Asset::withoutEvents(fn () => Asset::create([
+        'name' => 'Archived Laptop',
+        'asset_tag' => 'GH-90002',
+        'serial_no' => 'ARCHIVE-SERIAL',
+        'deviation' => 'Minor casing marks',
+        'remarks' => 'Keep original record details',
+        'accountability_type' => 'shared',
+    ]));
+
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive($archivedAsset));
+
+    $this->assertDatabaseMissing('assets', ['id' => $archivedAsset->id]);
+    expect(Asset::active()->pluck('id')->all())->toBe([$activeAsset->id]);
+
+    $snapshot = ArchivedAsset::where('source_asset_id', $archivedAsset->id)->firstOrFail();
+    expect($snapshot->name)->toBe('Archived Laptop');
+    expect($snapshot->serial_no)->toBe('ARCHIVE-SERIAL');
+    expect($snapshot->deviation)->toBe('Minor casing marks');
+    expect($snapshot->remarks)->toBe('Keep original record details');
+    expect($snapshot->accountability_type)->toBe('shared');
+    expect($snapshot->archived_at)->not->toBeNull();
+});
+
+test('restoring recreates the active asset and reconnects import history', function () {
+    $asset = Asset::withoutEvents(fn () => Asset::create([
+        'name' => 'Archived Desktop',
+        'asset_tag' => 'GH-90003',
+        'remarks' => 'Original details',
+    ]));
+    $importItemId = DB::table('asset_import_items')->insertGetId([
+        'asset_id' => $asset->id,
+        'asset_import_batch_id' => 1,
+        'created_by_batch' => true,
+        'after_hash' => 'test-hash',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive($asset));
+    $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
+    $this->assertDatabaseMissing('assets', ['id' => $asset->id]);
+    $this->assertDatabaseHas('asset_import_items', ['id' => $importItemId, 'asset_id' => null]);
+
+    Asset::withoutEvents(fn () => app(AssetController::class)->restore($snapshot));
+
+    $restoredAsset = Asset::where('asset_tag', 'GH-90003')->firstOrFail();
+    expect($restoredAsset->name)->toBe('Archived Desktop');
+    expect($restoredAsset->remarks)->toBe('Original details');
+    expect($restoredAsset->archived_at)->toBeNull();
+    expect(ArchivedAsset::where('source_asset_id', $asset->id)->exists())->toBeFalse();
+    $this->assertDatabaseHas('asset_import_items', ['id' => $importItemId, 'asset_id' => $restoredAsset->id]);
+    expect(Asset::active()->pluck('id')->all())->toBe([$restoredAsset->id]);
+});
+
+test('bulk archive removes selected assets from the overview', function () {
+    $firstAsset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop One', 'asset_tag' => 'GH-90004']));
+    $secondAsset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop Two', 'asset_tag' => 'GH-90005']));
+
+    Asset::withoutEvents(fn () => app(AssetController::class)->bulkArchive(Request::create('/admin/assets/bulk-archive', 'POST', [
+        'ids' => [$firstAsset->id, $secondAsset->id],
+    ])));
+
+    expect(ArchivedAsset::count())->toBe(2);
+    expect(Asset::active()->count())->toBe(0);
+    expect(Asset::count())->toBe(0);
+});
+
+test('the move migration backfills archived assets and removes their source rows', function () {
+    $asset = Asset::withoutEvents(fn () => Asset::create([
+        'name' => 'Existing Archive',
+        'asset_tag' => 'GH-90006',
+        'deviation' => 'Legacy note',
+        'remarks' => 'Preserve this snapshot',
+        'archived_at' => now(),
+    ]));
+
+    Schema::dropIfExists('archived_assets');
+    $migration = require base_path('database/migrations/2026_12_05_000002_create_archived_assets_table.php');
+    $migration->up();
+    $migration = require base_path('database/migrations/2026_12_05_000003_move_archived_assets_out_of_assets_table.php');
+    $migration->up();
+
+    $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
+    expect($snapshot->name)->toBe('Existing Archive');
+    expect($snapshot->deviation)->toBe('Legacy note');
+    expect($snapshot->remarks)->toBe('Preserve this snapshot');
+    $this->assertDatabaseMissing('assets', ['id' => $asset->id]);
+});
+
+test('archived export uses the import template headings and asset columns', function () {
+    $asset = new ArchivedAsset([
+        'name' => 'Export Laptop',
+        'asset_tag' => 'GH-90007',
+        'serial_no' => 'EXPORT-SERIAL',
+        'deviation' => 'Battery issue',
+    ]);
+
+    $export = new ArchivedAssetsExport;
+
+    expect($export->headings())->toBe((new AssetTemplateExport)->headings());
+    expect($export->map($asset))->toHaveCount(count($export->headings()));
+    expect($export->map($asset)[0])->toBe('Export Laptop');
+    expect($export->map($asset)[1])->toBe('GH-90007');
+    expect($export->map($asset)[17])->toBe('Battery issue');
+    expect(array_key_exists(AfterSheet::class, $export->registerEvents()))->toBeTrue();
+});

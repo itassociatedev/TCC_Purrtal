@@ -55,6 +55,15 @@ class AssetAccess
         return self::isIt($user);
     }
 
+    public static function canManageAssetSettings($user): bool
+    {
+        $department = self::value($user?->department?->name);
+
+        return $department === 'it'
+            || str_contains($department, 'information technology')
+            || preg_match('/(^|\s)it(\s|$)/i', $department) === 1;
+    }
+
     public static function canPrintAssetStickers($user): bool
     {
         $department = self::value($user?->department?->name);

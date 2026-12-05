@@ -4,6 +4,9 @@ namespace App\Services;
 
 use App\Models\Asset;
 use App\Models\AssetPhotoSubmission;
+use App\Models\Branch;
+use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Builds the next branch-based asset tag (for example GH-00378).
@@ -26,6 +29,24 @@ class AssetTagGenerator
         if (str_starts_with($branch, '{')) {
             $decoded = json_decode($branch, true);
             $branch = (string) ($decoded['code'] ?? $decoded['name'] ?? '');
+        }
+
+        $assetLocationCode = AssetBranchLocationService::codeForBranch($branch);
+        if ($assetLocationCode) {
+            return $assetLocationCode;
+        }
+
+        if (Facade::getFacadeApplication() !== null
+            && Schema::hasTable('branches')
+            && Schema::hasColumn('branches', 'code')) {
+            $storedCode = Branch::query()
+                ->whereRaw('LOWER(name) = ?', [strtolower($branch)])
+                ->orWhereRaw('UPPER(code) = ?', [strtoupper($branch)])
+                ->value('code');
+
+            if ($storedCode) {
+                return strtoupper($storedCode);
+            }
         }
 
         $normalized = strtolower((string) preg_replace('/[^a-z0-9]/i', '', $branch));

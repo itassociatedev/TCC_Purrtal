@@ -4,18 +4,21 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
-import SelectInput from '@/Components/SelectInput';
 
-export default function AddAssetModal({ show, onClose, suppliers, departments, branches, onSubmit }) {
+export default function AddAssetModal({ show, onClose, suppliers, departments, branches, assetOptions = {}, onSubmit }) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [imagePreview, setImagePreview] = useState('');
+    const branchNames = (branches || []).map(branch => typeof branch === 'object' ? branch?.name : branch).filter(Boolean);
+    const categories = Array.isArray(assetOptions?.categories) ? assetOptions.categories : [];
+    const conditions = Array.isArray(assetOptions?.conditions) ? assetOptions.conditions : ['Good'];
+    const statuses = Array.isArray(assetOptions?.statuses) ? assetOptions.statuses : ['New', 'Assigned', 'In Storage'];
     const form = useForm({
         name: '',
         asset_tag: '',
         category: '',
         classification: '',
         department: '',
-        branch: 'Makati',
+        branch: branchNames[0] || '',
         area: '',
         assigned_personnel: '',
         purchase_date: '',
@@ -31,6 +34,19 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
         remarks: '',
         image: null,
     });
+    const areas = Array.isArray(assetOptions?.areasByBranch?.[form.data.branch])
+        ? assetOptions.areasByBranch[form.data.branch]
+        : [];
+    const changeBranch = branch => {
+        const availableAreas = Array.isArray(assetOptions?.areasByBranch?.[branch])
+            ? assetOptions.areasByBranch[branch]
+            : [];
+        form.setData({
+            ...form.data,
+            branch,
+            area: availableAreas.includes(form.data.area) ? form.data.area : '',
+        });
+    };
 
     useEffect(() => {
         if (!show) return undefined;
@@ -92,7 +108,10 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Category</label>
-                                <TextInput value={form.data.category} onChange={e => form.setData('category', e.target.value)} className="mt-1 w-full" />
+                                <select value={form.data.category} onChange={e => form.setData('category', e.target.value)} className="mt-1 w-full rounded-md border-gray-300">
+                                    <option value="">Select category</option>
+                                    {categories.map(category => <option key={category} value={category}>{category}</option>)}
+                                </select>
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Classification</label>
@@ -103,12 +122,24 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Department</label>
-                                <TextInput value={form.data.department} onChange={e => form.setData('department', e.target.value)} className="mt-1 w-full" />
+                                <select value={form.data.department} onChange={e => form.setData('department', e.target.value)} className="mt-1 w-full rounded-md border-gray-300">
+                                    <option value="">Select department</option>
+                                    {departments?.map(department => {
+                                        const name = typeof department === 'object' ? department?.name : department;
+                                        return name ? <option key={typeof department === 'object' ? department.id : name} value={name}>{name}</option> : null;
+                                    })}
+                                </select>
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Branch</label>
-                                <TextInput value={form.data.branch} onChange={e => form.setData('branch', e.target.value)} className="mt-1 w-full" list="asset-branch-options" placeholder="Greenhills, Makati or Alabang" />
-                                <datalist id="asset-branch-options"><option value="Greenhills" /><option value="Makati" /><option value="Alabang" /></datalist>
+                                <select value={form.data.branch} onChange={e => changeBranch(e.target.value)} className="mt-1 w-full rounded-md border-gray-300">
+                                    <option value="">Select branch</option>
+                                    {branches?.map(branch => {
+                                        const name = typeof branch === 'object' ? branch?.name : branch;
+                                        const label = typeof branch === 'object' && branch?.parent ? `${name} (${branch.parent})` : name;
+                                        return name ? <option key={name} value={name}>{label}</option> : null;
+                                    })}
+                                </select>
                             </div>
                         </div>
 
@@ -119,7 +150,10 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                             </div>
                             <div>
                                 <label className="block text-sm font-medium text-gray-700">Area</label>
-                                <TextInput value={form.data.area} onChange={e => form.setData('area', e.target.value)} className="mt-1 w-full" />
+                                <select value={form.data.area} onChange={e => form.setData('area', e.target.value)} className="mt-1 w-full rounded-md border-gray-300" disabled={!form.data.branch}>
+                                    <option value="">Select area</option>
+                                    {areas.map(area => <option key={area} value={area}>{area}</option>)}
+                                </select>
                             </div>
                         </div>
 
@@ -155,10 +189,7 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                                     onChange={e => form.setData('condition', e.target.value)}
                                     className="mt-1 w-full rounded-md border-gray-300"
                                 >
-                                    <option value="Excellent">Excellent</option>
-                                    <option value="Good">Good</option>
-                                    <option value="Fair">Fair</option>
-                                    <option value="Poor">Poor</option><option value="Defective">Defective</option><option value="For checking">For checking</option>
+                                    {conditions.map(condition => <option key={condition} value={condition}>{condition}</option>)}
                                 </select>
                             </div>
                         </div>
@@ -171,11 +202,7 @@ export default function AddAssetModal({ show, onClose, suppliers, departments, b
                                     onChange={e => form.setData('asset_status', e.target.value)}
                                     className="mt-1 w-full rounded-md border-gray-300"
                                 >
-                                    <option value="New">New</option>
-                                    <option value="Assigned">Assigned</option>
-                                    <option value="In Storage">In Storage</option>
-                                    <option value="Maintenance">Maintenance</option>
-                                    <option value="Disposed">Disposed</option>
+                                    {[...new Set([...statuses, form.data.asset_status].filter(Boolean))].map(status => <option key={status} value={status}>{status}</option>)}
                                 </select>
                             </div>
                             <div>

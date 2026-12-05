@@ -6,13 +6,14 @@ use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\AssetBranchLocationService;
 use App\Services\AssetTagGenerator;
+use App\Services\AssetDropdownOptionService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage; // 泙 CRITICAL: Required for saving images
 use App\Models\Department; // Make sure this is imported
-use App\Models\Branch;      // <-- This is the one missing causing the crash!
 use App\Models\SystemLog;   // 🟢 Added for tracking
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,8 @@ use Maatwebsite\Excel\Facades\Excel;
 use App\Models\AssetImportBatch;
 use App\Models\AssetImportItem;
 use App\Exports\AssetTemplateExport;
+use App\Exports\ArchivedAssetsExport;
+use App\Models\ArchivedAsset;
 use App\Models\AssetPhotoSubmission;
 use App\Support\AssetAccess;
 use Illuminate\Support\Str;
@@ -53,15 +56,35 @@ class AssetController extends Controller
         $this->attachDraftAssetData($rejectedPhotoSubmissions);
 
         return Inertia::render('Admin/Assets', [
-            'assets' => Asset::with(['user', 'supplier', 'accountableUsers.department', 'accountableUsers.position'])->latest()->get(),
+            'assets' => Asset::active()->with(['user', 'supplier', 'accountableUsers.department', 'accountableUsers.position'])->latest()->get(),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'users' => $users,
             'leaderUserIds' => $leaderUserIds,
-            'branches' => Branch::all(),
+            'branches' => app(AssetBranchLocationService::class)->all(),
             'departments' => Department::all(),
+            'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
             'canReviewPhotos' => $isIt,
         ]);
+    }
+
+    public function archived()
+    {
+        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+
+        return Inertia::render('Admin/ArchivedAssets', [
+            'assets' => ArchivedAsset::query()
+                ->with(['user', 'supplier'])
+                ->latest('archived_at')
+                ->get(),
+        ]);
+    }
+
+    public function exportArchivedAssets()
+    {
+        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+
+        return Excel::download(new ArchivedAssetsExport(), 'archived_assets.xlsx');
     }
 
     public function entry()
@@ -84,8 +107,9 @@ class AssetController extends Controller
             // not receive the full asset-management record creation privileges.
             'assets' => Asset::select('id', 'name', 'asset_tag', 'image_path')->orderBy('asset_tag')->get(),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
-            'branches' => Branch::all(),
+            'branches' => app(AssetBranchLocationService::class)->all(),
             'departments' => Department::all(),
+            'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
             'canEnterAssets' => true,
             'canAddAssetRecords' => AssetAccess::canEnter($user),
@@ -354,17 +378,100 @@ public function update(Request $request, Asset $asset)
         return back()->with('success', 'Asset updated successfully.');
     }
 
-    public function destroy(Asset $asset)
+    public function archive(Asset $asset)
     {
-        // 泙 PREVENT ORPHANED IMAGES
-        if ($asset->image_path && Storage::disk('public')->exists($asset->image_path)) {
-            Storage::disk('public')->delete($asset->image_path);
-        }
-        
-        $assetTag = $asset->asset_tag; // Save tag for the log before object is deleted
-        $asset->delete();
+        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
 
-        return back()->with('success', 'Asset deleted successfully.');
+        DB::transaction(function () use ($asset) {
+            $asset = Asset::query()->lockForUpdate()->findOrFail($asset->id);
+            abort_if($asset->archived_at, 404);
+
+            $this->storeArchiveSnapshot($asset);
+        });
+
+        return back()->with('success', 'Asset moved to Archived Assets.');
+    }
+
+    public function restore(ArchivedAsset $archivedAsset)
+    {
+        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+
+        DB::transaction(function () use ($archivedAsset) {
+            $archivedAsset = ArchivedAsset::query()->lockForUpdate()->findOrFail($archivedAsset->id);
+            abort_if(
+                Asset::where('asset_tag', $archivedAsset->asset_tag)->exists(),
+                409,
+                'An active asset already uses this asset tag. Resolve the duplicate before restoring.'
+            );
+
+            $attributes = $archivedAsset->getAttributes();
+            unset(
+                $attributes['id'],
+                $attributes['source_asset_id'],
+                $attributes['archived_at'],
+                $attributes['updated_at'],
+                $attributes['accountability_snapshot'],
+                $attributes['photo_submissions_snapshot'],
+                $attributes['import_item_ids_snapshot']
+            );
+
+            $asset = new Asset();
+            $asset->forceFill($attributes);
+            $asset->save();
+
+            $this->restoreArchivedAssetRelationships($archivedAsset, $asset);
+            $archivedAsset->delete();
+        });
+
+        return back()->with('success', 'Asset restored to the overview.');
+    }
+
+    private function restoreArchivedAssetRelationships(ArchivedAsset $archivedAsset, Asset $asset): void
+    {
+        $accountability = $archivedAsset->accountability_snapshot ?? [];
+        $photoSubmissions = $archivedAsset->photo_submissions_snapshot ?? [];
+        $userIds = collect($accountability)
+            ->pluck('user_id')
+            ->merge(collect($photoSubmissions)->pluck('submitted_by'))
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+
+        if ($userIds->isNotEmpty()) {
+            $existingUserIds = DB::table('users')
+                ->whereIn('id', $userIds)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id);
+            abort_if(
+                $userIds->diff($existingUserIds)->isNotEmpty(),
+                409,
+                'A linked user account no longer exists. Restore that account before restoring this asset.'
+            );
+        }
+
+        foreach ($accountability as $row) {
+            unset($row['id']);
+            $row['asset_id'] = $asset->id;
+            DB::table('asset_user')->insert($row);
+        }
+
+        foreach ($photoSubmissions as $row) {
+            unset($row['id']);
+            $row['asset_id'] = $asset->id;
+            if (! empty($row['reviewed_by']) && ! DB::table('users')->where('id', $row['reviewed_by'])->exists()) {
+                $row['reviewed_by'] = null;
+            }
+            DB::table('asset_photo_submissions')->insert($row);
+        }
+
+        $importItemIds = $archivedAsset->import_item_ids_snapshot ?? [];
+        if ($importItemIds !== []) {
+            DB::table('asset_import_items')
+                ->whereIn('id', $importItemIds)
+                ->whereNull('asset_id')
+                ->update(['asset_id' => $asset->id]);
+        }
     }
 
     public function bulkTransfer(Request $request)
@@ -538,7 +645,7 @@ public function update(Request $request, Asset $asset)
 
             $rows = array_slice($rows, $headerRowIndex + 1);
             $created = 0; $updated = 0;
-            $branchCodes = ['gh' => 'Greenhills', 'mkt' => 'Makati', 'alb' => 'Alabang'];
+            $branchCodes = self::branchCodeMap();
 
             $fallbackBranch = trim((string) $request->input('fallback_branch')) ?: null;
 
@@ -620,6 +727,11 @@ public function update(Request $request, Asset $asset)
         };
         $tagKeys = ['tag', 'asset tag', 'assettag', 'asset_tag'];
         $out = [];
+        $knownCodes = implode('|', array_map(
+            fn ($code) => preg_quote($code, '/'),
+            array_keys(self::branchCodeMap())
+        ));
+        $branchCodePattern = '/^('.$knownCodes.')\b/i';
 
         foreach ($rows as $row) {
             $tag = '';
@@ -635,7 +747,7 @@ public function update(Request $request, Asset $asset)
             }
 
             $code = null;
-            if ($tag !== '' && preg_match('/^(GH|MKT|ALB)\b/i', $tag, $m)) {
+            if ($tag !== '' && preg_match($branchCodePattern, $tag, $m)) {
                 $code = strtoupper($m[1]);
             }
             $code ??= AssetTagGenerator::codeForBranch(trim((string) ($row['branch'] ?? '')) ?: $defaultBranch);
@@ -681,11 +793,25 @@ public function update(Request $request, Asset $asset)
 
     private static function branchFromAssetTag(string $tag, array $branchCodes): ?string
     {
-        if (preg_match('/^(GH|MKT|ALB)(?:[-_\s]|\d|$)/i', trim($tag), $match)) {
+        $knownCodes = implode('|', array_map(
+            fn ($code) => preg_quote($code, '/'),
+            array_keys($branchCodes)
+        ));
+        if ($knownCodes !== '' && preg_match('/^('.$knownCodes.')(?:[-_\s]|\d|$)/i', trim($tag), $match)) {
             return $branchCodes[strtolower($match[1])] ?? null;
         }
 
         return null;
+    }
+
+    private static function branchCodeMap(): array
+    {
+        return [
+            'gh' => 'Greenhills',
+            'mkt' => 'Makati',
+            'alb' => 'Alabang',
+            ...AssetBranchLocationService::tagCodeNames(),
+        ];
     }
 
     private static function parseImportDate($value): ?string
@@ -695,39 +821,76 @@ public function update(Request $request, Asset $asset)
         return strtotime((string) $value) ? date('Y-m-d', strtotime((string) $value)) : null;
     }
 
-    public function bulkDelete(Request $request)
+    public function bulkArchive(Request $request)
     {
-        $request->validate([
-            'ids' => 'required|array',
-            'ids.*' => 'exists:assets,id',
+        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer', 'distinct', 'exists:assets,id'],
         ]);
 
-        // Clean up images for all deleted assets
-        $assets = Asset::whereIn('id', $request->ids)->get();
-        foreach ($assets as $asset) {
-            if ($asset->image_path && Storage::disk('public')->exists($asset->image_path)) {
-                Storage::disk('public')->delete($asset->image_path);
+        $count = DB::transaction(function () use ($data) {
+            $assets = Asset::active()
+                ->whereIn('id', $data['ids'])
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($assets as $asset) {
+                $this->storeArchiveSnapshot($asset);
             }
-        }
 
-        Asset::whereIn('id', $request->ids)->delete();
+            return $assets->count();
+        });
 
-        // 🟢 RECORD ACTION TO SYSTEM LOGS
         try {
-            $count = count($request->ids);
             SystemLog::create([
                 'user_id' => Auth::id(),
-                'action' => 'Bulk Delete',
+                'action' => 'Bulk Archive',
                 'module' => 'Accountability Management Module',
-                'description' => "Bulk deleted {$count} assets.",
+                'description' => "Archived {$count} assets.",
                 'ip_address' => $request->ip(),
                 'user_agent' => $request->userAgent()
             ]);
         } catch (\Exception $e) {
-            Log::info("Assets bulk deleted by User " . Auth::id() . " - Count: " . count($request->ids));
+            Log::info("Assets bulk archived by User " . Auth::id() . " - Count: " . $count);
         }
 
-        return back()->with('success', 'Selected assets deleted successfully.');
+        return back()->with('success', "Moved {$count} asset(s) to Archived Assets.");
+    }
+
+    private function storeArchiveSnapshot(Asset $asset): ArchivedAsset
+    {
+        $archivedAt = now();
+        $attributes = $asset->getAttributes();
+        unset($attributes['id']);
+
+        $attributes['source_asset_id'] = $asset->id;
+        $attributes['archived_at'] = $archivedAt;
+        $attributes['accountability_snapshot'] = DB::table('asset_user')
+            ->where('asset_id', $asset->id)
+            ->get()
+            ->map(fn ($row) => (array) $row)
+            ->all();
+        $attributes['photo_submissions_snapshot'] = DB::table('asset_photo_submissions')
+            ->where('asset_id', $asset->id)
+            ->get()
+            ->map(fn ($row) => (array) $row)
+            ->all();
+        $attributes['import_item_ids_snapshot'] = DB::table('asset_import_items')
+            ->where('asset_id', $asset->id)
+            ->pluck('id')
+            ->all();
+        $archivedAsset = ArchivedAsset::create($attributes);
+
+        DB::table('asset_user')->where('asset_id', $asset->id)->delete();
+        DB::table('asset_photo_submissions')->where('asset_id', $asset->id)->delete();
+        DB::table('asset_import_items')
+            ->where('asset_id', $asset->id)
+            ->update(['asset_id' => null]);
+        $asset->delete();
+
+        return $archivedAsset;
     }
 
     public function import(Request $request)

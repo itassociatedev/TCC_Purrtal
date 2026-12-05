@@ -784,6 +784,9 @@ export const getAssetLinks = (auth) => {
         || userRole.includes('information technology')
         || /(^|\s)it(\s|$)/i.test(`${userRole} ${userPosition}`);
     const isItIntern = isIT && (userRole.includes('intern') || userRole.includes('trainee') || userPosition.includes('intern') || userPosition.includes('trainee'));
+    const canManageAssetSettings = userDepartment === 'it'
+        || userDepartment.includes('information technology')
+        || /\bit\b/i.test(userDepartment);
     const canEnterAssets = isFullManager || isIT || ['inventory', 'procurement', 'audit'].some(value => userDepartment.includes(value) || userRole.includes(value));
     const canPrintAssetStickers = isIT || userDepartment.includes('inventory') || userRole.includes('inventory') || userPosition.includes('inventory');
 
@@ -800,6 +803,11 @@ export const getAssetLinks = (auth) => {
 
     if (isFullManager) {
         links.push({
+            label: 'Archived Assets',
+            href: route('admin.assets.archived'),
+            active: route().current('admin.assets.archived'),
+        });
+        links.push({
             label: 'Add Asset',
             href: `${route('admin.assets.index')}?openAdd=1`,
             active: false,
@@ -810,6 +818,14 @@ export const getAssetLinks = (auth) => {
             label: 'Asset Entry',
             href: route('admin.assets.entry'),
             active: false,
+        });
+    }
+
+    if (canManageAssetSettings) {
+        links.push({
+            label: 'Settings',
+            href: route('admin.assets.settings'),
+            active: route().current('admin.assets.settings*'),
         });
     }
 
