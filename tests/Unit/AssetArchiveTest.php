@@ -105,9 +105,10 @@ beforeEach(function () {
     $migration = require base_path('database/migrations/2026_12_05_000003_move_archived_assets_out_of_assets_table.php');
     $migration->up();
 
-    $admin = new User(['name' => 'Test Admin']);
-    $admin->setRelation('role', new Role(['name' => 'Admin']));
-    Auth::setUser($admin);
+    // Archive, restore and the archived list all use AssetAccess::canArchiveAssets (IT Supervisors + EVP).
+    $evp = new User(['name' => 'Test EVP']);
+    $evp->setRelation('role', new Role(['name' => 'Executive Vice President']));
+    Auth::setUser($evp);
 });
 
 test('archiving removes the asset row and keeps a full archive snapshot', function () {
@@ -164,6 +165,41 @@ test('restoring recreates the active asset and reconnects import history', funct
     expect(ArchivedAsset::where('source_asset_id', $asset->id)->exists())->toBeFalse();
     $this->assertDatabaseHas('asset_import_items', ['id' => $importItemId, 'asset_id' => $restoredAsset->id]);
     expect(Asset::active()->pluck('id')->all())->toBe([$restoredAsset->id]);
+});
+
+test('an IT supervisor can archive and restore assets', function () {
+    $supervisor = new User(['name' => 'Test IT Supervisor']);
+    $supervisor->setRelation('role', new Role(['name' => 'Employee']));
+    $supervisor->setRelation('department', (object) ['name' => 'Information Technology']);
+    $supervisor->setRelation('position', (object) ['name' => 'IT Supervisor']);
+    Auth::setUser($supervisor);
+
+    $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Supervisor Laptop', 'asset_tag' => 'GH-90010']));
+
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive($asset));
+    $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
+
+    Asset::withoutEvents(fn () => app(AssetController::class)->restore($snapshot));
+
+    expect(Asset::where('asset_tag', 'GH-90010')->exists())->toBeTrue()
+        ->and(ArchivedAsset::count())->toBe(0);
+});
+
+test('a super admin can no longer archive, list or restore archived assets', function () {
+    $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Admin Laptop', 'asset_tag' => 'GH-90011']));
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive($asset));
+    $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
+
+    $superAdmin = new User(['name' => 'Test Super Admin']);
+    $superAdmin->setRelation('role', new Role(['name' => 'Super Admin']));
+    Auth::setUser($superAdmin);
+
+    $other = Asset::withoutEvents(fn () => Asset::create(['name' => 'Other Laptop', 'asset_tag' => 'GH-90012']));
+    $controller = app(AssetController::class);
+
+    expect(fn () => $controller->archive($other))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
+        ->and(fn () => $controller->archived())->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
+        ->and(fn () => $controller->restore($snapshot))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
 });
 
 test('bulk archive removes selected assets from the overview', function () {

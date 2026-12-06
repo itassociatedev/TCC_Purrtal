@@ -70,12 +70,14 @@ class AssetController extends Controller
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
             'canReviewPhotos' => AssetAccess::canReviewPhotos($user),
+            // Direct archivers, plus IT associates/interns whose archives are queued for approval.
+            'canArchiveAssets' => AssetAccess::canArchiveAssets($user) || AssetAccess::requiresAssetApproval($user),
         ]);
     }
 
     public function archived()
     {
-        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can view archived assets.');
 
         return Inertia::render('Admin/ArchivedAssets', [
             'assets' => ArchivedAsset::query()
@@ -87,7 +89,7 @@ class AssetController extends Controller
 
     public function exportArchivedAssets()
     {
-        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can export archived assets.');
 
         return Excel::download(new ArchivedAssetsExport(), 'archived_assets.xlsx');
     }
@@ -483,7 +485,7 @@ public function update(Request $request, Asset $asset)
 
     public function archive(Asset $asset)
     {
-        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can archive assets.');
 
         DB::transaction(function () use ($asset) {
             $asset = Asset::query()->lockForUpdate()->findOrFail($asset->id);
@@ -497,7 +499,7 @@ public function update(Request $request, Asset $asset)
 
     public function restore(ArchivedAsset $archivedAsset)
     {
-        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can restore archived assets.');
 
         DB::transaction(function () use ($archivedAsset) {
             $archivedAsset = ArchivedAsset::query()->lockForUpdate()->findOrFail($archivedAsset->id);
@@ -945,7 +947,7 @@ public function update(Request $request, Asset $asset)
 
     public function bulkArchive(Request $request)
     {
-        abort_unless(AssetAccess::isFullManager(Auth::user()), 403);
+        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can archive assets.');
 
         $data = $request->validate([
             'ids' => ['required', 'array', 'min:1'],

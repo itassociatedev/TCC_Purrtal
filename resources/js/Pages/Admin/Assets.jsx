@@ -40,7 +40,7 @@ const leaderPriority = (user) => {
     return 3;
 };
 
-export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [] }) {
+export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -1314,7 +1314,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                     {!isAudit && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2"><PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer</PrimaryButton><SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton><SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Archive Selected</SecondaryButton></div></div>
+                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2"><PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer</PrimaryButton><SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Archive Selected</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
                     )}
@@ -1472,7 +1472,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                             <button onClick={() => openTransferModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Trans</button>
                                                             <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>
                                                             <button onClick={() => openAccountabilityModal(asset)} className="text-blue-600 hover:text-blue-900 font-bold text-xs">Acc</button>
-                                                            <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">Archive</button>
+                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">Archive</button>}
                                                         </div>
                                                     </td>
                                                 )}

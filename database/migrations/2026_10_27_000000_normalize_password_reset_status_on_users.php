@@ -11,8 +11,13 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Case-sensitive match. MySQL needs BINARY; SQLite (test database) compares case-sensitively already.
+        $caseSensitiveMatch = in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)
+            ? 'BINARY status = ?'
+            : 'status = ?';
+
         DB::table('users')
-            ->whereRaw('BINARY status = ?', ['Password reset'])
+            ->whereRaw($caseSensitiveMatch, ['Password reset'])
             ->update(['status' => 'Password Reset']);
     }
 

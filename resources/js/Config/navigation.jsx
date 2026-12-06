@@ -789,6 +789,9 @@ export const getAssetLinks = (auth) => {
         || /\bit\b/i.test(userDepartment);
     const isItSupervisor = isIT && /\b(supervisor|team leader|tl)\b/i.test(`${userRole} ${userPosition}`);
     const isItAssociateOrIntern = isIT && /\b(associate|member|intern)\b/i.test(`${userRole} ${userPosition}`);
+    const isEvp = ['executive vice president', 'evp'].includes(userRole) || ['ralph ranie saura', 'ralph rainie saura'].includes(userName);
+    // Interim rule, mirrors AssetAccess::canArchiveAssets until ACL covers assets.
+    const canArchiveAssets = isItSupervisor || isEvp;
     const canEnterAssets = isFullManager || isIT || ['inventory', 'procurement', 'audit'].some(value => userDepartment.includes(value) || userRole.includes(value));
     const canPrintAssetStickers = isIT || userDepartment.includes('inventory') || userRole.includes('inventory') || userPosition.includes('inventory');
 
@@ -803,12 +806,15 @@ export const getAssetLinks = (auth) => {
         });
     }
 
-    if (isFullManager) {
+    if (canArchiveAssets) {
         links.push({
             label: 'Archived Assets',
             href: route('admin.assets.archived'),
             active: route().current('admin.assets.archived'),
         });
+    }
+
+    if (isFullManager) {
         links.push({
             label: 'Add Asset',
             href: `${route('admin.assets.index')}?openAdd=1`,

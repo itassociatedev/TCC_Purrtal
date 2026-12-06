@@ -65,6 +65,9 @@ class AdminMiddleware
             if (in_array($routeName, ['admin.assets.approvals.delegations.store', 'admin.assets.approvals.delegations.revoke'], true)) {
                 return AssetAccess::canManageAssetDelegations($user);
             }
+            if (in_array($routeName, ['admin.assets.archived', 'admin.assets.archived.export', 'admin.assets.archived.restore'], true)) {
+                return AssetAccess::canArchiveAssets($user);
+            }
             if (in_array($routeName, [
                 'admin.assets.index',
                 'admin.assets.entry',

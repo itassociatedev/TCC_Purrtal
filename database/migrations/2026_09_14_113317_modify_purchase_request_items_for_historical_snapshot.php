@@ -17,13 +17,21 @@ return new class extends Migration
         }
 
         // 2. Safely backfill existing PR items with current product names
+        // Correlated subquery instead of UPDATE ... JOIN, so it also runs on SQLite (test database).
+        // Same rows as the old inner join: only items whose product still exists.
         DB::table('purchase_request_items')
-            ->join('products', 'purchase_request_items.product_id', '=', 'products.id')
-            ->update(['purchase_request_items.product_name' => DB::raw('products.name')]);
+            ->whereExists(function ($query) {
+                $query->selectRaw('1')
+                    ->from('products')
+                    ->whereColumn('products.id', 'purchase_request_items.product_id');
+            })
+            ->update([
+                'product_name' => DB::raw('(select products.name from products where products.id = purchase_request_items.product_id)'),
+            ]);
 
         // 3. Drop the strict CASCADE foreign key and make the column nullable
         Schema::table('purchase_request_items', function (Blueprint $table) {
-            $table->dropForeign('purchase_request_items_product_id_foreign');
+            $table->dropForeign(['product_id']); // by column: same name on MySQL, also supported on SQLite
             $table->unsignedBigInteger('product_id')->nullable()->change();
 
             // 4. Add the safe SET NULL foreign key
@@ -37,7 +45,7 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('purchase_request_items', function (Blueprint $table) {
-            $table->dropForeign('purchase_request_items_product_id_foreign');
+            $table->dropForeign(['product_id']); // by column: same name on MySQL, also supported on SQLite
             $table->unsignedBigInteger('product_id')->nullable(false)->change();
 
             $table->foreign('product_id', 'purchase_request_items_product_id_foreign')

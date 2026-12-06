@@ -90,6 +90,16 @@ class AssetAccess
         return self::isFullManager($user) || self::isItSupervisor($user);
     }
 
+    /**
+     * Who can archive assets directly, and approve archives queued by IT associates/interns.
+     * IT Supervisors / Team Leaders and the EVP (isItSupervisor includes the EVP).
+     * Interim rule (decided 2026-12-06): to be replaced once the ACL module covers assets.
+     */
+    public static function canArchiveAssets($user): bool
+    {
+        return self::isItSupervisor($user);
+    }
+
     public static function canViewAssetApprovals($user): bool
     {
         return self::isFullManager($user) || self::isIt($user);
