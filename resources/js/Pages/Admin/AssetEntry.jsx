@@ -3,7 +3,7 @@ import { Head, useForm, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
-import AssetsAddAssetModal from '@/Pages/Admin/AssetsAddAssetModal';
+import AssetRegisterForm from '@/Pages/Admin/AssetRegisterForm';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import { getAssetLinks } from '@/Config/navigation';
 
@@ -18,23 +18,8 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
         const assetBranchNames = assets.map(asset => asset.branch).filter(Boolean);
         return [...new Set([...branchNames, ...assetBranchNames])];
     }, [branches, assets]);
-    const [showAddModal, setShowAddModal] = useState(false);
-
     const canAdd = canAddAssetRecords || assetPerms.canAddAssetRecords || false;
     const canEnter = canEnterAssets || assetPerms.canViewAssetManagement || false;
-
-    useEffect(() => {
-        const currentUrl = new URL(window.location.href);
-        if (canAdd && currentUrl.searchParams.get('openAdd') === '1') {
-            setShowAddModal(true);
-            currentUrl.searchParams.delete('openAdd');
-            window.history.replaceState(
-                window.history.state,
-                '',
-                `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
-            );
-        }
-    }, [canAdd]);
 
     // Form for photo submission
     const [search, setSearch] = useState('');
@@ -106,14 +91,17 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
 
     return <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={<h2 className="font-semibold text-xl text-gray-800">Asset Entry</h2>}>
         <Head title="Asset Entry" />
-        <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-            {/* Authorized entry users can add a new record to the shared inventory. */}
+        <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            {/* Authorized entry users register new assets inline (same form as Asset Overview). */}
             {canAdd && (
-                <section className="rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm">
-                    <h1 className="text-xl font-black text-gray-900">Add New Asset</h1>
-                    <p className="mt-2 text-sm text-gray-500">Create a new asset in the shared asset-management inventory. You can capture or attach its photo during entry.</p>
-                    <PrimaryButton type="button" onClick={() => setShowAddModal(true)} className="mt-6 w-full justify-center">Add Asset</PrimaryButton>
-                </section>
+                <AssetRegisterForm
+                    assets={assets}
+                    departments={departments}
+                    branches={branches}
+                    assetOptions={assetOptions}
+                    users={users}
+                    leaderUserIds={leaderUserIds}
+                />
             )}
 
             {/* Photo Capture Section */}
@@ -216,16 +204,5 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                 )}
             </section>
         </div>
-        <AssetsAddAssetModal
-            show={showAddModal}
-            onClose={() => setShowAddModal(false)}
-            suppliers={suppliers}
-            departments={departments}
-            branches={branches}
-            assetOptions={assetOptions}
-            users={users}
-            leaderUserIds={leaderUserIds}
-            onSubmit={() => setShowAddModal(false)}
-        />
     </SidebarLayout>;
 }
