@@ -42,6 +42,16 @@ class Asset extends Model
         'archived_at',
     ];
 
+    // qr_code is deliberately not fillable: it is assigned here and must never change from a form.
+    protected static function booted(): void
+    {
+        static::creating(function (Asset $asset) {
+            if (blank($asset->qr_code)) {
+                $asset->qr_code = \App\Support\AssetQrCode::generate();
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return [

@@ -326,6 +326,15 @@ class AssetPhotoController extends Controller
         return $this->approvedImageResponse($submission, 'private, max-age=300');
     }
 
+    public function showPublicAssetByQrCode(string $code)
+    {
+        $asset = Asset::query()
+            ->where('qr_code', \App\Support\AssetQrCode::normalize($code))
+            ->firstOrFail();
+
+        return $this->showPublicAsset($asset);
+    }
+
     public function showPublicAsset(Asset $asset)
     {
         abort_if(blank($asset->image_path), 404);

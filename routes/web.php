@@ -57,6 +57,12 @@ Route::get('/assets/{asset}/public-image-file', [\App\Http\Controllers\AssetPhot
 Route::get('/assets/{asset}/public-view', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicAsset'])
     ->middleware('signed')->name('assets.public-view');
 
+// Permanent sticker QR link (see App\Support\AssetQrCode). Throttled so codes cannot be guessed by brute force.
+Route::get('/a/{code}', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicAssetByQrCode'])
+    ->where('code', '[A-Za-z0-9]{6,16}')
+    ->middleware('throttle:60,1')
+    ->name('assets.qr');
+
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/notifications/ticketing-feed', function (Request $request) {
         $query = NotificationController::ticketRecipient($request)->notifications()->where('type', \App\Notifications\TicketNotification::class);

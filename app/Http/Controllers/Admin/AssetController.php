@@ -213,14 +213,14 @@ class AssetController extends Controller
             'ids.*' => ['integer', 'distinct', 'exists:assets,id'],
         ]);
 
-        $assets = Asset::select(['id', 'name', 'asset_tag', 'image_path'])
+        $assets = Asset::select(['id', 'name', 'asset_tag', 'image_path', 'qr_code'])
             ->whereIn('id', $validated['ids'])
             ->orderBy('asset_tag')
             ->get();
 
         $assets->each(function (Asset $asset) {
             $asset->public_image_url = filled($asset->image_path)
-                ? URL::signedRoute('assets.public-view', ['asset' => $asset->id])
+                ? $this->stickerQrUrl($asset)
                 : null;
         });
 
@@ -235,7 +235,7 @@ class AssetController extends Controller
         abort_unless(AssetAccess::canPrintAssetStickers($request->user()), 403);
         abort_if(blank($asset->image_path), 404, 'This asset does not have an image linked yet.');
 
-        $asset->public_image_url = URL::signedRoute('assets.public-view', ['asset' => $asset->id]);
+        $asset->public_image_url = $this->stickerQrUrl($asset);
         $pdf = $pdfService->render([$asset]);
         $safeTag = preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) $asset->asset_tag) ?: 'asset-'.$asset->id;
 
@@ -981,6 +981,31 @@ public function update(Request $request, Asset $asset)
         }
 
         return back()->with('success', "Moved {$count} asset(s) to Archived Assets.");
+    }
+
+    /**
+     * Link printed in a sticker QR code: <APP_URL>/a/<permanent code>. It survives edits, transfers,
+     * archive + restore and APP_KEY changes; only a change of APP_URL (the domain) needs a reprint.
+     * Built from APP_URL, not from the address the printing browser used: a sticker printed while browsing
+     * http://localhost would send phones to their own "localhost". APP_URL must be an address phones can
+     * reach (this PC's Wi-Fi IP while testing, the real domain once deployed).
+     */
+    private function stickerQrUrl(Asset $asset): string
+    {
+        if (blank($asset->qr_code)) {
+            // Safety net for rows created without model events (e.g. raw inserts).
+            $asset->qr_code = \App\Support\AssetQrCode::generate();
+            Asset::whereKey($asset->id)->whereNull('qr_code')->update(['qr_code' => $asset->qr_code]);
+            $asset->qr_code = Asset::whereKey($asset->id)->value('qr_code') ?? $asset->qr_code;
+        }
+
+        $appUrl = rtrim((string) config('app.url'), '/');
+        if ($appUrl === '') {
+            return route('assets.qr', ['code' => $asset->qr_code]);
+        }
+
+        // Scheme, host and port all come from APP_URL (an https domain stays https even if printed over http).
+        return $appUrl.route('assets.qr', ['code' => $asset->qr_code], false);
     }
 
     private function storeArchiveSnapshot(Asset $asset): ArchivedAsset
