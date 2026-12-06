@@ -6,7 +6,7 @@ Project Brave only covers the Asset Management module, so these failures were **
 Each one was traced to a cause, and a working fix was tried out (with it, all 43 tests below passed). That fix was then removed so each module's devs can decide.
 In most cases the **test is out of date** after a deliberate app change. Where the **app looks wrong**, it says so.
 
-Current state: **44 failed, 103 passed**. No asset tests fail.
+Current state: **44 failed, 103 passed** with built assets (`public/build`). With the Vite dev server running (`public/hot` present), the sign-up page loads, so it's 43 failed. No asset tests fail.
 
 ---
 
@@ -14,7 +14,7 @@ Current state: **44 failed, 103 passed**. No asset tests fail.
 
 | # | Module | Issue | Why it matters |
 |---|--------|-------|----------------|
-| D1 | Auth / Registration | `Register.jsx` was removed (7 Apr 2026, `4873dd5`) but the `register` routes in `routes/auth.php` are still live. `GET /register` returns a 500, and **`POST /register` still creates an account and logs it in**. `Welcome.jsx:57` still links to it. | Anyone who can reach the portal can create their own account. Decide: remove the routes (recommended for an internal portal) or restore the page. |
+| D1 | Auth / Registration | `Register.jsx` was removed (7 Apr 2026, `4873dd5`) but the `register` routes in `routes/auth.php` are still live. With built assets, `GET /register` returns a 500 (the page isn't in the Vite manifest; it only loads while the dev server is running), and **`POST /register` still creates an account and logs it in**. `Welcome.jsx:57` still links to it. | Anyone who can reach the portal can create their own account. Decide: remove the routes (recommended for an internal portal) or restore the page. |
 | D2 | Profile / Audit log | Deleting your own account (`ProfileController::destroy`) returns a **500**. `AuditObserver::deleted()` logs with `user_id` = the user that was just deleted, which breaks the `system_logs.user_id` foreign key. MySQL enforces this key too, so production is likely affected. | Real bug. Tried-out fix: in `AuditObserver::deleted()`, if the model is a `User` that no longer exists and `$userId` equals its id, log with `user_id = null`. The description still names the person, and the key is already `nullOnDelete`. |
 | D3 | Task module | When an **Operations Manager** assigns a standard task to an employee, `TaskModuleAccess::reviewer()` makes the **EVP** the reviewer. But the EVP branch of `TaskModuleAccess::visible()` doesn't include tasks they review, so the EVP gets a 403 and **nobody can complete the task**. | Decide who should review OM-assigned tasks (the OM, like the Team Leader rule in `TaskModuleWriter`?), or let the EVP see tasks where `reviewer_id` is them. |
 | D4 | Task module | `TaskModuleWriter` allows an IT Team Leader to submit opening rounds on creation (`$directOpeningSubmission` with `!$previous`), but the "Start the task before submitting work" rule always blocks that. The UI always presses Start first (`Index.jsx:962`), so users don't hit it. | Unused path. Either let direct opening submissions skip the start check, or remove the `!$previous` branch. |
