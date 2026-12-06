@@ -101,4 +101,4 @@ Assigned To, Warranty, Condition, Branch, Category, Department) so the exported 
 
 ## Local setup: OneDrive photo upload
 
-See `ONEDRIVE_PHOTO_SETUP.md`. Copy `.env.example` to `.env`; get the OneDrive values privately from Nico or Miel; set your own `DB_DATABASE` and `APP_URL`; if uploads fail with `cURL error 60`, set `curl.cainfo` / `openssl.cafile` in php.ini. Never commit `.env`.
+See `ONEDRIVE_PHOTO_SETUP.md`. Copy `.env.example` to `.env`; get the OneDrive values privately from Nico or Miel; set your own `DB_DATABASE` and `APP_URL`; if uploads fail with `cURL error 60`, set `curl.cainfo` / `openssl.cafile` in php.ini; if the page says "The image failed to upload.", raise `upload_max_filesize` (12M), `post_max_size` (64M) and `memory_limit` (256M) in php.ini and restart the server. Never commit `.env`.

@@ -78,9 +78,37 @@ Never "fix" this by turning off SSL verification in code.
 
 Other PHP extensions needed: `gd` and `fileinfo` (image processing), `pdo_sqlite` (tests only). Check with `php -m`.
 
+### 4b. Raise PHP's upload size limits
+
+If choosing a photo shows **"The image failed to upload."**, PHP dropped the file before Laravel saw it because it was
+bigger than `upload_max_filesize` (PHP's default is only **2 MB**; most phone photos are 3–8 MB). It never reaches OneDrive.
+The app itself allows 5 MB asset images and 10 MB photo submissions, so PHP must allow more than that.
+
+Check the current values:
+
+```powershell
+php -r "foreach (['upload_max_filesize','post_max_size','memory_limit'] as `$k) echo `$k, ' = ', ini_get(`$k), PHP_EOL;"
+```
+
+Back up `php.ini`, then set (these lines exist already; change the values):
+
+```ini
+upload_max_filesize = 12M
+post_max_size = 64M
+memory_limit = 256M
+```
+
+- `upload_max_filesize` 12M: above the app's 10 MB photo rule.
+- `post_max_size` 64M: one form can carry several unit photos. Must be larger than `upload_max_filesize`.
+- `memory_limit` 256M: the app resizes large photos with GD, which needs memory.
+
+After this, an image over 5 MB shows the app's own "may not be greater than" message instead of "failed to upload",
+which is expected. Restart the server (step 5) so the new limits apply.
+
 ## 5. Restart the server and verify
 
-`.env` and `php.ini` are only read at start, so restart the server:
+`.env` and `php.ini` are only read at start, so stop any running `php artisan serve` (Ctrl+C in its terminal) and start it again.
+Make sure only **one** server listens on port 8000 (`netstat -ano | findstr :8000`); two at once makes requests behave randomly.
 
 ```powershell
 php artisan serve --host=0.0.0.0 --port=8000
@@ -113,6 +141,7 @@ php artisan tinker --execute="require '$env:TEMP\od_check.php';"
 | `token FAILED ... 400/401` (`invalid_client`, `AADSTS...`) | Wrong or expired `ONEDRIVE_CLIENT_SECRET` / IDs; ask the team for current values |
 | `drive: HTTP 403/404` | Wrong `ONEDRIVE_SITE_ID`, or the app has no access to that site |
 | `folder: HTTP 404` | `ONEDRIVE_FOLDER_PATH` does not match the folder name on SharePoint |
+| all OK, but the page says "The image failed to upload." | PHP upload limit too small: step 4b, then restart |
 | all OK, but the page still fails | Server not restarted, or old config cached: `php artisan config:clear`, restart |
 
 Finally, have the user sign in and upload one photo in Asset Entry (agents must not type passwords).
