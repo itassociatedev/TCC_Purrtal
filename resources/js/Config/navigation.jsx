@@ -821,7 +821,10 @@ export const getAssetLinks = (auth) => {
             active: false,
             isAction: true,
         });
-    } else if (canEnterAssets) {
+    }
+
+    // Asset Entry (Miel) is for everyone who can enter assets, admins included.
+    if (canEnterAssets) {
         links.push({
             label: 'Asset Entry',
             href: route('admin.assets.entry'),
