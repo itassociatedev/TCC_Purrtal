@@ -1,0 +1,118 @@
+# OneDrive asset photo upload: local setup (for teammates and their agents)
+
+Asset photos (Asset Entry → photo capture/upload, sticker QR codes that open the photo) are stored in the company
+OneDrive / SharePoint through Microsoft Graph (`app/Services/OneDriveAssetPhotoService.php`, `config/services.php` → `onedrive`).
+Every machine needs three things: the OneDrive values in `.env`, the right local values in `.env`, and a PHP that can make HTTPS calls.
+
+> **Agents:** do not commit `.env`, do not print or echo secret values, and do not ask the user to paste the client secret into chat.
+> The user edits `.env` themselves (or tells you the file is ready). You may read key names and check whether a value is set.
+
+## 1. Create `.env` (first time only)
+
+```powershell
+Copy-Item .env.example .env
+php artisan key:generate
+```
+
+## 2. Fill in the OneDrive values (from the team, privately)
+
+Get these from Nico or Miel through a private channel (direct message / in person), **never through GitHub**:
+
+| Key | Notes |
+|---|---|
+| `ONEDRIVE_ENABLED` | `true` |
+| `ONEDRIVE_TENANT_ID` | Microsoft 365 tenant |
+| `ONEDRIVE_CLIENT_ID` | App registration |
+| `ONEDRIVE_CLIENT_SECRET` | Secret. Treat like a password |
+| `ONEDRIVE_SITE_ID` | SharePoint site that holds the `Asset management` folder |
+| `ONEDRIVE_USER_ID` | **Leave empty** when `ONEDRIVE_SITE_ID` is set |
+
+`ONEDRIVE_FOLDER_PATH` and the `ONEDRIVE_BRANCH_FOLDER_*` values in `.env.example` are already correct.
+
+## 3. Set the values that are different on every PC
+
+Do **not** copy these from someone else's `.env`. They are specific to each machine:
+
+- `DB_DATABASE`: the name of *your* local MySQL database. List them with:
+  ```powershell
+  php artisan tinker --execute="config(['database.connections.mysql.database' => null]); DB::purge('mysql'); foreach (DB::select('select schema_name s from information_schema.schemata') as `$r) echo `$r->s, PHP_EOL;"
+  ```
+  Unknown database errors on login (`SQLSTATE[HY000] [1049] Unknown database ...`) mean this value is wrong.
+- `DB_USERNAME` / `DB_PASSWORD`: your MySQL login (team default: `root`, blank password).
+- `APP_URL`: `http://localhost:8000`, or `http://<this PC's Wi-Fi IPv4>:8000` if phones on the Wi-Fi must open the app.
+  Find the IP with `ipconfig` ("IPv4 Address"). Sticker QR codes and photo links are signed URLs built from this, so a
+  teammate's IP here makes the QR codes point at *their* PC.
+
+Then:
+
+```powershell
+php artisan config:clear
+php artisan migrate
+php artisan storage:link
+```
+
+## 4. Make sure PHP can make HTTPS calls (the most common failure)
+
+If uploads fail with **`cURL error 60: SSL certificate problem: unable to get local issuer certificate`**, PHP has no
+CA certificate bundle. This is a PHP install problem, not a code or `.env` problem. Fix (Windows, PHP from winget or zip):
+
+1. Find the loaded `php.ini`:
+   ```powershell
+   php --ini
+   ```
+2. Copy a CA bundle next to PHP. Git for Windows ships one:
+   ```powershell
+   $phpDir = Split-Path (php -r "echo php_ini_loaded_file();")
+   New-Item -ItemType Directory -Force "$phpDir\extras\ssl" | Out-Null
+   Copy-Item "C:\Program Files\Git\usr\ssl\certs\ca-bundle.crt" "$phpDir\extras\ssl\cacert.pem"
+   ```
+   (If that file does not exist, check `C:\Program Files\Git\mingw64\etc\ssl\certs\ca-bundle.crt`.)
+3. Back up `php.ini`, then set both lines (they are commented out by default; remove the leading `;`):
+   ```ini
+   curl.cainfo = "C:/path/to/php/extras/ssl/cacert.pem"
+   openssl.cafile = "C:/path/to/php/extras/ssl/cacert.pem"
+   ```
+4. Check: `php -r "echo ini_get('curl.cainfo');"` prints the path.
+
+Never "fix" this by turning off SSL verification in code.
+
+Other PHP extensions needed: `gd` and `fileinfo` (image processing), `pdo_sqlite` (tests only). Check with `php -m`.
+
+## 5. Restart the server and verify
+
+`.env` and `php.ini` are only read at start, so restart the server:
+
+```powershell
+php artisan serve --host=0.0.0.0 --port=8000
+```
+
+Connection check (prints no secrets; expects `token: OK`, `drive: HTTP 200`, `folder ...: HTTP 200`). Save as a file
+outside the repo, e.g. `$env:TEMP\od_check.php`, then run it:
+
+```php
+<?php
+$svc = app(App\Services\OneDriveAssetPhotoService::class);
+$r = new ReflectionClass($svc);
+$tok = $r->getMethod('token'); $tok->setAccessible(true);
+$root = $r->getMethod('driveRoot'); $root->setAccessible(true);
+try { $t = $tok->invoke($svc); echo "token: OK\n"; } catch (Throwable $e) { echo "token FAILED: ", substr($e->getMessage(), 0, 300), "\n"; return; }
+$base = $root->invoke($svc, config('services.onedrive'));
+$res = Illuminate\Support\Facades\Http::withToken($t)->get($base, ['$select' => 'name,driveType']);
+echo "drive: HTTP ", $res->status(), "\n";
+$folder = Illuminate\Support\Facades\Http::withToken($t)->get($base.'/root:/'.rawurlencode(config('services.onedrive.folder_path')));
+echo "folder '", config('services.onedrive.folder_path'), "': HTTP ", $folder->status(), "\n";
+```
+
+```powershell
+php artisan tinker --execute="require '$env:TEMP\od_check.php';"
+```
+
+| Result | Meaning |
+|---|---|
+| `cURL error 60` | Step 4 (CA bundle) |
+| `token FAILED ... 400/401` (`invalid_client`, `AADSTS...`) | Wrong or expired `ONEDRIVE_CLIENT_SECRET` / IDs; ask the team for current values |
+| `drive: HTTP 403/404` | Wrong `ONEDRIVE_SITE_ID`, or the app has no access to that site |
+| `folder: HTTP 404` | `ONEDRIVE_FOLDER_PATH` does not match the folder name on SharePoint |
+| all OK, but the page still fails | Server not restarted, or old config cached: `php artisan config:clear`, restart |
+
+Finally, have the user sign in and upload one photo in Asset Entry (agents must not type passwords).
