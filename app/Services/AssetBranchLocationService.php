@@ -2,20 +2,28 @@
 
 namespace App\Services;
 
+use App\Models\AssetBranchLocation;
 use App\Models\Branch;
+use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Schema;
 
 class AssetBranchLocationService
 {
-    private const ADDITIONAL_LOCATIONS = [
+    private const DEFAULT_LOCATIONS = [
         ['name' => 'FPV Facility', 'code' => 'MPF', 'parent' => 'Makati'],
         ['name' => 'Back Office', 'code' => 'MBO', 'parent' => 'Makati'],
     ];
 
     public function all(): array
     {
+        $hasLocationTable = self::hasLocationTable();
+        $locationsByBranch = $hasLocationTable
+            ? AssetBranchLocation::with('parent:id,name')->orderBy('name')->get()->groupBy('branch_id')
+            : collect();
+
         return Branch::orderBy('name')
             ->get()
-            ->flatMap(function (Branch $branch) {
+            ->flatMap(function (Branch $branch) use ($locationsByBranch, $hasLocationTable) {
                 $locations = [[
                     'id' => $branch->id,
                     'name' => $branch->name,
@@ -23,17 +31,28 @@ class AssetBranchLocationService
                     'parent' => null,
                 ]];
 
-                foreach (self::ADDITIONAL_LOCATIONS as $location) {
-                    if (mb_strtolower($location['parent']) !== mb_strtolower($branch->name)) {
-                        continue;
-                    }
-
+                foreach ($locationsByBranch->get($branch->id, []) as $location) {
                     $locations[] = [
-                        'id' => $branch->id,
+                        'id' => $location->id,
                         'name' => $location['name'],
                         'code' => $location['code'],
                         'parent' => $branch->name,
                     ];
+                }
+
+                if (! $hasLocationTable) {
+                    foreach (self::DEFAULT_LOCATIONS as $location) {
+                        if (mb_strtolower($location['parent']) !== mb_strtolower($branch->name)) {
+                            continue;
+                        }
+
+                        $locations[] = [
+                            'id' => $branch->id,
+                            'name' => $location['name'],
+                            'code' => $location['code'],
+                            'parent' => $branch->name,
+                        ];
+                    }
                 }
 
                 return $locations;
@@ -55,21 +74,31 @@ class AssetBranchLocationService
             ];
         }
 
-        foreach (self::ADDITIONAL_LOCATIONS as $location) {
-            if (mb_strtolower($location['name']) !== mb_strtolower($name)) {
-                continue;
-            }
-
-            $parentExists = Branch::whereRaw('LOWER(name) = ?', [mb_strtolower($location['parent'])])->exists();
-            if (! $parentExists) {
-                return null;
-            }
-
+        $hasLocationTable = self::hasLocationTable();
+        $location = $hasLocationTable
+            ? AssetBranchLocation::with('parent:id,name')->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->first()
+            : null;
+        if ($location) {
             return [
                 'branch_id' => null,
                 'branch_name' => $location['name'],
                 'name' => $location['name'],
+                'parent' => $location->parent?->name,
             ];
+        }
+
+        if (! $hasLocationTable) {
+            foreach (self::DEFAULT_LOCATIONS as $default) {
+                if (mb_strtolower($default['name']) === mb_strtolower($name)
+                    && Branch::whereRaw('LOWER(name) = ?', [mb_strtolower($default['parent'])])->exists()) {
+                    return [
+                        'branch_id' => null,
+                        'branch_name' => $default['name'],
+                        'name' => $default['name'],
+                        'parent' => $default['parent'],
+                    ];
+                }
+            }
         }
 
         return null;
@@ -79,9 +108,27 @@ class AssetBranchLocationService
     {
         $normalized = mb_strtolower(trim((string) $name));
 
-        foreach (self::ADDITIONAL_LOCATIONS as $location) {
-            if ($normalized === mb_strtolower($location['name']) || $normalized === mb_strtolower($location['code'])) {
-                return $location['code'];
+        if ($normalized === '') {
+            return null;
+        }
+
+        $hasLocationTable = self::hasLocationTable();
+        $location = $hasLocationTable
+            ? AssetBranchLocation::query()
+                ->whereRaw('LOWER(name) = ?', [$normalized])
+                ->orWhereRaw('LOWER(code) = ?', [$normalized])
+                ->first()
+            : null;
+
+        if ($location) {
+            return $location->code;
+        }
+
+        if (! $hasLocationTable) {
+            foreach (self::DEFAULT_LOCATIONS as $default) {
+                if ($normalized === mb_strtolower($default['name']) || $normalized === mb_strtolower($default['code'])) {
+                    return $default['code'];
+                }
             }
         }
 
@@ -90,12 +137,22 @@ class AssetBranchLocationService
 
     public static function tagCodeNames(): array
     {
-        $branches = [];
-
-        foreach (self::ADDITIONAL_LOCATIONS as $location) {
-            $branches[mb_strtolower($location['code'])] = $location['name'];
+        if (self::hasLocationTable()) {
+            return AssetBranchLocation::query()
+                ->orderBy('name')
+                ->get(['name', 'code'])
+                ->mapWithKeys(fn (AssetBranchLocation $location) => [mb_strtolower($location->code) => $location->name])
+                ->all();
         }
 
-        return $branches;
+        return collect(self::DEFAULT_LOCATIONS)
+            ->mapWithKeys(fn (array $location) => [mb_strtolower($location['code']) => $location['name']])
+            ->all();
+    }
+
+    private static function hasLocationTable(): bool
+    {
+        return Facade::getFacadeApplication() !== null
+            && Schema::hasTable('asset_branch_locations');
     }
 }

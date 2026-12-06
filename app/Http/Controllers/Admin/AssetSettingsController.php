@@ -5,7 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
+use App\Models\AssetBranchLocation;
 use App\Models\AssetDropdownOption;
+use App\Models\AssetPhotoSubmission;
+use App\Models\Branch;
 use App\Services\AssetBranchLocationService;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
@@ -25,6 +28,8 @@ class AssetSettingsController extends Controller
 
         return Inertia::render('Admin/AssetSettings', [
             'branches' => app(AssetBranchLocationService::class)->all(),
+            'parentBranches' => Branch::orderBy('name')->get(['id', 'name']),
+            'locations' => AssetBranchLocation::with('parent:id,name')->orderBy('name')->get(),
             'options' => AssetDropdownOption::with('branch:id,name')
                 ->orderBy('type')
                 ->orderBy('value')
@@ -103,9 +108,182 @@ class AssetSettingsController extends Controller
         return back()->with('success', 'Dropdown option removed. Existing asset records are unchanged.');
     }
 
+    public function storeLocation(Request $request)
+    {
+        $this->authorizeSettings();
+        $data = $this->validateLocation($request);
+        $data['name'] = trim($data['name']);
+        $data['code'] = mb_strtoupper($data['code']);
+        $this->ensureLocationIsUnique($data['name'], $data['code']);
+
+        AssetBranchLocation::create($data);
+
+        return back()->with('success', 'Asset sub-location added.');
+    }
+
+    public function updateLocation(Request $request, AssetBranchLocation $location)
+    {
+        $this->authorizeSettings();
+        $data = $this->validateLocation($request);
+        $data['name'] = trim($data['name']);
+        $data['code'] = mb_strtoupper($data['code']);
+        $this->ensureLocationIsUnique($data['name'], $data['code'], $location->id);
+
+        if ($data['code'] !== $location->code
+            && ($this->locationIsInUse($location->name) || $this->tagPrefixIsInUse($location->code))) {
+            throw ValidationException::withMessages([
+                'code' => 'The tag prefix cannot be changed after it has been used by assets.',
+            ]);
+        }
+
+        DB::transaction(function () use ($location, $data) {
+            if ($data['name'] !== $location->name) {
+                $this->renameLocationReferences($location, $data['name']);
+            }
+
+            $location->update($data);
+        });
+
+        return back()->with('success', 'Asset sub-location updated.');
+    }
+
+    public function destroyLocation(AssetBranchLocation $location)
+    {
+        $this->authorizeSettings();
+        if ($this->locationIsInUse($location->name)) {
+            throw ValidationException::withMessages([
+                'location' => 'This location still has asset records or submissions and cannot be removed.',
+            ]);
+        }
+
+        DB::transaction(function () use ($location) {
+            AssetDropdownOption::where('type', 'area')
+                ->where('branch_name', $location->name)
+                ->delete();
+            $location->delete();
+        });
+
+        return back()->with('success', 'Asset sub-location removed.');
+    }
+
     private function authorizeSettings(): void
     {
         abort_unless(AssetAccess::canManageAssetSettings(Auth::user()), 403);
+    }
+
+    private function validateLocation(Request $request): array
+    {
+        return $request->validate([
+            'branch_id' => ['required', 'integer', Rule::exists('branches', 'id')],
+            'name' => ['required', 'string', 'max:255'],
+            'code' => ['required', 'string', 'regex:/^[A-Za-z]{2,6}$/'],
+        ], [
+            'code.regex' => 'Use a tag prefix of 2 to 6 letters.',
+        ]);
+    }
+
+    private function ensureLocationIsUnique(string $name, string $code, ?int $exceptId = null): void
+    {
+        $normalizedName = mb_strtolower(trim($name));
+        $normalizedCode = mb_strtolower(trim($code));
+
+        if (Branch::whereRaw('LOWER(name) = ?', [$normalizedName])->exists()
+            || AssetBranchLocation::whereRaw('LOWER(name) = ?', [$normalizedName])
+                ->when($exceptId, fn ($query) => $query->where('id', '!=', $exceptId))
+                ->exists()) {
+            throw ValidationException::withMessages(['name' => 'That location name is already in use.']);
+        }
+
+        if (Branch::whereRaw('LOWER(code) = ?', [$normalizedCode])->exists()
+            || AssetBranchLocation::whereRaw('LOWER(code) = ?', [$normalizedCode])
+                ->when($exceptId, fn ($query) => $query->where('id', '!=', $exceptId))
+                ->exists()) {
+            throw ValidationException::withMessages(['code' => 'That tag prefix is already in use.']);
+        }
+    }
+
+    private function locationIsInUse(string $name): bool
+    {
+        foreach ([Asset::class, ArchivedAsset::class] as $modelClass) {
+            $used = $modelClass::query()
+                ->whereNotNull('branch')
+                ->get(['branch'])
+                ->contains(fn ($asset) => mb_strtolower($this->branchNameFromValue($asset->branch) ?? '') === mb_strtolower($name));
+            if ($used) {
+                return true;
+            }
+        }
+
+        return AssetPhotoSubmission::query()
+            ->whereNotNull('asset_data')
+            ->get(['asset_data'])
+            ->contains(fn ($submission) => mb_strtolower(
+                $this->branchNameFromValue($submission->asset_data['branch'] ?? null) ?? ''
+            ) === mb_strtolower($name));
+    }
+
+    private function tagPrefixIsInUse(string $code): bool
+    {
+        foreach ([Asset::class, ArchivedAsset::class] as $modelClass) {
+            if ($modelClass::where('asset_tag', 'like', $code.'-%')->exists()) {
+                return true;
+            }
+        }
+
+        return AssetPhotoSubmission::query()
+            ->whereNotNull('asset_data')
+            ->get(['asset_data'])
+            ->contains(fn ($submission) => str_starts_with(
+                mb_strtoupper((string) ($submission->asset_data['asset_tag'] ?? '')),
+                mb_strtoupper($code).'-'
+            ));
+    }
+
+    private function renameLocationReferences(AssetBranchLocation $location, string $newName): void
+    {
+        foreach ([Asset::class, ArchivedAsset::class] as $modelClass) {
+            $modelClass::query()
+                ->whereNotNull('branch')
+                ->get(['id', 'branch'])
+                ->each(function ($asset) use ($location, $newName, $modelClass) {
+                    if (mb_strtolower($this->branchNameFromValue($asset->branch) ?? '') !== mb_strtolower($location->name)) {
+                        return;
+                    }
+
+                    $branch = $asset->branch;
+                    if (str_starts_with($branch, '{')) {
+                        $decoded = json_decode($branch, true);
+                        if (is_array($decoded)) {
+                            $decoded['name'] = $newName;
+                            $decoded['code'] = $location->code;
+                            $branch = json_encode($decoded, JSON_UNESCAPED_UNICODE);
+                        } else {
+                            $branch = $newName;
+                        }
+                    } else {
+                        $branch = $newName;
+                    }
+
+                    $modelClass::whereKey($asset->id)->update(['branch' => $branch]);
+                });
+        }
+
+        AssetDropdownOption::where('type', 'area')
+            ->where('branch_name', $location->name)
+            ->update(['branch_name' => $newName]);
+
+        AssetPhotoSubmission::query()
+            ->whereNotNull('asset_data')
+            ->get()
+            ->each(function (AssetPhotoSubmission $submission) use ($location, $newName) {
+                $assetData = $submission->asset_data ?? [];
+                if (mb_strtolower($this->branchNameFromValue($assetData['branch'] ?? null) ?? '') !== mb_strtolower($location->name)) {
+                    return;
+                }
+
+                $assetData['branch'] = $newName;
+                $submission->update(['asset_data' => $assetData]);
+            });
     }
 
     private function ensureOptionIsUnique(

@@ -458,6 +458,9 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/settings/options', [AssetSettingsController::class, 'storeOption'])->name('.assets.settings.options.store');
     Route::put('/assets/settings/options/{option}', [AssetSettingsController::class, 'updateOption'])->name('.assets.settings.options.update');
     Route::delete('/assets/settings/options/{option}', [AssetSettingsController::class, 'destroyOption'])->name('.assets.settings.options.destroy');
+    Route::post('/assets/settings/locations', [AssetSettingsController::class, 'storeLocation'])->name('.assets.settings.locations.store');
+    Route::put('/assets/settings/locations/{location}', [AssetSettingsController::class, 'updateLocation'])->name('.assets.settings.locations.update');
+    Route::delete('/assets/settings/locations/{location}', [AssetSettingsController::class, 'destroyLocation'])->name('.assets.settings.locations.destroy');
 
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
     Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetController::class, 'archived'])->name('.assets.archived');
