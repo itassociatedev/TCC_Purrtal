@@ -77,3 +77,13 @@ Date: 2026-12-06. Done locally by Claude for Nico. **Nothing is committed or pus
   The remaining 44 are outside assets (ACL VACUUM, auth/password reset, tickets, task deadlines, system logs) plus the known AssetTagGenerator one.
 - Earlier note: full Pest suite had 75 failures that were pre-existing (SQLite-incompatible `2026_09_14` purchase_request_items migration, and
   hardcoded past dates in `TaskModuleEmailTest`). miel's `AssetAccountabilityCreationTest` has never run because of the migration.
+
+## After the merge (2026-12-06, later)
+
+- `690ed95`: merged ivan's later commit `3362460` ("Add configurable asset sub-locations"), which the merge had missed.
+  Clean merge; new `asset_branch_locations` table; Settings routes covered by the existing `admin.assets.settings*` rule.
+- `5fa8586` / `6e30979`: `.env.example` (no secrets) and `ONEDRIVE_PHOTO_SETUP.md` (OneDrive values shared privately,
+  per-PC `DB_DATABASE` / `APP_URL`, php.ini CA bundle and upload limits). `.env` stays out of git: the repo is public.
+- `e73f6e9`: **permanent sticker QR codes.** Each asset has a random `qr_code`; stickers print `<APP_URL>/a/<code>`.
+  Fixes stickers printed from `localhost`, and links breaking on `APP_KEY` change or archive → restore (restore gives the
+  asset a new id). Run `php artisan migrate` after pulling. Reprint stickers printed earlier, and once more after deploying.

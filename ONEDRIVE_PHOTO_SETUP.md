@@ -40,8 +40,11 @@ Do **not** copy these from someone else's `.env`. They are specific to each mach
   Unknown database errors on login (`SQLSTATE[HY000] [1049] Unknown database ...`) mean this value is wrong.
 - `DB_USERNAME` / `DB_PASSWORD`: your MySQL login (team default: `root`, blank password).
 - `APP_URL`: `http://localhost:8000`, or `http://<this PC's Wi-Fi IPv4>:8000` if phones on the Wi-Fi must open the app.
-  Find the IP with `ipconfig` ("IPv4 Address"). Sticker QR codes and photo links are signed URLs built from this, so a
-  teammate's IP here makes the QR codes point at *their* PC.
+  Find the IP with `ipconfig` ("IPv4 Address"). Sticker QR codes print `APP_URL` + `/a/<asset code>` (each asset has a
+  permanent code), so `APP_URL` must be an address phones can open: with `localhost` the phone opens *itself*, and a
+  teammate's IP makes the QR codes point at *their* PC. Phones must be on the same Wi-Fi. If the PC's IP changes, update
+  `APP_URL` and reprint. On a deployed server, `APP_URL` is the real `https://` domain, and stickers printed before
+  deployment must be reprinted once.
 
 Then:
 
@@ -50,6 +53,8 @@ php artisan config:clear
 php artisan migrate
 php artisan storage:link
 ```
+
+`migrate` also gives every existing asset its permanent sticker QR code. Run it again after every `git pull`.
 
 ## 4. Make sure PHP can make HTTPS calls (the most common failure)
 

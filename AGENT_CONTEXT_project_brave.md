@@ -4,6 +4,32 @@ Read this first if you are an AI agent picking up this work. Written 2026-11-25 
 (IT Associate, The Cat Clinic). Longer background: `PROJECT_BRAVE_OVERVIEW.md`, merge plan:
 `PROJECT_BRAVE_MERGE_TO_MAIN_GUIDE.md`, PDF spec: `mockups/asset-pdf/README.md`.
 
+## 0. Latest state (2026-12-06), read this before the older sections
+
+Branch `project-brave-nico` holds the ivan + miel merge plus the fixes below (pushed). Teammates branch from it, not
+from `project-brave-merge`. Details of the merge: `MERGE_LOG_ivan_miel.md`. Machine is now Windows (PHP 8.4 via winget).
+
+- **Merge of ivan + miel** (`44cb707`): ivan's archive replaced delete; miel's approval workflow now queues archive and
+  bulk archive. Ivan's later "configurable asset sub-locations" commit was merged in too (`690ed95`).
+- **Archive permissions (interim until ACL covers assets):** archive, bulk archive, the Archived Assets page, its export
+  and restore are allowed only for **IT Supervisors / Team Leaders and the EVP** (`AssetAccess::canArchiveAssets()`,
+  mirrored in `resources/js/Config/navigation.jsx`). Admins / other full managers cannot. IT associates / interns can
+  request an archive, which goes to approval. Restore is direct (no approval). Change both places when ACL lands.
+- **Sticker QR codes are permanent:** every asset has a random 10-character `qr_code` (`App\Support\AssetQrCode`,
+  assigned on create in `Asset::booted()`, not fillable, kept through archive → restore). Stickers print
+  `<APP_URL>/a/<code>` (route `assets.qr`, throttled 60/min, case-insensitive). Do not switch to sequential ids or asset
+  tags in the link: the public page shows assigned personnel and location, so guessable links would expose every asset.
+  The old signed `/assets/{id}/public-view` links still work. After `git pull`, run `php artisan migrate` (backfills codes).
+- **APP_URL matters for stickers:** the QR link is built from `APP_URL`, never from the browser's address. Locally it must
+  be this PC's Wi-Fi IP (e.g. `http://192.168.3.184:8000`) so phones on the same Wi-Fi can open it; on deploy, the real
+  `https://` domain. **After deploying, every sticker printed before must be reprinted once.**
+- **Tests now run on SQLite:** two MySQL-only migrations were fixed (`2026_09_14_..._historical_snapshot`,
+  `2026_10_27_..._normalize_password_reset_status`). Asset tests all pass. Remaining failures are outside assets; see
+  `HANDOVER_failing_tests_other_modules.md` (a separate session works on them).
+- **Local photo upload:** see `ONEDRIVE_PHOTO_SETUP.md` (OneDrive values shared privately, never committed; php.ini CA
+  bundle for `cURL error 60`; php.ini upload limits for "The image failed to upload.").
+- **The GitHub repo is public.** Never commit `.env` or any secret.
+
 ## 1. What this is
 
 TCC Purrtal is the clinic's employee portal (Laravel 12, Inertia + React, Vite, Tailwind, MySQL). **Project Brave** is
@@ -18,12 +44,13 @@ Repo: `https://github.com/itassociatedev/TCC_Purrtal`. Local path: `/Users/Nico/
 |---|---|
 | `main` | **Production. A push deploys to the live site.** Do not push, merge or force-push to it. |
 | `project-brave` | Shared team branch (Nico + coworker Fihee). Do not push to it unless Nico says so. |
-| `project-brave-nico` | Nico's working branch. Latest pushed commit: `456a360` (merge of `origin/project-brave`). |
+| `project-brave-nico` | Nico's working branch, pushed. Has the ivan + miel merge and everything in section 0. Teammates branch from here. |
 
 - Plan agreed with the lead: merge into `project-brave`, present it for 1 to 2 months, then into `main`. Merge method into
   `project-brave` is undecided ("not yet"). Do not open PRs or merge unasked.
 - Commit only when asked. Add files by name (never `git add -A`). Do not commit `package-lock.json` (it is modified locally
-  from `npm install`) or the untracked `HANDOFF_*.md`, `AGENT_CONTEXT_*.md`, `PROJECT_BRAVE_*.md`, `mockups/`.
+  from `npm install`). These notes (`AGENT_CONTEXT_*.md`, `PROJECT_BRAVE_*.md`, `MERGE_LOG_*.md`, `mockups/`) are now
+  committed on `project-brave-nico` so teammates get them; keep them up to date.
 - Commit messages end with the `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` line.
 - `vite.config.js`: keep `hmr.host: 'localhost'`. A LAN IP there gives a blank page on other machines.
 - Never commit secrets or `.env`.
@@ -33,13 +60,14 @@ Repo: `https://github.com/itassociatedev/TCC_Purrtal`. Local path: `/Users/Nico/
 - PHP 8.5 from Homebrew (`/opt/homebrew/bin/php`; may not be on PATH in a fresh shell, so use `export PATH=/opt/homebrew/bin:$PATH`),
   Node 22, Composer 2, MySQL (root, blank password).
 - `composer install` needed `--ignore-platform-req=php` (phpspreadsheet 1.30 requires PHP below 8.5).
-- `.env` (gitignored): `APP_ENV=local`, `DB_DATABASE=tccportal_backup_2026_11_10`, `MAIL_MAILER=log`, OneDrive disabled.
+- `.env` (gitignored): `APP_ENV=local`, `DB_DATABASE=tccportal_backup_2026_11_10`, `MAIL_MAILER=log`, OneDrive **enabled**
+  (values from Miel), `APP_URL` = this PC's Wi-Fi IP. Template without secrets: `.env.example`.
 - Data: a Nov 10 production backup restored locally. 282 assets (Nico's Excel import), no photos or photo submissions.
 - Run: `php artisan serve --port=8000` and `npm run dev` (Vite on 5173). Site: http://localhost:8000.
   Servers are background processes and stop when the session ends. Check with `curl -s -o /dev/null -w "%{http_code}" http://localhost:8000`.
 - The user signs in themselves. Do not type passwords. A dev account switcher exists only in `local`/`testing`.
-- Tests: `php vendor/bin/pest tests/Unit` (sqlite in-memory; 14 pass). Some Feature tests fail on sqlite because of old
-  migrations, unrelated to this module. New tests that need the app container must `uses(Tests\TestCase::class)` in `tests/Unit`.
+- Tests: `php vendor/bin/pest` (sqlite in-memory; needs `pdo_sqlite`). All asset Unit and Feature tests pass; failures in
+  other modules are tracked in `HANDOVER_failing_tests_other_modules.md`. New tests that need the app container must `uses(Tests\TestCase::class)` in `tests/Unit`.
 - Browser pane tips: the scroll container is `<main>`; screenshot coordinates are not CSS pixels.
 
 ## 4. What is done (all pushed on `project-brave-nico` unless noted)
@@ -88,7 +116,8 @@ Assigned To, Warranty, Condition, Branch, Category, Department) so the exported 
 
 ## 6. Open items and gotchas
 
-- OneDrive upload and photo naming are unit-tested only; never run against real OneDrive (needs IT credentials).
+- OneDrive: on 2026-12-06 Nico's PC connected to the real OneDrive (token, drive and `Asset management` folder all OK).
+  A full photo upload through the UI has not been confirmed yet.
 - Import batch reversal likely always blocked by an `after_hash` mismatch (untested).
 - Imported assets keep the employee as text only (`assigned_personnel`, `user_id` NULL). Only assets with `user_id` or `asset_user`
   rows appear on an employee's form; the rest go to the "unassigned" pages.
