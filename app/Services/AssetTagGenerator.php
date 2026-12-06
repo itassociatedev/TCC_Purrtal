@@ -36,7 +36,9 @@ class AssetTagGenerator
             return $assetLocationCode;
         }
 
-        if (Facade::getFacadeApplication() !== null
+        // Only look up stored codes when a booted app with a database is available. A plain
+        // unit test may run after a Laravel test has torn its app down but left it registered.
+        if (Facade::getFacadeApplication()?->bound('db.schema')
             && Schema::hasTable('branches')
             && Schema::hasColumn('branches', 'code')) {
             $storedCode = Branch::query()

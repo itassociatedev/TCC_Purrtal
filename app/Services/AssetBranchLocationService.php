@@ -152,7 +152,8 @@ class AssetBranchLocationService
 
     private static function hasLocationTable(): bool
     {
-        return Facade::getFacadeApplication() !== null
+        // A torn-down test app can stay registered with facades; require a usable database.
+        return (bool) Facade::getFacadeApplication()?->bound('db.schema')
             && Schema::hasTable('asset_branch_locations');
     }
 }
