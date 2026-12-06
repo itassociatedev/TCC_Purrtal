@@ -814,16 +814,7 @@ export const getAssetLinks = (auth) => {
         });
     }
 
-    if (isFullManager) {
-        links.push({
-            label: 'Add Asset',
-            href: `${route('admin.assets.index')}?openAdd=1`,
-            active: false,
-            isAction: true,
-        });
-    }
-
-    // Asset Entry (Miel) is for everyone who can enter assets, admins included.
+    // Asset Entry is how everyone who can enter assets adds them, admins included.
     if (canEnterAssets) {
         links.push({
             label: 'Asset Entry',
