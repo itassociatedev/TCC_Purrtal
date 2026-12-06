@@ -9,10 +9,12 @@ use App\Models\User;
 use App\Services\AssetBranchLocationService;
 use App\Services\AssetTagGenerator;
 use App\Services\AssetDropdownOptionService;
+use App\Services\AssetStickerPdfService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage; // 泙 CRITICAL: Required for saving images
+use Illuminate\Support\Facades\URL;
 use App\Models\Department; // Make sure this is imported
 use App\Models\SystemLog;   // 🟢 Added for tracking
 use Illuminate\Support\Facades\Auth;
@@ -25,10 +27,13 @@ use App\Exports\ArchivedAssetsExport;
 use App\Models\ArchivedAsset;
 use App\Models\AssetPhotoSubmission;
 use App\Support\AssetAccess;
+use App\Support\AssetImportHeaderMatcher;
+use App\Support\AssetImportWorksheetSelector;
+use App\Support\ImportedPersonnelMatcher;
 use Illuminate\Support\Str;
 use App\Services\AccountabilityPdfService;
+use App\Services\ImageOptimizer;
 use Illuminate\Validation\ValidationException;
-use App\Services\AssetStickerPdfService;
 
 class AssetController extends Controller
 {
@@ -38,14 +43,14 @@ class AssetController extends Controller
         if (!AssetAccess::canViewOverview($user)) return redirect()->route('admin.assets.entry');
 
         $isIt = AssetAccess::isIt($user);
-        $users = User::with(['department', 'position', 'branches'])->orderBy('name')->get();
+        $users = User::with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
         $leaderUserIds = $users
             ->filter(fn ($employee) => preg_match('/(team leader|(?:^|\s)tl(?:\s|$)|supervisor|manager|head|director|chief|president)/i', $employee->position?->name ?? ''))
             ->pluck('id')
             ->values()
             ->all();
 
-        $rejectedPhotos = AssetPhotoSubmission::with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name'])
+        $rejectedPhotos = AssetPhotoSubmission::with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name', 'reviewedOnBehalfOf:id,name'])
             ->where('status', 'rejected');
         // Rejected history visibility: submitter sees own; IT interns + full-access see all
         if (!AssetAccess::isItIntern($user) && !AssetAccess::isFullManager($user)) {
@@ -64,7 +69,7 @@ class AssetController extends Controller
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
-            'canReviewPhotos' => $isIt,
+            'canReviewPhotos' => AssetAccess::canReviewPhotos($user),
         ]);
     }
 
@@ -93,7 +98,7 @@ class AssetController extends Controller
         abort_unless(AssetAccess::canEnter($user), 403);
 
         // Non-admin entry users see only their own rejected-photo history.
-        $rejectedPhotos = AssetPhotoSubmission::with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name'])
+        $rejectedPhotos = AssetPhotoSubmission::with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name', 'reviewedOnBehalfOf:id,name'])
             ->where('status', 'rejected');
         if (!AssetAccess::isFullManager($user)) {
             $rejectedPhotos->where('submitted_by', $user->id);
@@ -102,14 +107,36 @@ class AssetController extends Controller
         $rejectedPhotoSubmissions = $rejectedPhotos->latest()->get();
         $this->attachDraftAssetData($rejectedPhotoSubmissions);
 
+        $users = User::with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
+        $leaderUserIds = $users
+            ->filter(fn ($employee) => preg_match('/(team leader|(?:^|\s)tl(?:\s|$)|supervisor|manager|head|director|chief|president)/i', $employee->position?->name ?? ''))
+            ->pluck('id')
+            ->values()
+            ->all();
+        $assets = Asset::select('id', 'name', 'asset_tag', 'image_path', 'branch')
+            ->withExists([
+                'photoSubmissions as has_pending_photo' => fn ($query) => $query->where('status', 'pending'),
+                'photoSubmissions as has_approved_photo' => fn ($query) => $query
+                    ->where('status', 'approved')
+                    ->whereNotNull('onedrive_item_id'),
+            ])
+            ->orderBy('asset_tag')
+            ->get()
+            ->each(function (Asset $asset) {
+                $asset->setAttribute('has_pending_photo', (bool) $asset->has_pending_photo);
+                $asset->setAttribute('has_approved_photo', (bool) $asset->has_approved_photo);
+            });
+
         return Inertia::render('Admin/AssetEntry', [
             // Entry-only roles can submit photos for any existing asset, but do
             // not receive the full asset-management record creation privileges.
-            'assets' => Asset::select('id', 'name', 'asset_tag', 'image_path')->orderBy('asset_tag')->get(),
+            'assets' => $assets,
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'branches' => app(AssetBranchLocationService::class)->all(),
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
+            'users' => $users,
+            'leaderUserIds' => $leaderUserIds,
             'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
             'canEnterAssets' => true,
             'canAddAssetRecords' => AssetAccess::canEnter($user),
@@ -184,14 +211,35 @@ class AssetController extends Controller
             'ids.*' => ['integer', 'distinct', 'exists:assets,id'],
         ]);
 
-        $assets = Asset::select(['id', 'name', 'asset_tag'])
+        $assets = Asset::select(['id', 'name', 'asset_tag', 'image_path'])
             ->whereIn('id', $validated['ids'])
             ->orderBy('asset_tag')
             ->get();
 
+        $assets->each(function (Asset $asset) {
+            $asset->public_image_url = filled($asset->image_path)
+                ? URL::signedRoute('assets.public-view', ['asset' => $asset->id])
+                : null;
+        });
+
         return response($stickerPdf->render($assets), 200, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'attachment; filename="asset-stickers.pdf"',
+        ]);
+    }
+
+    public function sticker(Request $request, Asset $asset, AssetStickerPdfService $pdfService)
+    {
+        abort_unless(AssetAccess::canPrintAssetStickers($request->user()), 403);
+        abort_if(blank($asset->image_path), 404, 'This asset does not have an image linked yet.');
+
+        $asset->public_image_url = URL::signedRoute('assets.public-view', ['asset' => $asset->id]);
+        $pdf = $pdfService->render([$asset]);
+        $safeTag = preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) $asset->asset_tag) ?: 'asset-'.$asset->id;
+
+        return response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="asset-sticker-'.$safeTag.'.pdf"',
         ]);
     }
 
@@ -229,6 +277,10 @@ class AssetController extends Controller
             'color' => 'nullable|string|max:255',
             'remarks' => 'nullable|string|max:1000',
             'user_id' => 'nullable|exists:users,id',
+            'user_ids' => 'nullable|array',
+            'user_ids.*' => 'integer|distinct|exists:users,id',
+            'accountability_type' => 'nullable|in:personal,shared',
+            'team_leader_id' => 'nullable|integer|exists:users,id',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120', //泙 Validates image
         ], ['qty.max' => 'You can add at most 50 assets at a time.']);
 
@@ -237,7 +289,35 @@ class AssetController extends Controller
         // remarks, condition and the photo can differ per unit (submitted as units[i]).
         $count = max(1, (int) ($validated['qty'] ?? 1));
         $units = $validated['units'] ?? [];
-        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty'])->all();
+        $type = $validated['accountability_type'] ?? 'personal';
+        $userIds = array_values(array_unique(array_map('intval', $validated['user_ids'] ?? [])));
+        $leaderId = null;
+        if ($type === 'shared') {
+            $leaderId = isset($validated['team_leader_id']) ? (int) $validated['team_leader_id'] : null;
+            if (!$userIds) {
+                throw ValidationException::withMessages(['user_ids' => 'Select at least one employee for shared accountability.']);
+            }
+            if (!$leaderId) {
+                throw ValidationException::withMessages(['team_leader_id' => 'Select a team leader for shared accountability.']);
+            }
+            if (!in_array($leaderId, $userIds, true)) $userIds[] = $leaderId;
+        } else {
+            $leaderId = isset($validated['user_id']) ? (int) $validated['user_id'] : ($userIds[0] ?? null);
+            $userIds = $leaderId ? [$leaderId] : [];
+        }
+
+        $accountability = [
+            'type' => $type,
+            'user_ids' => $userIds,
+            'team_leader_id' => $type === 'shared' ? $leaderId : null,
+        ];
+        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id'])->all();
+        $shared['accountability_type'] = $type;
+        $shared['user_id'] = $leaderId;
+        if ($leaderId) {
+            $shared['assigned_personnel'] = User::find($leaderId)?->name;
+            $shared['asset_status'] = 'Assigned';
+        }
         $typedTag = trim((string) ($validated['asset_tag'] ?? ''));
 
         if ($count === 1 && $typedTag !== '') {
@@ -261,7 +341,7 @@ class AssetController extends Controller
 
         $saved = [];
         $staged = [];
-        DB::transaction(function () use ($request, $count, $units, $shared, $tags, $deviation, $pendingTags, &$saved, &$staged) {
+        DB::transaction(function () use ($request, $count, $units, $shared, $tags, $deviation, $pendingTags, $accountability, &$saved, &$staged) {
             foreach ($tags as $i => $tag) {
                 $asset = new Asset();
                 $asset->fill($shared);
@@ -284,10 +364,13 @@ class AssetController extends Controller
                     if (in_array(strtolower($tag), $pendingTags, true)) {
                         throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} is already waiting for IT approval."]);
                     }
-                    $this->stageAssetPhoto($request, null, 'new_asset', $asset->getAttributes(), $file);
+                    $assetData = $asset->getAttributes();
+                    $assetData['_accountability'] = $accountability;
+                    $this->stageAssetPhoto($request, null, 'new_asset', $assetData, $file);
                     $staged[] = $tag;
                 } else {
                     $asset->save();
+                    $this->syncCreatedAssetAccountability($asset, $accountability);
                     $saved[] = $tag;
                 }
             }
@@ -302,6 +385,26 @@ class AssetController extends Controller
 
         return back()->with('success', trim($message));
     }
+
+    private function syncCreatedAssetAccountability(Asset $asset, array $accountability): void
+    {
+        $type = $accountability['type'] ?? 'personal';
+        $ids = array_values(array_unique(array_map('intval', $accountability['user_ids'] ?? [])));
+        $leaderId = isset($accountability['team_leader_id']) ? (int) $accountability['team_leader_id'] : null;
+        if ($type === 'personal') {
+            $ids = array_slice($ids, 0, 1);
+        }
+
+        $pivotData = array_fill_keys($ids, [
+            'is_team_leader' => false,
+            'accountability_type' => $type,
+        ]);
+        if ($type === 'shared' && $leaderId && in_array($leaderId, $ids, true)) {
+            $pivotData[$leaderId]['is_team_leader'] = true;
+        }
+        $asset->accountableUsers()->sync($pivotData);
+    }
+
 public function update(Request $request, Asset $asset)
     {
         $validated = $request->validate([
@@ -593,7 +696,12 @@ public function update(Request $request, Asset $asset)
             'fallback_branch' => ['nullable', 'string', 'max:255'],
         ]);
         $file = $request->file('file');
-        $storedPath = $file->store('asset-imports');
+        $storedPath = $file->store('asset-imports', 'local');
+        if (!is_string($storedPath)) {
+            Log::error('Asset workbook could not be saved to private local storage.');
+
+            return back()->withErrors(['file' => 'The workbook could not be saved. No assets were imported.']);
+        }
         $batch = AssetImportBatch::create([
             'uploaded_by' => Auth::id(),
             'original_filename' => $file->getClientOriginalName(),
@@ -608,19 +716,20 @@ public function update(Request $request, Asset $asset)
             $headers = [];
             $headerRowIndex = null;
             $workbookBranch = null;
+            $sheetOrder = array_keys($sheets);
+            if (in_array(strtolower($file->getClientOriginalExtension()), ['xls', 'xlsx'], true)) {
+                $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($file->getRealPath());
+                $worksheetNames = $reader->listWorksheetNames($file->getRealPath());
+                $sheetOrder = AssetImportWorksheetSelector::preferredOrder($worksheetNames, count($sheets));
+            }
 
             // Some masterfiles have title, summary, and grouped-header rows before
             // the actual table. Find the sheet/row containing the asset columns.
-            foreach ($sheets as $sheetRows) {
+            foreach ($sheetOrder as $sheetIndex) {
+                $sheetRows = $sheets[$sheetIndex];
                 foreach (array_slice($sheetRows, 0, 60, true) as $index => $candidate) {
                     $candidateHeaders = array_map([self::class, 'normalizeImportHeader'], $candidate);
-                    $hasName = in_array('name', $candidateHeaders, true)
-                        || in_array('asset name', $candidateHeaders, true);
-                    $hasTag = in_array('tag', $candidateHeaders, true)
-                        || in_array('asset tag', $candidateHeaders, true)
-                        || in_array('asset_tag', $candidateHeaders, true);
-
-                    if ($hasName && $hasTag) {
+                    if (AssetImportHeaderMatcher::isMasterlist($candidateHeaders)) {
                         $rows = $sheetRows;
                         $headers = $candidateHeaders;
                         $headerRowIndex = $index;
@@ -629,7 +738,9 @@ public function update(Request $request, Asset $asset)
                 }
             }
 
-            if ($headerRowIndex === null) abort(422, 'The workbook must contain a masterlist header row with Name and Tag columns.');
+            if ($headerRowIndex === null) {
+                abort(422, 'No masterlist header was found. Include an Asset Name/Name column and asset details such as Branch, Area or Serial No. Tags are generated automatically when omitted.');
+            }
 
             // Use the workbook-level branch as the fallback for rows that do not
             // carry their own branch value (e.g. the Project Brave masterfile).
@@ -644,12 +755,13 @@ public function update(Request $request, Asset $asset)
             }
 
             $rows = array_slice($rows, $headerRowIndex + 1);
-            $created = 0; $updated = 0;
+            $created = 0; $updated = 0; $unmatchedPersonnelCount = 0;
             $branchCodes = self::branchCodeMap();
 
             $fallbackBranch = trim((string) $request->input('fallback_branch')) ?: null;
+            $employees = User::query()->get(['id', 'name']);
 
-            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, &$created, &$updated) {
+            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, &$created, &$updated, &$unmatchedPersonnelCount) {
                 $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
                 foreach ($this->expandImportRows($assocRows, $workbookBranch ?: $fallbackBranch) as $row) {
                     $tag = trim((string) ($row['tag'] ?? $row['asset tag'] ?? $row['assettag'] ?? $row['asset_tag'] ?? ''));
@@ -669,8 +781,13 @@ public function update(Request $request, Asset $asset)
                         ?? trim((string) ($row['branch'] ?? ''))
                         ?: $workbookBranch
                         ?: $fallbackBranch;
-                    $person = trim((string) ($row['assigned personnel'] ?? $row['assigned_personnel'] ?? $row['personnel'] ?? ''));
-                    $user = $person ? User::whereRaw('LOWER(name) = ?', [strtolower($person)])->first() : null;
+                    $person = '';
+                    foreach (['assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'] as $personnelKey) {
+                        $person = trim((string) ($row[$personnelKey] ?? ''));
+                        if ($person !== '') break;
+                    }
+                    $user = $person ? ImportedPersonnelMatcher::match($person, $employees) : null;
+                    if ($person !== '' && !$user) $unmatchedPersonnelCount++;
                     $asset = Asset::whereRaw('LOWER(asset_tag) = ?', [strtolower($tag)])->first();
                     $isNew = !$asset;
                     $before = $asset?->getAttributes();
@@ -697,7 +814,12 @@ public function update(Request $request, Asset $asset)
                 }
             });
             $batch->update(['created_count' => $created, 'updated_count' => $updated, 'status' => 'completed']);
-            return back()->with('success', "Import complete: {$created} created, {$updated} updated.");
+            $message = "Import complete: {$created} created, {$updated} updated.";
+            if ($unmatchedPersonnelCount > 0) {
+                $message .= " Warning: {$unmatchedPersonnelCount} row(s) had personnel names that could not be matched uniquely; those names were kept as text without an employee assignment.";
+            }
+
+            return back()->with('success', $message);
         } catch (\Throwable $e) {
             $batch->update(['status' => 'failed']);
             Log::error('Asset workbook import failed', ['exception' => $e]);
@@ -1294,7 +1416,7 @@ public function update(Request $request, Asset $asset)
     public function showPhoto(Request $request, AssetPhotoSubmission $submission)
     {
         $user = $request->user();
-        abort_unless(AssetAccess::canReviewPhotos($user) || (AssetAccess::canEnter($user) && $submission->submitted_by === $user->id), 403);
+        abort_unless(AssetAccess::canViewPhotoReview($user) || (AssetAccess::canEnter($user) && $submission->submitted_by === $user->id), 403);
         abort_unless(Storage::disk('local')->exists($submission->temporary_path), 404);
         return response()->file(Storage::disk('local')->path($submission->temporary_path));
     }
@@ -1382,38 +1504,6 @@ public function update(Request $request, Asset $asset)
 
     private function compressedJpeg($file): string
     {
-        $bytes = $file->get();
-        if (! function_exists('imagecreatefromstring') || ! function_exists('imagejpeg')) return $bytes;
-        $info = @getimagesizefromstring($bytes);
-        if (!$info || empty($info[0]) || empty($info[1])) return $bytes;
-        $memoryLimit = $this->memoryLimitBytes(ini_get('memory_limit'));
-        $estimated = (int) $info[0] * (int) $info[1] * 6;
-        if ($memoryLimit > 0 && memory_get_usage(true) + $estimated > (int) ($memoryLimit * 0.72)) return $bytes;
-        $image = @imagecreatefromstring($bytes);
-        if (! $image) return $bytes;
-        $width = imagesx($image); $height = imagesy($image); $max = 2200;
-        if ($width > $max || $height > $max) {
-            $scale = min($max / $width, $max / $height);
-            $targetWidth = max(1, (int) ($width * $scale));
-            $targetHeight = max(1, (int) ($height * $scale));
-            $targetMemory = $targetWidth * $targetHeight * 6;
-            if ($memoryLimit > 0 && memory_get_usage(true) + $targetMemory > (int) ($memoryLimit * 0.82)) {
-                imagedestroy($image);
-                return $bytes;
-            }
-            $resized = imagecreatetruecolor($targetWidth, $targetHeight);
-            imagecopyresampled($resized, $image, 0, 0, 0, 0, imagesx($resized), imagesy($resized), $width, $height);
-            imagedestroy($image); $image = $resized;
-        }
-        ob_start(); imagejpeg($image, null, 82); $compressed = ob_get_clean(); imagedestroy($image);
-        return $compressed ?: $bytes;
-    }
-
-    private function memoryLimitBytes(?string $limit): int
-    {
-        if (!$limit || $limit === '-1') return 0;
-        $unit = strtolower(substr($limit, -1));
-        $value = (float) $limit;
-        return (int) ($unit === 'g' ? $value * 1024 * 1024 * 1024 : ($unit === 'm' ? $value * 1024 * 1024 : ($unit === 'k' ? $value * 1024 : $value)));
+        return ImageOptimizer::compressToJpeg($file);
     }
 }

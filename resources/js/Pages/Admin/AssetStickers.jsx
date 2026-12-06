@@ -115,7 +115,7 @@ export default function AssetStickers({ auth, assets = [] }) {
                                 <button type="button" disabled={currentPage === totalPages} onClick={() => changePage(currentPage + 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Next</button>
                             </div>
                         </div>
-                        <div className="bg-gray-50 px-5 py-2 text-xs text-gray-500 border-t border-gray-200">The QR area will remain blank in the generated stickers.</div>
+                        <div className="bg-gray-50 px-5 py-2 text-xs text-gray-500 border-t border-gray-200">Assets with linked images get a QR code that opens the image directly; stickers without an image keep a blank QR box.</div>
                     </div>
                 </div>
             </div>

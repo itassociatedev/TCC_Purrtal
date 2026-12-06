@@ -1,39 +1,79 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Head, useForm, usePage, router } from '@inertiajs/react';
+import { Head, useForm, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import AssetsAddAssetModal from '@/Pages/Admin/AssetsAddAssetModal';
+import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import { getAssetLinks } from '@/Config/navigation';
 
-export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, rejectedPhotoSubmissions = [], canEnterAssets = false, canAddAssetRecords = false }) {
+export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], rejectedPhotoSubmissions = [], canEnterAssets = false, canAddAssetRecords = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
     const assetPerms = auth?.user?.asset_permissions || {};
+    const branchOptions = useMemo(() => {
+        const branchNames = (Array.isArray(branches) ? branches : [])
+            .map(branch => typeof branch === 'object' ? branch?.name : branch)
+            .filter(Boolean);
+        const assetBranchNames = assets.map(asset => asset.branch).filter(Boolean);
+        return [...new Set([...branchNames, ...assetBranchNames])];
+    }, [branches, assets]);
     const [showAddModal, setShowAddModal] = useState(false);
+
     const canAdd = canAddAssetRecords || assetPerms.canAddAssetRecords || false;
     const canEnter = canEnterAssets || assetPerms.canViewAssetManagement || false;
 
     useEffect(() => {
-        if (canAdd && new URLSearchParams(window.location.search).get('openAdd') === '1') {
+        const currentUrl = new URL(window.location.href);
+        if (canAdd && currentUrl.searchParams.get('openAdd') === '1') {
             setShowAddModal(true);
+            currentUrl.searchParams.delete('openAdd');
+            window.history.replaceState(
+                window.history.state,
+                '',
+                `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
+            );
         }
     }, [canAdd]);
 
     // Form for photo submission
     const [search, setSearch] = useState('');
+    const [photoBranch, setPhotoBranch] = useState('');
     const [successMessage, setSuccessMessage] = useState('');
     const [previewUrl, setPreviewUrl] = useState('');
     const form = useForm({ asset_id: '', photo: null });
 
-    // Searchable asset list
-    const matches = useMemo(() => assets.filter(asset =>
-        `${asset.name} ${asset.asset_tag}`.toLowerCase().includes(search.toLowerCase())
-    ).slice(0, 30), [assets, search]);
+    useEffect(() => {
+        const currentUrl = new URL(window.location.href);
+        const requestedAssetId = currentUrl.searchParams.get('asset_id');
+        const requestedAsset = assets.find(asset => String(asset.id) === String(requestedAssetId));
+        if (!requestedAsset) return;
 
-    const choosePhoto = event => {
-        const file = event.target.files[0];
+        setPhotoBranch(requestedAsset.branch || '');
+        setSearch(requestedAsset.asset_tag || requestedAsset.name || '');
+        form.setData('asset_id', requestedAsset.id);
+        currentUrl.searchParams.delete('asset_id');
+        window.history.replaceState(
+            window.history.state,
+            '',
+            `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`
+        );
+    }, [assets]);
+
+    // Searchable asset list
+    const selectedAssetId = form.data.asset_id;
+    const photoEligibleAssets = useMemo(() => assets.filter(asset => (
+        (!asset.image_path && !asset.has_approved_photo && !asset.has_pending_photo) ||
+        String(asset.id) === String(selectedAssetId)
+    )), [assets, selectedAssetId]);
+    const matches = useMemo(() => photoEligibleAssets.filter(asset =>
+        (!photoBranch || String(asset.branch || '').trim().toLowerCase() === photoBranch.trim().toLowerCase()) &&
+        `${asset.name} ${asset.asset_tag}`.toLowerCase().includes(search.toLowerCase())
+    ).slice(0, 30), [photoEligibleAssets, search, photoBranch]);
+
+    const choosePhoto = file => {
         form.setData('photo', file);
+        form.clearErrors('photo');
         setPreviewUrl(file ? URL.createObjectURL(file) : '');
     };
 
@@ -44,8 +84,9 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
             forceFormData: true,
             preserveScroll: true,
             onSuccess: () => {
-                form.reset('photo');
+                form.reset('asset_id', 'photo');
                 setPreviewUrl('');
+                setSearch('');
                 setSuccessMessage('Photo submitted successfully and is now waiting for IT review.');
             }
         });
@@ -63,7 +104,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
         </SidebarLayout>;
     }
 
-    return <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} onTriggerAddModal={canAdd ? () => setShowAddModal(true) : null} header={<h2 className="font-semibold text-xl text-gray-800">Asset Entry</h2>}>
+    return <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={<h2 className="font-semibold text-xl text-gray-800">Asset Entry</h2>}>
         <Head title="Asset Entry" />
         <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
             {/* Authorized entry users can add a new record to the shared inventory. */}
@@ -80,13 +121,32 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                 <form onSubmit={submit} className="space-y-5">
                     <div>
                         <h1 className="text-lg font-black text-gray-900">Submit an asset photo</h1>
-                        <p className="mt-1 text-sm text-gray-500">Use the phone camera or choose an existing image. Photos remain private until IT approves them.</p>
+                        <p className="mt-1 text-sm text-gray-500">Use the phone camera or choose an existing image. Photos remain private until IT approves them. Assets with an existing or pending photo are hidden from this selection.</p>
                     </div>
                     {successMessage && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{successMessage}</div>}
 
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div>
+                            <label htmlFor="photo-capture-branch" className="block text-sm font-bold text-gray-700">Branch</label>
+                            <select
+                                id="photo-capture-branch"
+                                value={photoBranch}
+                                onChange={event => {
+                                    setPhotoBranch(event.target.value);
+                                    form.setData('asset_id', '');
+                                }}
+                                className="mt-1 w-full rounded-md border-gray-300"
+                            >
+                                <option value="">All branches</option>
+                                {branchOptions.map(branch => <option key={branch} value={branch}>{branch}</option>)}
+                            </select>
+                        </div>
+                        <div>
+                            <label className="block text-sm font-bold text-gray-700">Search & Select Asset</label>
+                            <TextInput value={search} onChange={event => setSearch(event.target.value)} className="mt-1 w-full" placeholder="Search by asset tag or name" />
+                        </div>
+                    </div>
                     <div>
-                        <label className="block text-sm font-bold text-gray-700">Search & Select Asset</label>
-                        <TextInput value={search} onChange={event => setSearch(event.target.value)} className="mt-1 w-full" placeholder="Search by asset tag or name" />
                         <div className="mt-2 max-h-48 overflow-y-auto border rounded-md">
                             {matches.map(asset => (
                                 <button
@@ -95,27 +155,30 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                                     onClick={() => form.setData('asset_id', asset.id)}
                                     className={`block w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 ${String(form.data.asset_id) === String(asset.id) ? 'bg-indigo-50 font-bold' : ''}`}
                                 >
-                                    {asset.asset_tag} — {asset.name}
+                                    {asset.asset_tag} — {asset.name}{asset.branch ? ` · ${asset.branch}` : ''}
                                 </button>
                             ))}
-                            {matches.length === 0 && search && <div className="px-3 py-2 text-sm text-gray-500">No assets found.</div>}
-                            {assets.length === 0 && <div className="px-3 py-2 text-sm text-gray-500">No assets available.</div>}
+                            {matches.length === 0 && (
+                                <div className="px-3 py-2 text-sm text-gray-500">
+                                    {photoEligibleAssets.length === 0
+                                        ? 'All assets already have a photo or are waiting for photo review.'
+                                        : (search || photoBranch)
+                                            ? 'No matching assets without a submitted photo were found.'
+                                            : 'No assets available for photo submission.'}
+                                </div>
+                            )}
                         </div>
                     </div>
 
                     <div>
                         <label className="block text-sm font-bold text-gray-700">Take a photo or upload one</label>
-                        <label className="mt-2 flex cursor-pointer items-center justify-between rounded-lg border-2 border-dashed border-indigo-200 bg-indigo-50 px-4 py-3 hover:bg-indigo-100">
-                            <span className="text-sm font-black text-indigo-800">Choose photo or open camera</span>
-                            <span className="rounded-md bg-indigo-600 px-3 py-2 text-xs font-black text-white">Choose file</span>
-                            <input required type="file" accept="image/*" capture="environment" onChange={choosePhoto} className="sr-only" />
-                        </label>
-                        <p className="mt-1 text-xs text-gray-500">On a phone, this requests camera permission when required. JPG, PNG, or WebP photos up to 10 MB are accepted.</p>
+                        <div className="mt-2"><AssetImageSourceButtons onSelect={choosePhoto} /></div>
+                        <p className="mt-1 text-xs text-gray-500">Choose an existing image or take a picture. JPG, PNG, or WebP photos up to 10 MB are accepted.</p>
                         {previewUrl && <div className="mt-3 rounded-lg border bg-gray-50 p-3"><p className="mb-2 text-xs font-black uppercase tracking-wide text-gray-500">Photo preview</p><img src={previewUrl} alt="Selected asset preview" className="max-h-64 w-full rounded-md object-contain" /></div>}
                         {form.errors.photo && <p className="mt-1 text-sm font-bold text-red-600">{form.errors.photo}</p>}
                     </div>
 
-                    <PrimaryButton disabled={form.processing || !form.data.asset_id}>{form.processing ? 'Submitting…' : 'Submit for review'}</PrimaryButton>
+                    <PrimaryButton disabled={form.processing || !form.data.asset_id || !form.data.photo}>{form.processing ? 'Submitting…' : 'Submit for review'}</PrimaryButton>
                 </form>
             </section>
 
@@ -138,7 +201,13 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                                 <p className="mt-1 text-sm text-red-800">{item.rejection_reason || 'No rejection message was provided.'}</p>
                                 <p className="mt-1 text-xs text-gray-500">Submitted by {item.submitter?.name || 'you'} · Reviewed by {item.reviewer?.name || 'IT reviewer'}{item.reviewed_at ? ` · ${new Date(item.reviewed_at).toLocaleString()}` : ''}</p>
                                 {item.asset_id ? <button
-                                    onClick={() => router.visit(`${route('asset-photos.capture')}?asset_id=${item.asset_id}`)}
+                                    type="button"
+                                    onClick={() => {
+                                        setPhotoBranch(item.asset?.branch || item.asset_data?.branch || '');
+                                        setSearch(item.asset?.asset_tag || item.asset_data?.asset_tag || '');
+                                        form.setData('asset_id', item.asset_id);
+                                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                                    }}
                                     className="mt-2 inline-flex text-xs font-black text-indigo-700 hover:underline"
                                 >Retake this photo</button> : <p className="mt-2 text-xs font-semibold text-gray-600">Re-enter this asset and resubmit the photo for review.</p>}
                             </div>
@@ -154,6 +223,8 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
             departments={departments}
             branches={branches}
             assetOptions={assetOptions}
+            users={users}
+            leaderUserIds={leaderUserIds}
             onSubmit={() => setShowAddModal(false)}
         />
     </SidebarLayout>;

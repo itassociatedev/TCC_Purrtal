@@ -6,6 +6,7 @@ class AssetAccess
 {
     private const FULL_MANAGER_NAMES = [
         'ralph ranie saura',
+        'ralph rainie saura',
         'reuben mikko s. capuno',
         'patrick mimay',
         'robert liton',
@@ -18,7 +19,18 @@ class AssetAccess
         $role = self::value($user?->role?->name);
 
         return in_array($name, self::FULL_MANAGER_NAMES, true)
-            || in_array($role, ['admin', 'super admin', 'director of corporate services and operations'], true);
+            || in_array($role, ['admin', 'super admin', 'executive vice president', 'evp', 'director of corporate services and operations'], true);
+    }
+
+    public static function isExecutiveVicePresident($user): bool
+    {
+        return in_array(self::value($user?->role?->name), ['executive vice president', 'evp'], true)
+            || in_array(self::value($user?->name), ['ralph ranie saura', 'ralph rainie saura'], true);
+    }
+
+    public static function canManageAssetDelegations($user): bool
+    {
+        return self::isItSupervisor($user);
     }
 
     public static function isIt($user): bool
@@ -40,6 +52,59 @@ class AssetAccess
                 || str_contains(self::value($user?->position?->name), 'intern'));
     }
 
+    public static function isItAssociate($user): bool
+    {
+        return self::isIt($user)
+            && preg_match('/\b(associate|member)\b/i', self::value($user?->role?->name).' '.self::value($user?->position?->name)) === 1;
+    }
+
+    public static function isItSupervisor($user): bool
+    {
+        return self::isExecutiveVicePresident($user)
+            || (self::isIt($user)
+                && preg_match('/\b(supervisor|team leader|tl)\b/i', self::value($user?->role?->name).' '.self::value($user?->position?->name)) === 1);
+    }
+
+    public static function requiresAssetApproval($user): bool
+    {
+        return self::isItIntern($user) || self::isItAssociate($user);
+    }
+
+    public static function activeAssetDelegation($user): ?\App\Models\AssetApprovalDelegation
+    {
+        if (!$user?->id) {
+            return null;
+        }
+
+        return \App\Models\AssetApprovalDelegation::query()
+            ->where('associate_id', $user->id)
+            ->whereNull('revoked_at')
+            ->where('starts_at', '<=', now())
+            ->where('ends_at', '>', now())
+            ->latest('starts_at')
+            ->first();
+    }
+
+    public static function canManageAssets($user): bool
+    {
+        return self::isFullManager($user) || self::isItSupervisor($user);
+    }
+
+    public static function canViewAssetApprovals($user): bool
+    {
+        return self::isFullManager($user) || self::isIt($user);
+    }
+
+    public static function canReviewAssetActions($user): bool
+    {
+        return self::canManageAssets($user) || self::activeAssetDelegation($user) !== null;
+    }
+
+    public static function canViewPhotoReview($user): bool
+    {
+        return self::isFullManager($user) || self::isIt($user);
+    }
+
     public static function canEnter($user): bool
     {
         $department = self::value($user?->department?->name);
@@ -52,7 +117,7 @@ class AssetAccess
 
     public static function canReviewPhotos($user): bool
     {
-        return self::isIt($user);
+        return self::canReviewAssetActions($user);
     }
 
     public static function canManageAssetSettings($user): bool
@@ -70,13 +135,14 @@ class AssetAccess
         $role = self::value($user?->role?->name);
         $position = self::value($user?->position?->name);
 
-        return self::isIt($user)
+        return self::canViewOverview($user)
+            || self::isIt($user)
             || self::containsAny($department . ' ' . $role . ' ' . $position, ['inventory']);
     }
 
     public static function canViewOverview($user): bool
     {
-        return self::isFullManager($user) || (self::isIt($user) && !self::isItIntern($user));
+        return self::isFullManager($user) || self::isIt($user);
     }
 
     public static function isEntryOnly($user): bool

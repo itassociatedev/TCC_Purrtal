@@ -1,0 +1,249 @@
+<?php
+
+namespace App\Services;
+
+use App\Http\Controllers\Admin\AssetController;
+use App\Http\Controllers\Admin\AssetImportBatchController;
+use App\Models\Asset;
+use App\Models\AssetChangeRequest;
+use App\Models\AssetImportBatch;
+use App\Models\User;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Support\ViewErrorBag;
+use RuntimeException;
+use UnexpectedValueException;
+
+class AssetChangeApprovalService
+{
+    private const ACTION_LABELS = [
+        'admin.assets.store' => 'Create asset',
+        'admin.assets.update' => 'Edit asset',
+        'admin.assets.archive' => 'Archive asset',
+        'admin.assets.bulk-transfer' => 'Bulk transfer assets',
+        'admin.assets.bulk-archive' => 'Bulk archive assets',
+        'admin.assets.unassign' => 'Unassign assets',
+        'admin.assets.accountability' => 'Update asset accountability',
+        'admin.assets.import' => 'Import asset CSV',
+        'admin.assets.import-workbook' => 'Import asset workbook',
+        'admin.assets.import-batches.reverse' => 'Reverse saved import',
+    ];
+
+    public function submit(Request $request, string $action, ?int $targetId = null): AssetChangeRequest
+    {
+        if (!isset(self::ACTION_LABELS[$action])) {
+            throw new UnexpectedValueException('This asset action cannot be submitted for approval.');
+        }
+
+        $payload = $request->input();
+        unset($payload['_token'], $payload['_method']);
+
+        $change = AssetChangeRequest::create([
+            'requested_by' => $request->user()->id,
+            'action' => $action,
+            'target_id' => $targetId,
+            'summary' => $this->summary($action, $targetId, $payload, $request),
+            'payload' => $payload,
+            'status' => 'pending',
+        ]);
+
+        try {
+            $change->update(['files' => $this->storeFiles($request->allFiles(), $change->id)]);
+        } catch (\Throwable $exception) {
+            try {
+                Storage::disk('local')->deleteDirectory('asset-change-requests/'.$change->id);
+            } catch (\Throwable $cleanupException) {
+                Log::error('Partial asset approval files could not be removed.', [
+                    'asset_change_request_id' => $change->id,
+                    'exception' => $cleanupException->getMessage(),
+                ]);
+            }
+            try {
+                $change->delete();
+            } catch (\Throwable $cleanupException) {
+                Log::error('An incomplete asset approval request could not be removed.', [
+                    'asset_change_request_id' => $change->id,
+                    'exception' => $cleanupException->getMessage(),
+                ]);
+            }
+
+            throw $exception;
+        }
+
+        return $change;
+    }
+
+    public function apply(AssetChangeRequest $change, User $reviewer): void
+    {
+        $payload = $change->payload ?? [];
+        $files = $this->restoreFiles($change->files ?? []);
+        $request = Request::create('/asset-change-approval/apply', 'POST', $payload, [], $files);
+        $session = app('session')->driver();
+        $session->forget('errors');
+        $request->setLaravelSession($session);
+        $request->setUserResolver(fn () => $reviewer);
+        $request->attributes->set('asset_change_approval_bypass', true);
+
+        $application = app();
+        $originalRequest = $application->make('request');
+        $guard = Auth::guard();
+        $currentUser = $guard->user();
+
+        try {
+            $application->instance('request', $request);
+            $guard->setUser($reviewer);
+            $response = $this->dispatch($change, $request);
+            $this->ensureNoRedirectErrors($response);
+        } finally {
+            $guard->setUser($currentUser);
+            $application->instance('request', $originalRequest);
+        }
+    }
+
+    public function discardFiles(AssetChangeRequest $change): void
+    {
+        $paths = array_values(array_filter(array_map(
+            static fn (array $file) => $file['path'] ?? null,
+            $change->files ?? []
+        )));
+
+        if ($paths && !Storage::disk('local')->delete($paths)) {
+            throw new RuntimeException('The approval request files could not be removed from temporary storage.');
+        }
+    }
+
+    public function cleanupAfterDecision(AssetChangeRequest $change): void
+    {
+        try {
+            $this->discardFiles($change);
+        } catch (RuntimeException $exception) {
+            Log::warning('Temporary asset approval files could not be cleaned up.', [
+                'asset_change_request_id' => $change->id,
+            ]);
+        }
+    }
+
+    private function summary(string $action, ?int $targetId, array $payload, Request $request): string
+    {
+        $label = self::ACTION_LABELS[$action];
+        $asset = $targetId && str_starts_with($action, 'admin.assets.') && !str_contains($action, 'import-batches')
+            ? Asset::find($targetId)
+            : null;
+
+        if ($asset) {
+            return $label.': '.$asset->asset_tag.' — '.$asset->name;
+        }
+        if ($action === 'admin.assets.store') {
+            return $label.': '.($payload['name'] ?? 'Unnamed asset').' · '.($payload['branch'] ?? 'No branch');
+        }
+        if ($action === 'admin.assets.import-batches.reverse') {
+            $batch = $targetId ? AssetImportBatch::find($targetId) : null;
+            return $label.': '.($batch?->original_filename ?? 'Unknown workbook');
+        }
+        if (isset($payload['ids']) && is_array($payload['ids'])) {
+            return $label.': '.count($payload['ids']).' asset(s)';
+        }
+        if (in_array($action, ['admin.assets.import', 'admin.assets.import-workbook'], true)) {
+            return $label.': '.($request->file('file')?->getClientOriginalName() ?? 'Uploaded file');
+        }
+
+        return $label;
+    }
+
+    private function storeFiles(array $files, int $requestId, string $prefix = ''): array
+    {
+        $stored = [];
+        foreach ($files as $key => $file) {
+            $field = $prefix === '' ? (string) $key : $prefix.'.'.$key;
+            if (is_array($file)) {
+                $stored += $this->storeFiles($file, $requestId, $field);
+                continue;
+            }
+            if (!$file instanceof UploadedFile) {
+                continue;
+            }
+
+            $path = $file->store('asset-change-requests/'.$requestId, 'local');
+            if (!$path) {
+                throw new RuntimeException('An uploaded file could not be stored for approval.');
+            }
+            $stored[$field] = [
+                'path' => $path,
+                'name' => $file->getClientOriginalName(),
+                'mime' => $file->getClientMimeType(),
+            ];
+        }
+
+        return $stored;
+    }
+
+    private function restoreFiles(array $storedFiles): array
+    {
+        $files = [];
+        foreach ($storedFiles as $field => $metadata) {
+            $path = $metadata['path'] ?? '';
+            if ($path === '' || !Storage::disk('local')->exists($path)) {
+                throw new RuntimeException('An approval request file is no longer available.');
+            }
+            Arr::set($files, $field, new UploadedFile(
+                Storage::disk('local')->path($path),
+                $metadata['name'] ?? basename($path),
+                $metadata['mime'] ?? null,
+                null,
+                true
+            ));
+        }
+
+        return $files;
+    }
+
+    private function dispatch(AssetChangeRequest $change, Request $request): mixed
+    {
+        $assets = app(AssetController::class);
+        $assetTargetActions = [
+            'admin.assets.update',
+            'admin.assets.archive',
+            'admin.assets.accountability',
+        ];
+        $targetAsset = $change->target_id && in_array($change->action, $assetTargetActions, true)
+            ? Asset::findOrFail($change->target_id)
+            : null;
+
+        $response = match ($change->action) {
+            'admin.assets.store' => $assets->store($request),
+            'admin.assets.update' => $assets->update($request, $targetAsset),
+            'admin.assets.archive' => $assets->archive($targetAsset),
+            'admin.assets.bulk-transfer' => $assets->bulkTransfer($request),
+            'admin.assets.bulk-archive' => $assets->bulkArchive($request),
+            'admin.assets.unassign' => $assets->unassign($request),
+            'admin.assets.accountability' => $assets->syncAccountability($request, $targetAsset),
+            'admin.assets.import' => $assets->import($request),
+            'admin.assets.import-workbook' => $assets->importSpreadsheet($request),
+            'admin.assets.import-batches.reverse' => app(AssetImportBatchController::class)->reverse(
+                $request,
+                AssetImportBatch::findOrFail($change->target_id)
+            ),
+            default => throw new UnexpectedValueException('The approval request contains an unsupported asset action.'),
+        };
+
+        return $response;
+    }
+
+    private function ensureNoRedirectErrors(mixed $response): void
+    {
+        if (!$response instanceof RedirectResponse) {
+            return;
+        }
+
+        $errors = $response->getSession()->get('errors');
+        if ($errors instanceof ViewErrorBag && $errors->any()) {
+            throw new RuntimeException(implode(' ', $errors->all()));
+        }
+    }
+}

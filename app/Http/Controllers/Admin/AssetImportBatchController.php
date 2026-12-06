@@ -5,24 +5,30 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetImportBatch;
+use App\Services\OneDriveAssetPhotoService;
+use App\Support\AssetAccess;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use App\Support\AssetAccess;
+use RuntimeException;
 
 class AssetImportBatchController extends Controller
 {
     public function index()
     {
         $this->authorizeBatchAccess();
-        return response()->json(AssetImportBatch::with('uploader:id,name')->latest()->paginate(20));
+        return response()->json(AssetImportBatch::with('uploader:id,name')->latest()->paginate(10));
     }
 
     public function download(AssetImportBatch $batch)
     {
         $this->authorizeBatchAccess();
-        abort_unless(Storage::disk('local')->exists($batch->stored_path), 404);
-        return Storage::disk('local')->download($batch->stored_path, $batch->original_filename);
+        $disk = $this->workbookDisk($batch);
+        abort_unless($disk, 404, 'The saved masterlist workbook is missing from available storage.');
+        return Storage::disk($disk)->download($batch->stored_path, $batch->original_filename);
     }
 
     public function reverse(Request $request, AssetImportBatch $batch)
@@ -30,32 +36,138 @@ class AssetImportBatchController extends Controller
         $this->authorizeBatchAccess();
         abort_if($batch->status === 'reversed', 422, 'This import batch has already been reversed.');
 
-        DB::transaction(function () use ($batch) {
-            foreach ($batch->items()->with('asset')->lockForUpdate()->get() as $item) {
-                $asset = $item->asset;
-                abort_if(!$asset, 422, "Reversal blocked because asset item {$item->id} no longer exists.");
-
-                if (hash('sha256', json_encode($asset->getAttributes(), JSON_UNESCAPED_UNICODE)) !== $item->after_hash) {
-                    abort(422, "Reversal blocked because asset {$asset->asset_tag} changed after this import.");
-                }
-
-                if ($item->created_by_batch) {
-                    $asset->delete();
-                } elseif ($item->before_values) {
-                    $asset->fill($item->before_values);
-                    $asset->saveQuietly();
-                }
+        $archiveItemId = null;
+        try {
+            $disk = $this->workbookDisk($batch);
+            if (!$disk) {
+                return back()->withErrors(['batch' => 'The saved masterlist workbook is missing. No asset changes were reversed.']);
             }
 
-            $batch->update(['status' => 'reversed', 'reversed_at' => now()]);
-        });
+            $workbook = Storage::disk($disk)->get($batch->stored_path);
+            if (!hash_equals($batch->file_hash, hash('sha256', $workbook))) {
+                return back()->withErrors(['batch' => 'The saved workbook has changed and cannot be archived safely. No asset changes were reversed.']);
+            }
+            $mimeType = $this->mimeTypeForWorkbook((string) $batch->original_filename);
+            $archiveFilename = $this->archiveFilename($batch);
 
-        return back()->with('success', 'Import batch reversed successfully.');
+            DB::transaction(function () use ($batch, &$archiveItemId, $workbook, $mimeType, $archiveFilename) {
+                $items = $batch->items()->with('asset')->lockForUpdate()->get();
+                foreach ($items as $item) {
+                    $asset = $item->asset;
+                    abort_if(!$asset, 422, "Reversal blocked because asset item {$item->id} no longer exists.");
+
+                    if (hash('sha256', json_encode($asset->getAttributes(), JSON_UNESCAPED_UNICODE)) !== $item->after_hash) {
+                        abort(422, "Reversal blocked because asset {$asset->asset_tag} changed after this import.");
+                    }
+                }
+
+                $archived = app(OneDriveAssetPhotoService::class)->archiveMasterlist(
+                    $workbook,
+                    $archiveFilename,
+                    $mimeType
+                );
+                $archiveItemId = $archived['item_id'];
+
+                foreach ($items as $item) {
+                    $asset = $item->asset;
+                    if ($item->created_by_batch) {
+                        $asset->delete();
+                    } elseif ($item->before_values) {
+                        $asset->fill($item->before_values);
+                        $asset->saveQuietly();
+                    }
+                }
+
+                $batch->update(['status' => 'reversed', 'reversed_at' => now()]);
+            });
+        } catch (RequestException $exception) {
+            $this->removeOrphanedArchive($archiveItemId, $batch->id);
+            Log::warning('OneDrive could not archive a saved masterlist.', [
+                'batch_id' => $batch->id,
+                'status' => $exception->response->status(),
+            ]);
+
+            return back()->withErrors([
+                'batch' => 'OneDrive could not archive the workbook (HTTP '.$exception->response->status().'). No asset changes were reversed.',
+            ]);
+        } catch (QueryException $exception) {
+            $this->removeOrphanedArchive($archiveItemId, $batch->id);
+            Log::error('The asset import reversal database transaction failed.', ['batch_id' => $batch->id]);
+
+            return back()->withErrors([
+                'batch' => 'The asset changes could not be reversed. The workbook remains in Saved Imports; check OneDrive for a possible archived copy before retrying.',
+            ]);
+        } catch (RuntimeException $exception) {
+            $this->removeOrphanedArchive($archiveItemId, $batch->id);
+            Log::warning('The saved masterlist could not be archived to OneDrive.', [
+                'batch_id' => $batch->id,
+                'reason' => $exception->getMessage(),
+            ]);
+
+            return back()->withErrors([
+                'batch' => 'The workbook could not be archived to OneDrive: '.$exception->getMessage().' No asset changes were reversed.',
+            ]);
+        }
+
+        return back()->with('success', 'Import batch reversed successfully. The workbook was archived to OneDrive and remains available in Saved Imports.');
+    }
+
+    private function archiveFilename(AssetImportBatch $batch): string
+    {
+        $filename = basename(str_replace('\\', '/', $batch->original_filename));
+        $filename = preg_replace('/[<>:"\/\\\\|?*\x00-\x1F]/', '-', $filename) ?? '';
+        $filename = trim($filename, " .\t\n\r\0\x0B");
+
+        return 'batch-'.$batch->id.'-'.($filename !== '' ? $filename : 'masterlist.xlsx');
+    }
+
+    private function mimeTypeForWorkbook(string $filename): string
+    {
+        return match (strtolower(pathinfo($filename, PATHINFO_EXTENSION))) {
+            'csv' => 'text/csv',
+            'txt' => 'text/plain',
+            'xls' => 'application/vnd.ms-excel',
+            'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            default => 'application/octet-stream',
+        };
+    }
+
+    private function workbookDisk(AssetImportBatch $batch): ?string
+    {
+        $disks = array_unique(['local', config('filesystems.default'), 'public']);
+        foreach ($disks as $disk) {
+            if (is_string($disk) && Storage::disk($disk)->exists($batch->stored_path)) {
+                return $disk;
+            }
+        }
+
+        return null;
+    }
+
+    private function removeOrphanedArchive(?string $itemId, int $batchId): void
+    {
+        if (blank($itemId)) {
+            return;
+        }
+
+        try {
+            app(OneDriveAssetPhotoService::class)->delete($itemId);
+        } catch (RequestException $exception) {
+            Log::error('A OneDrive masterlist archive could not be removed after the database rollback.', [
+                'batch_id' => $batchId,
+                'status' => $exception->response->status(),
+            ]);
+        } catch (RuntimeException $exception) {
+            Log::error('A OneDrive masterlist archive could not be removed after the database rollback.', [
+                'batch_id' => $batchId,
+                'reason' => $exception->getMessage(),
+            ]);
+        }
     }
 
     private function authorizeBatchAccess(): void
     {
         $user = auth()->user();
-        abort_unless(AssetAccess::isFullManager($user), 403);
+        abort_unless(AssetAccess::isFullManager($user) || AssetAccess::isIt($user), 403);
     }
 }

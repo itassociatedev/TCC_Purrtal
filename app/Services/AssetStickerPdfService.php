@@ -2,24 +2,32 @@
 
 namespace App\Services;
 
+use BaconQrCode\Common\ErrorCorrectionLevel;
+use BaconQrCode\Encoder\Encoder;
 use Illuminate\Support\Collection;
 
 /**
  * Creates A4 sheets containing compact asset stickers.
- * The QR area is intentionally left blank until the scanning workflow is finalized.
  */
 class AssetStickerPdfService
 {
     private const PAGE_WIDTH = 595;
+
     private const PAGE_HEIGHT = 842;
+
     // Keep a printer-safe outer margin while placing stickers edge-to-edge inside the sheet.
     private const MARGIN = 18;
+
     private const GAP = 0;
+
     private const COLUMNS = 3;
+
     private const ROWS = 11;
+
     private const LABEL_HEIGHT = (self::PAGE_HEIGHT - (self::MARGIN * 2)) / self::ROWS;
 
     private array $pages = [];
+
     private array $commands = [];
 
     public function render(Collection|array $assets): string
@@ -66,7 +74,7 @@ class AssetStickerPdfService
         $contentTop = $y + self::LABEL_HEIGHT - 11;
         $textX = $x + 38;
         $artSize = self::LABEL_HEIGHT * 0.36;
-        $qrSize = $artSize * 1.35;
+        $qrSize = self::LABEL_HEIGHT * 0.7;
         $qrX = $x + $labelWidth - $qrSize - 6;
         $textWidth = $qrX - $textX - 6;
 
@@ -100,8 +108,34 @@ class AssetStickerPdfService
         $qrY = $y + $footerHeight + ((self::LABEL_HEIGHT - $footerHeight - $qrSize) / 2);
         $this->fillRect($qrX, $qrY, $qrSize, $qrSize, [1, 1, 1]);
         $this->strokeRect($qrX, $qrY, $qrSize, $qrSize, [0.02, 0.02, 0.02], 0.8);
+        if (filled($asset->public_image_url ?? null)) {
+            $this->qrCode((string) $asset->public_image_url, $qrX + 1.5, $qrY + 1.5, $qrSize - 3);
+        }
 
         $this->centerText('PROPERTY OF THE CAT CLINIC', $x + ($labelWidth / 2), $y + 6, 8.3, true, [0.02, 0.02, 0.02]);
+    }
+
+    private function qrCode(string $value, float $x, float $y, float $size): void
+    {
+        $matrix = Encoder::encode($value, ErrorCorrectionLevel::M())->getMatrix();
+        $quietZone = 4;
+        $moduleCount = $matrix->getWidth() + ($quietZone * 2);
+        $moduleSize = $size / $moduleCount;
+        $path = [];
+
+        for ($row = 0; $row < $matrix->getHeight(); $row++) {
+            for ($column = 0; $column < $matrix->getWidth(); $column++) {
+                if ($matrix->get($column, $row) !== 1) {
+                    continue;
+                }
+
+                $moduleX = $x + (($column + $quietZone) * $moduleSize);
+                $moduleY = $y + $size - (($row + $quietZone + 1) * $moduleSize);
+                $path[] = sprintf('%.3f %.3f %.3f %.3f re', $moduleX, $moduleY, $moduleSize, $moduleSize);
+            }
+        }
+
+        $this->commands[] = "0 0 0 rg\n".implode("\n", $path)."\nf";
     }
 
     private function image(string $name, float $x, float $y, float $width, float $height): void
@@ -143,7 +177,7 @@ class AssetStickerPdfService
         $lines = [];
         $line = '';
         foreach ($words as $word) {
-            $candidate = $line === '' ? $word : $line . ' ' . $word;
+            $candidate = $line === '' ? $word : $line.' '.$word;
             if (strlen($candidate) > $limit && $line !== '') {
                 $lines[] = $line;
                 $line = $word;
@@ -151,7 +185,10 @@ class AssetStickerPdfService
                 $line = $candidate;
             }
         }
-        if ($line !== '') $lines[] = $line;
+        if ($line !== '') {
+            $lines[] = $line;
+        }
+
         return $lines ?: [''];
     }
 
@@ -164,7 +201,7 @@ class AssetStickerPdfService
 
         foreach ($words as $word) {
             $limit = max(1, (int) floor($width / ($size * 0.52)));
-            $candidate = $line === '' ? $word : $line . ' ' . $word;
+            $candidate = $line === '' ? $word : $line.' '.$word;
             if (strlen($candidate) > $limit && $line !== '') {
                 $lines[] = $line;
                 $line = $word;
@@ -174,7 +211,9 @@ class AssetStickerPdfService
             }
         }
 
-        if ($line !== '') $lines[] = $line;
+        if ($line !== '') {
+            $lines[] = $line;
+        }
 
         return $lines ?: [''];
     }
@@ -187,6 +226,7 @@ class AssetStickerPdfService
     private function escape(string $text): string
     {
         $text = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text) ?: $text;
+
         return str_replace(['\\', '(', ')', "\r", "\n"], ['\\\\', '\\(', '\\)', ' ', ' '], $text);
     }
 
@@ -203,40 +243,45 @@ class AssetStickerPdfService
         foreach ($pages as $index => $page) {
             $pageObject = 3 + ($index * 2);
             $contentObject = $pageObject + 1;
-            $kids[] = $pageObject . ' 0 R';
-            $stream = "q\n" . implode("\n", $page) . "\nQ\n";
-            $objects[$pageObject] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ' . $fontRegular . ' 0 R /F2 ' . $fontBold . ' 0 R >> /XObject << /Cat ' . $logoObject . ' 0 R >> >> /Contents ' . $contentObject . ' 0 R >>';
-            $objects[$contentObject] = '<< /Length ' . strlen($stream) . ">>\nstream\n" . $stream . 'endstream';
+            $kids[] = $pageObject.' 0 R';
+            $stream = "q\n".implode("\n", $page)."\nQ\n";
+            $objects[$pageObject] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 '.$fontRegular.' 0 R /F2 '.$fontBold.' 0 R >> /XObject << /Cat '.$logoObject.' 0 R >> >> /Contents '.$contentObject.' 0 R >>';
+            $objects[$contentObject] = '<< /Length '.strlen($stream).">>\nstream\n".$stream.'endstream';
         }
 
-        $objects[2] = '<< /Type /Pages /Kids [' . implode(' ', $kids) . '] /Count ' . $count . ' >>';
+        $objects[2] = '<< /Type /Pages /Kids ['.implode(' ', $kids).'] /Count '.$count.' >>';
         $objects[$fontRegular] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
         $objects[$fontBold] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>';
-        $objects[$logoObject] = '<< /Type /XObject /Subtype /Image /Width ' . $catImage[1] . ' /Height ' . $catImage[2] . ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' . strlen($catImage[0]) . ">>\nstream\n" . $catImage[0] . "\nendstream";
+        $objects[$logoObject] = '<< /Type /XObject /Subtype /Image /Width '.$catImage[1].' /Height '.$catImage[2].' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '.strlen($catImage[0]).">>\nstream\n".$catImage[0]."\nendstream";
 
         ksort($objects);
         $pdf = "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n";
         $offsets = [0];
         foreach ($objects as $number => $object) {
             $offsets[$number] = strlen($pdf);
-            $pdf .= $number . " 0 obj\n" . $object . "\nendobj\n";
+            $pdf .= $number." 0 obj\n".$object."\nendobj\n";
         }
         $xref = strlen($pdf);
         $size = max(array_keys($objects)) + 1;
         $pdf .= "xref\n0 {$size}\n0000000000 65535 f \n";
-        for ($i = 1; $i < $size; $i++) $pdf .= sprintf('%010d 00000 n ', $offsets[$i] ?? 0) . "\n";
-        return $pdf . "trailer\n<< /Size {$size} /Root 1 0 R >>\nstartxref\n{$xref}\n%%EOF";
+        for ($i = 1; $i < $size; $i++) {
+            $pdf .= sprintf('%010d 00000 n ', $offsets[$i] ?? 0)."\n";
+        }
+
+        return $pdf."trailer\n<< /Size {$size} /Root 1 0 R >>\nstartxref\n{$xref}\n%%EOF";
     }
 
     /** @return array{string, int, int} */
     private function stickerCatJpeg(): array
     {
         $path = resource_path('js/Assets/kiki_asset_sticker.png');
-        if (!extension_loaded('gd') || !is_file($path)) {
+        if (! extension_loaded('gd') || ! is_file($path)) {
             return [base64_decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//9k=') ?: '', 1, 1];
         }
         $source = @imagecreatefrompng($path);
-        if (!$source) return ['', 1, 1];
+        if (! $source) {
+            return ['', 1, 1];
+        }
         $width = imagesx($source);
         $height = imagesy($source);
         $flat = imagecreatetruecolor($width, $height);
@@ -249,6 +294,7 @@ class AssetStickerPdfService
         $jpeg = ob_get_clean() ?: '';
         imagedestroy($flat);
         imagedestroy($source);
+
         return [$jpeg, $width, $height];
     }
 }

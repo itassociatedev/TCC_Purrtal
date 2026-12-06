@@ -6,10 +6,17 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
-export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, pendingCount }) {
+export default function PhotoReview({
+    pendingSubmissions,
+    rejectedSubmissions,
+    pendingCount,
+    canDecide = false,
+    embedded = false,
+    initialTab = 'pending',
+}) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
-    const [tab, setTab] = useState('pending');
+    const [tab, setTab] = useState(initialTab);
     const [selected, setSelected] = useState([]);
     const [rejecting, setRejecting] = useState(false);
     const [reason, setReason] = useState('');
@@ -34,13 +41,14 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
     const toggleAll = () => setSelected(allSelected ? [] : selectableIds);
     const submitDecision = (decision, message = '', ids = selected) => {
         if (!ids.length) return;
+        if (decision === 'rejected' && !message.trim()) return;
         router.post(route('asset-photo-review.bulk-decide'), { ids, decision, reason: message }, { preserveScroll: true, onSuccess: () => setSelected([]) });
     };
 
     const handleKeyDown = (event, submission) => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            if (tab === 'pending') {
+            if (tab === 'pending' && canDecide) {
                 if (event.target.closest('[data-action="approve"]')) {
                     router.post(route('asset-photo-review.decide', submission.id), { decision: 'approved' }, { preserveScroll: true });
                 } else if (event.target.closest('[data-action="reject"]')) {
@@ -52,17 +60,17 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
         }
     };
 
-    return <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={<h2 className="font-semibold text-xl text-gray-800">Asset Review</h2>}>
-        <Head title="Asset Review" />
+    const content = (
+        <>
         <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                 <div className="p-6 border-b space-y-4">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                            <h1 className="text-lg font-black text-gray-900">Asset Review</h1>
-                            <p className="text-sm text-gray-500">{pendingCount} submission(s) awaiting IT review.</p>
+                            <h1 className="text-lg font-black text-gray-900">Photo submissions</h1>
+                            <p className="text-sm text-gray-500">{pendingCount} submission(s) awaiting IT review. Rejected submissions include the reviewer’s feedback.</p>
                         </div>
-                        {tab === 'pending' && (
+                        {tab === 'pending' && canDecide && (
                             <div className="flex flex-wrap gap-2">
                                 <PrimaryButton
                                     disabled={!selected.length}
@@ -105,6 +113,9 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
                             Rejected History
                         </button>
                     </div>
+                    {tab === 'pending' && !canDecide && (
+                        <p className="text-sm text-amber-700">You can view pending submissions, but only an IT Supervisor or currently delegated approver can decide them.</p>
+                    )}
                 </div>
 
                 <div className="p-6" id={tab === 'pending' ? 'pending-panel' : 'rejected-panel'} role="tabpanel" aria-labelledby={tab === 'pending' ? 'pending-tab' : 'rejected-tab'}>
@@ -137,7 +148,10 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
                                             </td>
                                             <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-700">{submission.submitter?.name || '—'}</td>
                                             <td className="max-w-md px-4 py-3 text-sm text-gray-700">{submission.rejection_reason || 'No rejection message was provided.'}</td>
-                                            <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-700">{submission.reviewer?.name || '—'}</td>
+                                            <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-700">
+                                                {submission.reviewer?.name || '—'}
+                                                {submission.reviewed_on_behalf_of?.name ? ` on behalf of ${submission.reviewed_on_behalf_of.name}` : ''}
+                                            </td>
                                             <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-500">{submission.reviewed_at ? new Date(submission.reviewed_at).toLocaleString() : '—'}</td>
                                         </tr>
                                     ))}
@@ -160,7 +174,7 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
                                     aria-selected={selected.includes(submission.id)}
                                 >
                                     {/* Checkbox */}
-                                    {tab === 'pending' && (
+                                    {tab === 'pending' && canDecide && (
                                         <div className="absolute top-2 left-2 z-10">
                                             <label className="inline-flex items-center cursor-pointer">
                                                 <input
@@ -227,7 +241,7 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
                                             <span className="truncate">{submission.submitter?.name || '—'}</span>
                                         </div>
 
-                                        {(
+                                        {canDecide ? (
                                             <div className="mt-4 flex gap-2" role="group" aria-label="Photo actions">
                                                 <button
                                                     type="button"
@@ -246,7 +260,7 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
                                                     Reject
                                                 </button>
                                             </div>
-                                        )}
+                                        ) : null}
                                     </div>
                                 </article>
                             ))}
@@ -277,7 +291,7 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
 
         <Modal show={rejecting} onClose={() => setRejecting(false)} maxWidth="md" title="Reject selected photos">
             <div className="p-6">
-                <label htmlFor="photo-rejection-reason" className="text-sm text-gray-500">Rejection message (optional). Explain what the submitter should correct.</label>
+                <label htmlFor="photo-rejection-reason" className="text-sm text-gray-500">Rejection message (required). Explain what the submitter should correct.</label>
                 <textarea
                     id="photo-rejection-reason"
                     value={reason}
@@ -286,14 +300,25 @@ export default function PhotoReview({ pendingSubmissions, rejectedSubmissions, p
                     rows="4"
                     placeholder="Reason for rejection"
                     aria-label="Rejection reason"
+                    required
                 />
                 <div className="mt-5 flex justify-end gap-2">
                     <SecondaryButton onClick={() => setRejecting(false)}>Cancel</SecondaryButton>
-                    <PrimaryButton onClick={() => { setRejecting(false); submitDecision('rejected', reason); }} className="bg-red-600 hover:bg-red-700">
+                    <PrimaryButton disabled={!reason.trim()} onClick={() => { setRejecting(false); submitDecision('rejected', reason); }} className="bg-red-600 hover:bg-red-700">
                         Reject Selected
                     </PrimaryButton>
                 </div>
             </div>
         </Modal>
-    </SidebarLayout>;
+        </>
+    );
+
+    if (embedded) return content;
+
+    return (
+        <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={<h2 className="font-semibold text-xl text-gray-800">Asset Approvals</h2>}>
+            <Head title="Asset Approvals" />
+            {content}
+        </SidebarLayout>
+    );
 }

@@ -1,6 +1,8 @@
 # Asset photo review and OneDrive setup
 
-Asset records submitted with a photo remain drafts until IT approves them. Replacement photos and asset edits submitted with a photo also remain pending; the currently approved asset stays live until approval. Rejection deletes the private temporary image and retains the draft plus the optional review reason in the submission history.
+Asset records submitted with a photo remain drafts until IT approves them. Replacement photos and asset edits submitted with a photo also remain pending; the currently approved asset stays live until approval. Rejection deletes the private temporary image and retains the draft plus the required reviewer feedback in the submission history. The submitter receives an in-app notification linking to Asset Entry, where photo submission and rejection history are available.
+
+IT reviews pending and rejected photo submissions in **Asset Approvals → Photo Submissions**. The former standalone capture URL redirects to Asset Entry, and the standalone review URL redirects to Asset Approvals. Rejections require a message explaining what the submitter should correct.
 
 After approval, the app uploads the image to the configured OneDrive branch folder. It stores the Graph drive-item ID and browser URL as metadata; the asset's image path points to an authenticated app endpoint that streams the image from OneDrive when the UI or export requests it. Approved image bytes are not kept on the web server. Pending images are kept only in Laravel's private storage at `storage/app/private/asset-photos/pending`.
 
@@ -10,11 +12,16 @@ Asset tags: when Add Asset or an Excel/CSV import has no tag, the next number fo
 
 ## Branch folder mapping
 
-Create the configured root folder in the target OneDrive, then create these three subfolders under it:
+Create the configured root folder named `Asset management` in the target OneDrive. Under it, create the three branch folders and the masterlist archive folder:
 
 - `Greenhills` (`GH`)
 - `Makati` (`MKT`)
 - `Alabang` (`ALB`)
+- `Removed Masterlists` (archived workbooks from reversed Saved Imports)
+
+Deleting a Saved Import reverses its asset changes only after the original workbook has been uploaded to `Removed Masterlists`. The server-side copy remains available for download in Saved Imports. If OneDrive archiving fails, the asset changes are left untouched.
+
+New photo uploads use `ONEDRIVE_FOLDER_PATH`; existing approved photos are read by their stored OneDrive item IDs, so renaming the root folder does not change their references.
 
 The branch is determined from the asset's branch value first, with the branch code in the asset tag as a fallback. Unknown branch values are left pending with an error rather than being uploaded into the wrong location.
 
@@ -33,7 +40,8 @@ ONEDRIVE_CLIENT_ID=your-application-client-id
 ONEDRIVE_CLIENT_SECRET=your-secret-value
 ONEDRIVE_SITE_ID=your-selected-onedrive-site-id
 # Use ONEDRIVE_USER_ID instead only if the admin-approved permission model uses a user drive.
-ONEDRIVE_FOLDER_PATH=TCC Purrtal/Asset Photos
+ONEDRIVE_FOLDER_PATH=Asset management
+ONEDRIVE_REMOVED_MASTERLIST_FOLDER=Removed Masterlists
 ONEDRIVE_BRANCH_FOLDER_GH=Greenhills
 ONEDRIVE_BRANCH_FOLDER_MKT=Makati
 ONEDRIVE_BRANCH_FOLDER_ALB=Alabang
