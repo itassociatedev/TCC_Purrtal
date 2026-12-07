@@ -34,12 +34,23 @@ class AssetAccountabilityService
         [$type, $userIds, $leaderId] = $this->normalise($type, $userIds, $leaderId);
 
         DB::transaction(function () use ($asset, $type, $userIds, $leaderId, $ctx) {
-            $users = $userIds ? User::whereIn('id', $userIds)->get(['id', 'name'])->keyBy('id') : collect();
+            $users = $userIds ? User::whereIn('id', $userIds)->get(['id', 'name', 'status'])->keyBy('id') : collect();
             if ($users->count() !== count($userIds)) {
                 throw ValidationException::withMessages(['user_ids' => 'One of the selected employees no longer exists.']);
             }
 
             $before = $this->currentHolders($asset);
+            // Disabled employees can keep what they hold until IT clears it, but can't be given more.
+            // Restoring an archived asset brings back its holders as they were; it then shows in the clearance view.
+            if ($ctx->source !== 'restore') {
+                $disabledNew = $users->filter(fn (User $user) => $user->status === 'Disabled' && !array_key_exists($user->id, $before));
+                if ($disabledNew->isNotEmpty()) {
+                    throw ValidationException::withMessages([
+                        'user_ids' => 'Disabled employees cannot be given assets: '.$disabledNew->pluck('name')->implode(', ').'.',
+                    ]);
+                }
+            }
+
             $beforeType = $asset->accountability_type ?: 'personal';
             $beforeUserId = $asset->user_id ? (int) $asset->user_id : null;
 

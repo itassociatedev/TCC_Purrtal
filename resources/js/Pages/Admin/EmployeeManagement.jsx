@@ -251,8 +251,29 @@ export default function EmployeeManagement({ auth, users = [], departments = [],
                 router.delete(route('admin.users.destroy', [employee.id]), {
                     preserveScroll: true,
                     onSuccess: () => closeConfirmModal(),
+                    // Refused while they hold assets; the reason shows as a toast.
+                    onError: () => closeConfirmModal(),
                 });
             }
+        });
+    };
+
+    // The server refuses to disable someone who still holds assets until it is confirmed (confirm_assets=1),
+    // and refuses to delete them at all. Show its list of assets and let the admin disable anyway.
+    const offerDisableAnyway = (errors, retry) => {
+        if (!errors?.assets) {
+            closeConfirmModal();
+            return;
+        }
+        setConfirmDialog({
+            isOpen: true,
+            title: 'Employee Still Holds Assets',
+            message: `${errors.assets}
+
+Disable anyway? The assets stay assigned and show under Assets → Clearance → "Held by disabled employees" until IT transfers or unassigns them.`,
+            confirmText: 'Disable Anyway',
+            confirmColor: 'bg-red-600 hover:bg-red-500',
+            onConfirm: retry,
         });
     };
 
@@ -269,10 +290,14 @@ export default function EmployeeManagement({ auth, users = [], departments = [],
             confirmText: isDisabling ? 'Disable Account' : 'Enable Account',
             confirmColor: isDisabling ? 'bg-red-600 hover:bg-red-500' : 'bg-green-600 hover:bg-green-500',
             onConfirm: () => {
-                router.patch(route('admin.users.toggle-status', [employee.id]), {}, {
+                const disable = (extra = {}) => router.patch(route('admin.users.toggle-status', [employee.id]), extra, {
                     preserveScroll: true,
                     onSuccess: () => closeConfirmModal(),
+                    onError: (errors) => (isDisabling && !extra.confirm_assets
+                        ? offerDisableAnyway(errors, () => disable({ confirm_assets: 1 }))
+                        : closeConfirmModal()),
                 });
+                disable();
             }
         });
     };
@@ -458,13 +483,18 @@ export default function EmployeeManagement({ auth, users = [], departments = [],
                     router.delete(route(routeName), {
                         data: { ids: selectedUsers },
                         preserveScroll: true,
-                        onSuccess: () => { closeConfirmModal(); setSelectedUsers([]); }
+                        onSuccess: () => { closeConfirmModal(); setSelectedUsers([]); },
+                        onError: () => closeConfirmModal(),
                     });
                 } else {
-                    router[method](route(routeName), { ids: selectedUsers }, {
+                    const submit = (extra = {}) => router[method](route(routeName), { ids: selectedUsers, ...extra }, {
                         preserveScroll: true,
-                        onSuccess: () => { closeConfirmModal(); setSelectedUsers([]); }
+                        onSuccess: () => { closeConfirmModal(); setSelectedUsers([]); },
+                        onError: (errors) => (action === 'toggle-status' && !extra.confirm_assets
+                            ? offerDisableAnyway(errors, () => submit({ confirm_assets: 1 }))
+                            : closeConfirmModal()),
                     });
+                    submit();
                 }
             }
         });

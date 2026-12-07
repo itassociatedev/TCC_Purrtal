@@ -40,6 +40,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
     const [branch, setBranch] = useState(valueOf(asset?.branch));
     const [department, setDepartment] = useState(valueOf(asset?.department));
     const form = useForm({ type: 'personal', user_ids: [], team_leader_id: null });
+    const [droppedHolders, setDroppedHolders] = useState([]);
 
     useEffect(() => {
         if (!show) return;
@@ -47,8 +48,12 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
         const nextBranch = valueOf(asset?.branch);
         const nextDepartment = valueOf(asset?.department);
         const isShared = asset?.accountability_type === 'shared';
-        const existingIds = asset?.accountableUsers?.map(user => Number(user.id))
-            || (asset?.user_id ? [Number(asset.user_id)] : []);
+        const currentHolders = asset?.accountableUsers?.length
+            ? asset.accountableUsers
+            : (asset?.user_id ? [{ id: asset.user_id, name: asset?.user?.name || asset?.assigned_personnel }] : []);
+        // Disabled employees aren't in `users`: they drop out of the form, and saving removes them.
+        const pickableIds = new Set(users.map(user => Number(user.id)));
+        const existingIds = currentHolders.map(user => Number(user.id)).filter(id => pickableIds.has(id));
         const hasTeamScope = Boolean(normalize(nextBranch) || normalize(nextDepartment));
         const scopedUsers = hasTeamScope
             ? membersForTeam(users, nextBranch, nextDepartment)
@@ -64,9 +69,10 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
             ? (existingLeader && leaderIds.has(Number(existingLeader.id)) && userIds.includes(Number(existingLeader.id))
                 ? Number(existingLeader.id)
                 : Number(orgLeader?.id || '') || null)
-            : (Number(existingLeader?.id || userIds[0] || '') || null);
+            : (userIds.includes(Number(existingLeader?.id)) ? Number(existingLeader.id) : (Number(userIds[0] || '') || null));
 
         form.setData({ type: isShared ? 'shared' : 'personal', user_ids: userIds, team_leader_id: leaderId });
+        setDroppedHolders(currentHolders.filter(user => !pickableIds.has(Number(user.id))).map(user => user.name || `Employee #${user.id}`));
         setBranch(nextBranch);
         setDepartment(nextDepartment);
         setSearch('');
@@ -160,6 +166,13 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                         </div>
                         <SecondaryButton type="button" onClick={onClose}>Close</SecondaryButton>
                     </div>
+
+                    {droppedHolders.length > 0 && (
+                        <div role="alert" className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                            Disabled account{droppedHolders.length > 1 ? 's' : ''}: <span className="font-semibold">{droppedHolders.join(', ')}</span>.
+                            {' '}Saving removes them from this asset. Choose who takes it over below.
+                        </div>
+                    )}
 
                     <div className="space-y-4">
                         <div>

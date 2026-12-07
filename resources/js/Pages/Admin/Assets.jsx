@@ -200,7 +200,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
         filterWarranty: '', filterPersonnel: '', dateRangeType: 'All Time', customStartDate: '', customEndDate: '',
-        filterAcknowledgment: '',
+        filterAcknowledgment: '', filterClearance: '',
     });
     const [activeTab, setActiveTab] = useState('overview');
     const [filters, setFilters] = useState(createFilterState);
@@ -210,7 +210,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
     const {
         search, filterCategory, filterDept, filterBranch, filterCondition, filterWarranty,
-        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment,
+        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance,
     } = activeFilters;
     
     const [selectedAssets, setSelectedAssets] = useState([]);
@@ -485,8 +485,14 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 ? ['pending', 'mixed'].includes(asset?.acknowledgment_status)
                 : asset?.acknowledgment_status === filters.filterAcknowledgment);
 
+        // Clearance: assets still held by disabled employees, or shared assets left without an active leader.
+        const matchesClearance = !filters.filterClearance
+            || (filters.filterClearance === 'disabled'
+                ? (asset?.disabled_holders || []).length > 0
+                : Boolean(asset?.needs_new_leader));
+
         return matchesSearch && matchesBranch && matchesCategory && matchesDept
-            && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment;
+            && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
     };
 
     const stats = useMemo(() => {
@@ -553,7 +559,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, [filteredAssets, selectedAssets, showOnlySelected]);
 
     // 10 rows per page normally. While searching or filtering, the page grows to fit every match, so there is nothing to page through.
-    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
+    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
     const pageSize = isFiltering ? Math.max(10, displayedAssets.length) : 10;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
@@ -725,6 +731,14 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <option value="">All</option><option value="pending">Pending acknowledgment</option><option value="acknowledged">Acknowledged</option>
                         </select>
                     </div>
+                    {canRecordPaperAcknowledgment && (
+                        <div className="w-52">
+                            <InputLabel htmlFor="filter-clearance" value="Clearance" className="font-black tracking-tighter text-xs" />
+                            <select id="filter-clearance" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterClearance} onChange={e => { updateActiveFilter('filterClearance', e.target.value); setCurrentPage(1); }}>
+                                <option value="">All</option><option value="disabled">Held by disabled employees</option><option value="leader">Needs new leader</option>
+                            </select>
+                        </div>
+                    )}
                     {renderColumnSelector()}
                 </div>
             )}
@@ -1454,6 +1468,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                                 {leader?.name || '-'}{asset.accountability_type === 'shared' && others > 0 ? <span className="ml-1 text-[10px] text-gray-500">+{others} shared</span> : null}
                                                             </span>;
                                                         })() : (asset?.user?.name ? <span>{asset.user.name}</span> : (asset?.assigned_personnel ? <span>{asset.assigned_personnel}</span> : <span className="text-gray-400">-</span>))}
+                                                        <ClearanceBadges asset={asset} />
                                                     </td>
                                                 )}
                                                 {visibleColumns.acknowledgment && (
@@ -2344,4 +2359,22 @@ function AcknowledgmentBadge({ status }) {
     const [label, classes] = ACKNOWLEDGMENT_BADGES[status] || [status, 'bg-gray-50 text-gray-700 border-gray-200'];
     const title = status === 'mixed' ? 'Shared asset: some holders have not acknowledged yet' : undefined;
     return <span title={title} className={`px-2.5 py-1 inline-flex text-[10px] font-black uppercase tracking-widest rounded-full border ${classes}`}>{label}</span>;
+}
+
+/** Offboarding flags on the Assigned Personnel cell. */
+function ClearanceBadges({ asset }) {
+    const disabled = asset?.disabled_holders || [];
+    if (disabled.length === 0 && !asset?.needs_new_leader) return null;
+    return (
+        <div className="mt-1 flex flex-wrap gap-1">
+            {disabled.length > 0 && (
+                <span title={`Disabled: ${disabled.join(', ')}`} className="px-2 py-0.5 inline-flex text-[10px] font-black uppercase tracking-widest rounded-full border bg-red-50 text-red-700 border-red-200">
+                    {disabled.length === 1 ? 'Holder disabled' : `${disabled.length} holders disabled`}
+                </span>
+            )}
+            {asset?.needs_new_leader && (
+                <span className="px-2 py-0.5 inline-flex text-[10px] font-black uppercase tracking-widest rounded-full border bg-amber-50 text-amber-700 border-amber-200">Needs new leader</span>
+            )}
+        </div>
+    );
 }

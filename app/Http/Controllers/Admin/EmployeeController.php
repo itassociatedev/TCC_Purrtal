@@ -22,6 +22,9 @@ use Maatwebsite\Excel\Facades\Excel;
 use App\Notifications\AccountActivation;
 use App\Notifications\AdminPasswordReset;
 use Inertia\Inertia;
+use App\Models\SystemLog;
+use App\Services\AssetAccountabilityService;
+use App\Support\HeldAssets;
 
 class EmployeeController extends Controller
 {
@@ -355,6 +358,10 @@ class EmployeeController extends Controller
                 return back()->with('error', 'You cannot delete your own admin account!');
             }
 
+            if ($refusal = $this->refuseDeletingHolders(collect([$user]))) {
+                return $refusal;
+            }
+
             Log::info("Detaching branches for user ID: {$user->id}");
             $user->branches()->detach();
 
@@ -433,13 +440,16 @@ class EmployeeController extends Controller
         return back()->with('success', 'Password reset link sent to ' . $user->email);
     }
 
-    public function toggleStatus(User $user)
+    public function toggleStatus(Request $request, User $user)
     {
         try {
             if ($user->status === 'Disabled') {
                 $user->status = 'Active';
                 $message = "Access re-enabled for {$user->name}.";
             } else {
+                if ($stop = $this->confirmDisablingHolders($request, collect([$user]))) {
+                    return $stop;
+                }
                 $user->status = 'Disabled';
                 $message = "Account disabled for {$user->name}.";
             }
@@ -450,6 +460,60 @@ class EmployeeController extends Controller
         } catch (\Exception $e) {
             return back()->with('error', 'Failed to change user status: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Disabling someone who still holds assets needs a second, confirmed request (confirm_assets=1).
+     * The assets stay assigned; IT clears them from the "Held by disabled employees" view on the Assets page.
+     */
+    private function confirmDisablingHolders(Request $request, $usersToDisable)
+    {
+        $held = HeldAssets::forUsers($usersToDisable->pluck('id')->map(fn ($id) => (int) $id)->all());
+        if ($held->isEmpty()) {
+            return null;
+        }
+
+        $lines = $usersToDisable->filter(fn ($user) => $held->has($user->id))
+            ->map(fn ($user) => "{$user->name}: ".HeldAssets::describe($held[$user->id]))
+            ->values();
+
+        if (!$request->boolean('confirm_assets')) {
+            return back()->withErrors([
+                'assets' => "Still holding assets — {$lines->implode(' | ')}. Disabling keeps these assigned until IT transfers or unassigns them.",
+            ]);
+        }
+
+        try {
+            SystemLog::create([
+                'user_id' => Auth::id(),
+                'action' => 'Disable Asset Holder',
+                'module' => AssetAccountabilityService::LOG_MODULE,
+                'description' => 'Disabled while holding assets (confirmed): '.$lines->implode(' | ').'.',
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+        } catch (\Throwable) {
+            // Logging must not block the status change.
+        }
+
+        return null;
+    }
+
+    /** Deleting someone who still holds assets would orphan their accountability: refuse, delete nothing. */
+    private function refuseDeletingHolders($users)
+    {
+        $held = HeldAssets::forUsers($users->pluck('id')->map(fn ($id) => (int) $id)->all());
+        if ($held->isEmpty()) {
+            return null;
+        }
+
+        $lines = $users->filter(fn ($user) => $held->has($user->id))
+            ->map(fn ($user) => "{$user->name}: ".HeldAssets::describe($held[$user->id]))
+            ->implode(' | ');
+
+        return back()->withErrors([
+            'assets' => "Nothing was deleted. Release or transfer these assets first — {$lines}.",
+        ]);
     }
 
     // =====================================
@@ -465,6 +529,9 @@ class EmployeeController extends Controller
 
         try {
             $users = User::whereIn('id', $request->ids)->get();
+            if ($refusal = $this->refuseDeletingHolders($users->reject(fn ($user) => Auth::id() === $user->id))) {
+                return $refusal;
+            }
             $deletedCount = 0;
 
             foreach ($users as $user) {
@@ -498,6 +565,9 @@ class EmployeeController extends Controller
 
         try {
             $users = User::whereIn('id', $request->ids)->get();
+            if ($stop = $this->confirmDisablingHolders($request, $users->where('status', '!=', 'Disabled'))) {
+                return $stop;
+            }
 
             foreach ($users as $user) {
                 $user->status = $user->status === 'Disabled' ? 'Active' : 'Disabled';

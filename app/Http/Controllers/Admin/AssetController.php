@@ -46,7 +46,8 @@ class AssetController extends Controller
         if (!AssetAccess::canViewOverview($user)) return redirect()->route('admin.assets.entry');
 
         $isIt = AssetAccess::isIt($user);
-        $users = User::with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
+        // Pickers (accountability editor, bulk transfer, edit form) never offer disabled employees.
+        $users = User::notDisabled()->with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
         $leaderUserIds = $users
             ->filter(fn ($employee) => preg_match('/(team leader|(?:^|\s)tl(?:\s|$)|supervisor|manager|head|director|chief|president)/i', $employee->position?->name ?? ''))
             ->pluck('id')
@@ -66,7 +67,8 @@ class AssetController extends Controller
         $assets = Asset::active()
             ->with([
                 'user', 'supplier', 'accountableUsers.department', 'accountableUsers.position',
-                'openAssignments:id,asset_id,user_id,source,released_at,acknowledged_at',
+                'openAssignments:id,asset_id,user_id,user_name,source,released_at,acknowledged_at,is_team_leader',
+                'openAssignments.user:id,status',
             ])
             ->latest()
             ->get()
@@ -77,6 +79,11 @@ class AssetController extends Controller
                 $asset->setAttribute('acknowledgment_status', $rows->isEmpty() ? null
                     : ($pending->isEmpty() ? 'acknowledged' : ($pending->count() === $rows->count() ? 'pending' : 'mixed')));
                 $asset->setAttribute('pending_assignment_ids', $pending->pluck('id')->values()->all());
+                // Clearance view: holders whose account is disabled, and shared assets left without an active leader.
+                $disabled = $rows->filter(fn ($row) => $row->user?->status === 'Disabled');
+                $asset->setAttribute('disabled_holders', $disabled->pluck('user_name')->values()->all());
+                $asset->setAttribute('needs_new_leader', $asset->accountability_type === 'shared' && $rows->isNotEmpty()
+                    && !$rows->contains(fn ($row) => $row->is_team_leader && $row->user?->status !== 'Disabled'));
                 $asset->unsetRelation('openAssignments');
             });
 
@@ -135,7 +142,8 @@ class AssetController extends Controller
         $rejectedPhotoSubmissions = $rejectedPhotos->latest()->get();
         $this->attachDraftAssetData($rejectedPhotoSubmissions);
 
-        $users = User::with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
+        // Pickers (accountability editor, bulk transfer, edit form) never offer disabled employees.
+        $users = User::notDisabled()->with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
         $leaderUserIds = $users
             ->filter(fn ($employee) => preg_match('/(team leader|(?:^|\s)tl(?:\s|$)|supervisor|manager|head|director|chief|president)/i', $employee->position?->name ?? ''))
             ->pluck('id')
