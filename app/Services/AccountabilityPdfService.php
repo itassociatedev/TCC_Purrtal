@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Support\AcknowledgmentText;
+use Illuminate\Support\Collection;
+
 /**
  * Builds the staff accountability form using the project's existing, dependency-free PDF writer.
  * Coordinates use PDF points on US Letter pages (612 x 792).
@@ -32,11 +35,22 @@ class AccountabilityPdfService
 
     private string $employeeName = '';
 
-    public function render($user, $personalAssets, $sharedAssets): string
+    /** The employee's open asset_assignments rows for the listed assets, keyed by asset id. */
+    private Collection $assignments;
+
+    /**
+     * @param  Collection|null  $assignments  the employee's open asset_assignments rows keyed by asset id.
+     *                                         Date issued is the earliest assigned_at among the listed assets,
+     *                                         and each row shows its acknowledgment.
+     */
+    public function render($user, $personalAssets, $sharedAssets, ?Collection $assignments = null): string
     {
         $this->pages = [];
         $this->commands = [];
         $this->employeeName = $this->clean($user->name ?? null);
+        $listedIds = array_flip(collect($personalAssets)->merge($sharedAssets)->pluck('id')->filter()->all());
+        // A plain collection filtered on its keys: Eloquent's only() would match model ids instead.
+        $this->assignments = collect($assignments ?? [])->filter(fn ($row, $assetId) => isset($listedIds[$assetId]));
         $this->startPage();
         $this->employeeInformation($user);
 
@@ -95,7 +109,7 @@ class AccountabilityPdfService
         $this->infoCell('DEPARTMENT', $this->clean($user->department?->name ?? $user->department ?? null), self::LEFT + $col + $gap, $this->y, $col);
         $this->y -= 43;
         $this->infoCell('BRANCH', $this->clean($user->branches?->first()?->name ?? null), self::LEFT, $this->y, $col);
-        $this->infoCell('DATE ISSUED', now()->format('F j, Y'), self::LEFT + $col + $gap, $this->y, $col);
+        $this->infoCell('DATE ISSUED', AcknowledgmentText::dateIssued($this->assignments->values()) ?? now()->format('F j, Y'), self::LEFT + $col + $gap, $this->y, $col);
         $this->y -= 47;
     }
 
@@ -121,7 +135,7 @@ class AccountabilityPdfService
                 $this->clean($asset->asset_tag ?? null),
                 $this->clean(($asset->serial_no ?: null) ?: ($asset->model_no ?: null)),
                 $this->clean($asset->condition ?? null),
-                $this->clean($asset->remarks ?? null),
+                AcknowledgmentText::remarksWith($asset->remarks ?? null, $this->assignments->get($asset->id ?? null)),
             ])->all();
 
         foreach ($rows as $row) {

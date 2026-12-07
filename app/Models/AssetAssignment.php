@@ -29,6 +29,32 @@ class AssetAssignment extends Model
         return $query->whereNull('released_at');
     }
 
+    /**
+     * Open rows the holder has not acknowledged yet. Backfilled rows count only when
+     * config('asset-accountability.backfill_requires_acknowledgment') is true.
+     */
+    public function scopePendingAcknowledgment(Builder $query): Builder
+    {
+        $query->whereNull('released_at')->whereNull('acknowledged_at');
+        if (!config('asset-accountability.backfill_requires_acknowledgment', true)) {
+            $query->where('source', '!=', 'backfill');
+        }
+
+        return $query;
+    }
+
+    public function isPendingAcknowledgment(): bool
+    {
+        return $this->released_at === null
+            && $this->acknowledged_at === null
+            && ($this->source !== 'backfill' || config('asset-accountability.backfill_requires_acknowledgment', true));
+    }
+
+    public function staffRequests()
+    {
+        return $this->hasMany(AssetStaffRequest::class, 'assignment_id');
+    }
+
     /** May be null once the asset is archived. */
     public function asset(): BelongsTo
     {

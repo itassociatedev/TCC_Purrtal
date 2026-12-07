@@ -6,6 +6,7 @@ use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\SystemLog;
 use App\Models\User;
+use App\Notifications\AssetAssignedNotification;
 use App\Support\AccountabilityContext;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -185,7 +186,7 @@ class AssetAccountabilityService
                 continue;
             }
 
-            AssetAssignment::create([
+            $created = AssetAssignment::create([
                 'asset_id' => $asset->id,
                 'asset_tag' => (string) $asset->asset_tag,
                 'user_id' => $userId,
@@ -199,6 +200,20 @@ class AssetAccountabilityService
                 'source' => $ctx->source,
                 'remarks' => $ctx->remarks,
             ]);
+            $this->notifyHolder($created, $users[$userId], $ctx);
+        }
+    }
+
+    private function notifyHolder(AssetAssignment $row, User $user, AccountabilityContext $ctx): void
+    {
+        if ($ctx->actor && $ctx->actor->id === $user->id) {
+            return; // Assigned it to themselves.
+        }
+
+        try {
+            $user->notify(new AssetAssignedNotification($row));
+        } catch (\Throwable $e) {
+            Log::warning('Asset assignment notification could not be sent.', ['assignment_id' => $row->id, 'exception' => $e->getMessage()]);
         }
     }
 

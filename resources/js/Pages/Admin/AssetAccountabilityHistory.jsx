@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { router } from '@inertiajs/react';
 
 const REASON_LABELS = {
     transferred: 'Transferred',
@@ -31,8 +32,21 @@ const formatDate = (value) => {
 };
 
 /** "Accountability history" section of the admin asset view modal. Loads when the asset changes. */
-export default function AssetAccountabilityHistory({ assetId }) {
+export default function AssetAccountabilityHistory({ assetId, canMarkPaper = false }) {
     const [state, setState] = useState({ loading: true, error: null, rows: [] });
+    const [reloadKey, setReloadKey] = useState(0);
+    const [markingId, setMarkingId] = useState(null);
+
+    // Records that this holder signed the paper accountability form today.
+    const markPaper = (row) => {
+        setMarkingId(row.id);
+        router.post(route('admin.assets.assignments.acknowledge-paper', row.id), {}, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => setReloadKey((key) => key + 1),
+            onFinish: () => setMarkingId(null),
+        });
+    };
 
     useEffect(() => {
         if (!assetId) return undefined;
@@ -44,7 +58,7 @@ export default function AssetAccountabilityHistory({ assetId }) {
             .catch(() => { if (!cancelled) setState({ loading: false, error: 'The accountability history could not be loaded.', rows: [] }); });
 
         return () => { cancelled = true; };
-    }, [assetId]);
+    }, [assetId, reloadKey]);
 
     return (
         <section className="asset-history-panel mt-6 rounded-lg border border-gray-100 bg-white p-5" aria-labelledby="asset-accountability-history-heading">
@@ -103,6 +117,18 @@ export default function AssetAccountabilityHistory({ assetId }) {
                                                 : 'Not yet'}
                                         </dd>
                                     </div>
+                                    {canMarkPaper && current && !row.acknowledged_at && (
+                                        <div className="sm:col-span-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => markPaper(row)}
+                                                disabled={markingId === row.id}
+                                                className="mt-1 text-[11px] font-black uppercase tracking-wider text-emerald-700 hover:text-emerald-900 disabled:opacity-50"
+                                            >
+                                                {markingId === row.id ? 'Saving…' : 'Mark acknowledged on paper'}
+                                            </button>
+                                        </div>
+                                    )}
                                 </dl>
                             </li>
                         );

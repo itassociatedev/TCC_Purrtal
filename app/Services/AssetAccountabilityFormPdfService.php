@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Support\AcknowledgmentText;
+use Illuminate\Support\Collection;
+
 /**
  * Builds the "Asset Accountability Form" PDF for one or many employees with the project's
  * dependency-free PDF writer (same approach as AccountabilityPdfService, but A4 and multi-employee).
@@ -74,6 +77,9 @@ class AssetAccountabilityFormPdfService
 
     private string $generated = '';
 
+    /** The current employee's open asset_assignments rows, keyed by asset id. */
+    private ?Collection $assignments = null;
+
     /** @var array{string, int, int}|null */
     private ?array $logo = null;
 
@@ -89,9 +95,12 @@ class AssetAccountabilityFormPdfService
         $this->logo = app(AccountabilityPdfService::class)->logoJpeg();
 
         foreach ($forms as $form) {
+            // $form['assignments']: this employee's open asset_assignments rows keyed by asset id (optional).
+            $this->assignments = collect($form['assignments'] ?? []);
             $this->employeeForm($form['user'], collect($form['personal']), collect($form['shared']));
         }
 
+        $this->assignments = collect();
         $unassigned = collect($unassigned)->values();
         if ($unassigned->isNotEmpty()) {
             $this->label = 'Unassigned assets';
@@ -110,6 +119,14 @@ class AssetAccountabilityFormPdfService
         }
 
         return $this->buildPdf();
+    }
+
+    /** Earliest assigned date of this employee's listed assets; the print date when none is recorded. */
+    private function dateIssued(): string
+    {
+        $earliest = $this->assignments->pluck('assigned_at')->filter()->min();
+
+        return $earliest ? $earliest->format('n/j/y') : $this->generated;
     }
 
     private function employeeForm($user, $personal, $shared): void
@@ -171,7 +188,7 @@ class AssetAccountabilityFormPdfService
             'Name:' => $this->clean($user->name ?? null),
             'Department:' => $this->clean($user->department?->name ?? (is_string($user->department ?? null) ? $user->department : null)),
             'Branch:' => $this->clean($user->branches?->first()?->name ?? null),
-            'Date:' => $this->generated,
+            'Date issued:' => $this->dateIssued(),
         ];
         foreach ($rows as $label => $value) {
             $this->text($label, self::LEFT + 6, $this->y - 8, 9, true, self::LABEL);
@@ -201,7 +218,7 @@ class AssetAccountabilityFormPdfService
             $this->clean($asset->asset_tag ?? null),
             $this->serialModel($asset),
             $this->clean($asset->condition ?? null),
-            $this->clean($asset->remarks ?? null),
+            AcknowledgmentText::remarksWith($asset->remarks ?? null, $this->assignments->get($asset->id ?? null)),
         ])->all();
 
         $this->y -= 5;

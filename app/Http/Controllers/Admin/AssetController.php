@@ -63,8 +63,27 @@ class AssetController extends Controller
         $rejectedPhotoSubmissions = $rejectedPhotos->latest()->get();
         $this->attachDraftAssetData($rejectedPhotoSubmissions);
 
+        $assets = Asset::active()
+            ->with([
+                'user', 'supplier', 'accountableUsers.department', 'accountableUsers.position',
+                'openAssignments:id,asset_id,user_id,source,released_at,acknowledged_at',
+            ])
+            ->latest()
+            ->get()
+            ->each(function (Asset $asset) {
+                // Acknowledgment badge: null (no holder), acknowledged, pending, or mixed (shared, some pending).
+                $rows = $asset->openAssignments;
+                $pending = $rows->filter(fn ($row) => $row->isPendingAcknowledgment());
+                $asset->setAttribute('acknowledgment_status', $rows->isEmpty() ? null
+                    : ($pending->isEmpty() ? 'acknowledged' : ($pending->count() === $rows->count() ? 'pending' : 'mixed')));
+                $asset->setAttribute('pending_assignment_ids', $pending->pluck('id')->values()->all());
+                $asset->unsetRelation('openAssignments');
+            });
+
         return Inertia::render('Admin/Assets', [
-            'assets' => Asset::active()->with(['user', 'supplier', 'accountableUsers.department', 'accountableUsers.position'])->latest()->get(),
+            'assets' => $assets,
+            // Paper acknowledgments follow the server rule (canManageAssets); the page's own canManageAssets is wider.
+            'canRecordPaperAcknowledgment' => AssetAccess::canManageAssets($user),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'users' => $users,
             'leaderUserIds' => $leaderUserIds,
@@ -1465,10 +1484,17 @@ public function update(Request $request, Asset $asset)
             }
         }
 
+        // Open history rows per employee, for "date issued" and each asset's acknowledgment line.
+        $openRows = AssetAssignment::open()
+            ->whereIn('asset_id', $assets->pluck('id'))
+            ->get()
+            ->groupBy('user_id');
+
         $forms = collect($employees)
-            ->map(function ($form) {
+            ->map(function ($form) use ($openRows) {
                 // Shared assets this employee leads come first; tag order is otherwise kept.
                 $form['shared'] = $form['shared']->sortBy(fn ($asset) => isset($form['lead'][$asset->id]) ? 0 : 1)->values();
+                $form['assignments'] = ($openRows[$form['user']->id] ?? collect())->keyBy('asset_id');
 
                 return $form;
             })

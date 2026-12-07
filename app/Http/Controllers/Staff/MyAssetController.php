@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Staff;
 
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
+use App\Models\AssetAssignment;
 use App\Services\AccountabilityPdfService;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -45,6 +46,7 @@ class MyAssetController extends Controller
             $user,
             $assets->filter(fn ($asset) => !$this->isSharedForUser($asset, (int) $user->id)),
             $assets->filter(fn ($asset) => $this->isSharedForUser($asset, (int) $user->id)),
+            AssetAssignment::open()->where('user_id', $user->id)->whereIn('asset_id', $assets->pluck('id'))->get()->keyBy('asset_id'),
         );
         return response($pdf, 200, [
             'Content-Type' => 'application/pdf',

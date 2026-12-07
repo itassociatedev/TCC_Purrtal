@@ -68,6 +68,12 @@ class AdminMiddleware
             if (in_array($routeName, ['admin.assets.archived', 'admin.assets.archived.export', 'admin.assets.archived.restore'], true)) {
                 return AssetAccess::canArchiveAssets($user);
             }
+            if ($routeName === 'admin.assets.accountability-history') {
+                return AssetAccess::canViewOverview($user);
+            }
+            if (in_array($routeName, ['admin.assets.assignments.acknowledge-paper', 'admin.assets.assignments.acknowledge-paper-bulk'], true)) {
+                return AssetAccess::canManageAssets($user);
+            }
             if (in_array($routeName, [
                 'admin.assets.index',
                 'admin.assets.entry',
