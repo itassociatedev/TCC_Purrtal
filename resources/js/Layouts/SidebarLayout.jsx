@@ -122,7 +122,7 @@ export default function SidebarLayout({
     
     // 🟢 NEW: Unified condition to toggle Accountability/Assets module visibility globally
     const hasAccountabilities = auth?.has_assets_schema !== false
-        && (auth?.has_department_assets || (auth?.user?.assets && auth.user.assets.length > 0) || isSuperAdmin || isAudit || canEnterAssets);
+        && (auth?.has_department_assets || auth?.user?.has_assigned_assets || isSuperAdmin || isAudit || canEnterAssets);
 
     const hasAnyAdminPermission = () => [
         'admin_overview',

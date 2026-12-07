@@ -157,13 +157,14 @@ class AssetAccountabilityBaselineTest extends TestCase
     {
         $employee = User::factory()->create();
         $leader = User::factory()->create();
-        $personal = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001', 'user_id' => $employee->id, 'accountability_type' => 'personal']);
-        $personal->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
-        $shared = Asset::create(['name' => 'Team Printer', 'asset_tag' => 'MKT-00002', 'user_id' => $leader->id, 'accountability_type' => 'shared']);
-        $shared->accountableUsers()->sync([
-            $employee->id => ['is_team_leader' => false, 'accountability_type' => 'shared'],
-            $leader->id => ['is_team_leader' => true, 'accountability_type' => 'shared'],
-        ]);
+        // Phase 6: My Assets reads the accountability ledger, so holders are set through the one writer
+        // (pivot-only holders can no longer exist after the Phase 2 backfill).
+        $service = app(\App\Services\AssetAccountabilityService::class);
+        $ctx = new \App\Support\AccountabilityContext(null, 'test');
+        $personal = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001']);
+        $service->assign($personal, 'personal', [$employee->id], $employee->id, $ctx);
+        $shared = Asset::create(['name' => 'Team Printer', 'asset_tag' => 'MKT-00002']);
+        $service->assign($shared, 'shared', [$employee->id, $leader->id], $leader->id, $ctx);
 
         $this->actingAs($employee)->get(route('staff.assets.index'))
             ->assertOk()
