@@ -173,3 +173,6 @@ html[data-clinic-theme=dark] [role=dialog] .asset-history-panel { background-col
 html[data-clinic-theme=dark] [role=dialog] .asset-history-row { background-color:#232c3b!important;border-color:#46536a!important;color:#e2e8f0; }
 html[data-clinic-theme=dark] [role=dialog] .asset-history-row-current { background-color:#252d45!important;border-color:#414c70!important; }
 html[data-clinic-theme=dark] [role=dialog] .asset-history-row .text-gray-900 { color:#f1f5f9!important; }
+html[data-clinic-theme=dark] .asset-staff-requests .asset-staff-request-card { background-color:#232c3b!important;border-color:#46536a!important;color:#e2e8f0; }
+html[data-clinic-theme=dark] .asset-staff-requests .asset-staff-request-form { background-color:#19212e!important;border-color:#46536a!important; }
+html[data-clinic-theme=dark] .asset-staff-requests :is(.text-gray-900,.text-gray-800) { color:#f1f5f9!important; }

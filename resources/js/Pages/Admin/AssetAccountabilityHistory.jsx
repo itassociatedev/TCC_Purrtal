@@ -21,6 +21,7 @@ const SOURCE_LABELS = {
     backfill: 'Existing record',
     unassign: 'Unassign',
     archive: 'Archive',
+    return: 'Return request',
 };
 
 const formatDate = (value) => {

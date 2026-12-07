@@ -19,7 +19,7 @@ class QueueAssetChangesForApproval
 
         $route = $request->route();
         $routeName = $route?->getName();
-        $target = $route?->parameter('asset') ?? $route?->parameter('batch');
+        $target = $route?->parameter('asset') ?? $route?->parameter('batch') ?? $route?->parameter('staffRequest');
         $targetId = $target instanceof Model ? (int) $target->getKey() : ($target ? (int) $target : null);
 
         app(AssetChangeApprovalService::class)->submit($request, (string) $routeName, $targetId);

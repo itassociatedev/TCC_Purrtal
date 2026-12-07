@@ -71,6 +71,9 @@ class AdminMiddleware
             if ($routeName === 'admin.assets.accountability-history') {
                 return AssetAccess::canViewOverview($user);
             }
+            if (in_array($routeName, ['admin.assets.staff-requests.index', 'admin.assets.staff-requests.update'], true)) {
+                return \App\Http\Controllers\Admin\AssetStaffRequestController::canHandle($user);
+            }
             if (in_array($routeName, ['admin.assets.assignments.acknowledge-paper', 'admin.assets.assignments.acknowledge-paper-bulk'], true)) {
                 return AssetAccess::canManageAssets($user);
             }
@@ -103,6 +106,7 @@ class AdminMiddleware
                 'admin.assets.import',
                 'admin.assets.import-workbook',
                 'admin.assets.import-batches.reverse',
+                'admin.assets.confirm-return',
             ], true)) {
                 return AssetAccess::canManageAssets($user)
                     || AssetAccess::requiresAssetApproval($user)
