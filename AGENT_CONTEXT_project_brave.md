@@ -6,8 +6,10 @@ Read this first if you are an AI agent picking up this work. Written 2026-11-25 
 
 ## 0. Latest state (2026-12-06), read this before the older sections
 
-Branch `project-brave-nico` holds the ivan + miel merge plus the fixes below (pushed). Teammates branch from it, not
-from `project-brave-merge`. Details of the merge: `MERGE_LOG_ivan_miel.md`. Machine is now Windows (PHP 8.4 via winget).
+**`project-brave-merge` is the shared team branch** (since 2026-12-07): it holds the ivan + miel merge plus the fixes
+below. Every developer works on their own `project-brave-<name>` branch cut from it, and work is merged back into it.
+How to clone, update and push: **`TEAM_GIT_WORKFLOW.md`**. Details of the merge: `MERGE_LOG_ivan_miel.md`.
+Nico's machine is now Windows (PHP 8.4 via winget).
 
 - **Merge of ivan + miel** (`44cb707`): ivan's archive replaced delete; miel's approval workflow now queues archive and
   bulk archive. Ivan's later "configurable asset sub-locations" commit was merged in too (`690ed95`).
@@ -44,13 +46,15 @@ Repo: `https://github.com/itassociatedev/TCC_Purrtal`. Local path: `/Users/Nico/
 |---|---|
 | `main` | **Production. A push deploys to the live site.** Do not push, merge or force-push to it. |
 | `project-brave` | Shared team branch (Nico + coworker Fihee). Do not push to it unless Nico says so. |
-| `project-brave-nico` | Nico's working branch, pushed. Has the ivan + miel merge and everything in section 0. Teammates branch from here. |
+| `project-brave-merge` | **Shared team branch.** Has the ivan + miel merge and everything in section 0. Everyone branches from here and merges back here. See `TEAM_GIT_WORKFLOW.md`. |
+| `project-brave-nico` | Nico's own working branch (same content as `project-brave-merge` on 2026-12-07). |
+| `project-brave-<name>` | Each other developer's own branch, cut from `project-brave-merge`. |
 
 - Plan agreed with the lead: merge into `project-brave`, present it for 1 to 2 months, then into `main`. Merge method into
   `project-brave` is undecided ("not yet"). Do not open PRs or merge unasked.
 - Commit only when asked. Add files by name (never `git add -A`). Do not commit `package-lock.json` (it is modified locally
   from `npm install`). These notes (`AGENT_CONTEXT_*.md`, `PROJECT_BRAVE_*.md`, `MERGE_LOG_*.md`, `mockups/`) are now
-  committed on `project-brave-nico` so teammates get them; keep them up to date.
+  committed on `project-brave-merge` / `project-brave-nico` so teammates get them; keep them up to date.
 - Commit messages end with the `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` line.
 - `vite.config.js`: keep `hmr.host: 'localhost'`. A LAN IP there gives a blank page on other machines.
 - Never commit secrets or `.env`.

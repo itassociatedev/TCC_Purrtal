@@ -3,6 +3,10 @@
 Asset Accountability module for the TCC Purrtal Employee Portal (Laravel 12, Inertia + React, Vite, Tailwind, MySQL).
 Last updated: 2026-11-25. Written from branch `project-brave-nico` (14 commits ahead of `main`).
 
+> **Branches changed on 2026-12-07:** the shared team branch is now `project-brave-merge` (each developer works on
+> `project-brave-<name>` cut from it). Branch names and commit counts below are from 2026-11-25. Current workflow:
+> `TEAM_GIT_WORKFLOW.md`; current state: section 0 of `AGENT_CONTEXT_project_brave.md`.
+
 ## 1. What Project Brave is
 
 An asset management and accountability module inside the existing portal. IT can register assets, assign them to

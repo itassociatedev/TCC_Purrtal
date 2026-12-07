@@ -3,6 +3,10 @@
 **Status: plan only. Nothing in this guide has been run.** A push to `main` deploys to the live site, so follow the
 steps in order and stop at any failed check.
 
+> **Branches changed on 2026-12-07:** work now comes together on `project-brave-merge` (not `project-brave-nico`),
+> so the path is `project-brave-<name>` -> `project-brave-merge` -> `project-brave` -> `main`. Commit counts below are
+> from 2026-11-25; re-check them before following this plan. See `TEAM_GIT_WORKFLOW.md`.
+
 Last updated: 2026-11-25. Branch state checked against local refs (`origin/main` last fetched earlier; run
 `git fetch origin` first, everything below must be re-checked after the fetch).
 
