@@ -111,18 +111,16 @@ export default function SidebarLayout({
     const allowedPRRoles = ['procurement assist', 'procurement tl', 'director of corporate services and operations', 'admin', 'operations manager', 'inventory assist', 'inventory tl'];
     const canCreatePR = allowedPRRoles.includes(userRole);
     
-    const isSuperAdmin = ['admin', 'super admin', 'executive vice president', 'evp', 'director of corporate services and operations'].includes(userRole)
-        || ['ralph ranie saura', 'ralph rainie saura', 'reuben mikko s. capuno', 'patrick mimay', 'robert liton', 'donald rey saberon'].includes(String(auth?.user?.name || '').toLowerCase().trim());
-    const isIT = userDepartment === 'it'
-        || userDepartment.includes('information technology')
-        || userRole.includes('information technology')
-        || /(^|\s)it(\s|$)/i.test(`${userRole} ${userPosition}`);
-    const canEnterAssets = isSuperAdmin || isIT || ['inventory', 'procurement', 'audit'].some(value => roleAndPosition.includes(value));
-    const isAudit = roleAndPosition.includes('audit') || roleAndPosition.includes('accountability') || roleAndPosition.includes('view only');
-    
+    // Asset Management tiers come from the server (App\Support\AssetAccess, by position).
+    const assetAccess = auth?.user?.asset_access || {};
+    const canViewAssetList = !!assetAccess.canViewList;
+    const canEnterAssets = !!assetAccess.canOpenEntry;
+    const assetHomeHref = canViewAssetList ? route('admin.assets.index') : (canEnterAssets ? route('admin.assets.entry') : route('staff.assets.index'));
+    const assetHomeLabel = canViewAssetList ? 'Asset Management' : (canEnterAssets ? 'Asset Entry' : 'My Accountability');
+
     // 🟢 NEW: Unified condition to toggle Accountability/Assets module visibility globally
     const hasAccountabilities = auth?.has_assets_schema !== false
-        && (auth?.has_department_assets || (auth?.user?.assets && auth.user.assets.length > 0) || isSuperAdmin || isAudit || canEnterAssets);
+        && (auth?.has_department_assets || (auth?.user?.assets && auth.user.assets.length > 0) || canViewAssetList || canEnterAssets);
 
     const hasAnyAdminPermission = () => [
         'admin_overview',
@@ -372,7 +370,7 @@ export default function SidebarLayout({
     const hasHrModule = hasHRModuleAccess(auth);
     const hasPrpoModule = moduleHasAccess(auth, 'prpo_');
     const hasAttendanceModule = moduleHasAccess(auth, 'attendance');
-    const isAccountabilityAdmin = isSuperAdmin || isAudit;
+    const isAccountabilityAdmin = canViewAssetList;
     const administrationModuleCount = [
         canShowAdminModule,
         hasHrModule,
@@ -393,7 +391,7 @@ export default function SidebarLayout({
             : activeModule === 'Admin'
             ? 'Admin Module'
                         : activeModule === 'Assets'
-                            ? (isSuperAdmin ? 'Asset Management' : 'My Accountability')
+                            ? assetHomeLabel
                         : activeModule === 'Asset Masterlist'
                             ? 'Asset Masterlist'
             : activeModule === 'Attendance'
@@ -637,8 +635,8 @@ export default function SidebarLayout({
                                     )}
 
                                     {hasAccountabilities && isAccountabilityAdmin && (
-                                        <Dropdown.Link href={isSuperAdmin ? route('admin.assets.index') : (canEnterAssets ? route('admin.assets.entry') : route('admin.asset-masterlist'))}>
-                                            {isSuperAdmin ? 'Asset Management' : (canEnterAssets ? 'Asset Entry' : 'Asset Masterlist')}
+                                        <Dropdown.Link href={assetHomeHref}>
+                                            {assetHomeLabel}
                                         </Dropdown.Link>
                                     )}
 
@@ -655,8 +653,8 @@ export default function SidebarLayout({
                                     )}
 
                                     {hasAccountabilities && !isAccountabilityAdmin && (
-                                        <Dropdown.Link href={canEnterAssets ? route('admin.assets.entry') : route('staff.assets.index')}>
-                                            {canEnterAssets ? 'Asset Entry' : 'My Accountability'}
+                                        <Dropdown.Link href={assetHomeHref}>
+                                            {assetHomeLabel}
                                         </Dropdown.Link>
                                     )}
 
@@ -734,11 +732,11 @@ export default function SidebarLayout({
                                 {hasAccountabilities && (
                                     <li>
                                         <Link prefetch cacheFor="5s"
-                                            href={isSuperAdmin ? route('admin.assets.index') : (canEnterAssets ? route('admin.assets.entry') : (isAudit ? route('admin.asset-masterlist') : route('staff.assets.index')))}
+                                            href={assetHomeHref}
                                             className="flex items-center gap-2 rounded-lg px-4 py-2 text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition"
                                         >
                                             {iconSvg['Asset Management']}
-                                            <span>{isSuperAdmin ? 'Asset Management' : (canEnterAssets ? 'Asset Entry' : (isAudit ? 'Asset Masterlist' : 'My Accountability'))}</span>
+                                            <span>{assetHomeLabel}</span>
                                         </Link>
                                     </li>
                                 )}

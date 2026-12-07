@@ -1,0 +1,318 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ArchivedAsset;
+use App\Models\Asset;
+use App\Models\AssetApprovalHandoff;
+use App\Models\AssetChangeRequest;
+use App\Models\AssetImportBatch;
+use App\Models\AssetImportItem;
+use App\Models\Branch;
+use App\Models\Department;
+use App\Models\Position;
+use App\Models\User;
+use App\Services\OneDriveAssetPhotoService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+/**
+ * Asset Management access control (Developer Handoff, 26 Nov 2026): tiers come from positions,
+ * every action is checked on the server, and branch-limited tiers only touch their own branch.
+ */
+class AssetAccessControlTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Branch $makati;
+    private Branch $alabang;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutVite();
+        Storage::fake('local');
+        $this->makati = Branch::firstOrCreate(['name' => 'Makati'], ['code' => 'MKT']);
+        $this->alabang = Branch::firstOrCreate(['name' => 'Alabang'], ['code' => 'ALB']);
+    }
+
+    private function userWithPosition(string $position, string $department = 'Operations', ?Branch $branch = null): User
+    {
+        $department = Department::firstOrCreate(['name' => $department]);
+        $position = Position::firstOrCreate(['name' => $position], ['department_id' => $department->id]);
+
+        return User::factory()->create([
+            'position_id' => $position->id,
+            'department_id' => $department->id,
+            'branch_id' => ($branch ?? $this->makati)->id,
+        ]);
+    }
+
+    private function asset(string $tag, array $attributes = []): Asset
+    {
+        return Asset::create(['name' => "Asset {$tag}", 'asset_tag' => $tag] + $attributes);
+    }
+
+    private function newAssetPayload(string $branch = 'Makati'): array
+    {
+        return ['name' => 'Access Test Asset', 'branch' => $branch, 'condition' => 'Good', 'asset_status' => 'New'];
+    }
+
+    private function photo(): UploadedFile
+    {
+        return UploadedFile::fake()->image('broken.jpg', 20, 20);
+    }
+
+    public function test_operations_manager_sees_their_branch_read_only(): void
+    {
+        $manager = $this->userWithPosition('Clinic Operations Manager - Makati');
+        $mine = $this->asset('MKT-00001', ['branch' => 'Makati']);
+        $this->asset('ALB-00001', ['branch' => 'Alabang']);
+
+        $this->actingAs($manager)->get(route('admin.assets.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/Assets')
+                ->has('assets', 1)
+                ->where('assets.0.id', $mine->id)
+                ->where('access.readOnly', true));
+
+        $this->post(route('admin.assets.store'), $this->newAssetPayload())->assertForbidden();
+        $this->put(route('admin.assets.update', $mine), ['name' => 'Renamed'] + $this->newAssetPayload())->assertForbidden();
+        $this->post(route('admin.assets.archive', $mine), ['proof_photo' => $this->photo()])->assertForbidden();
+        $this->assertDatabaseMissing('asset_change_requests', ['requested_by' => $manager->id]);
+        $this->assertDatabaseHas('assets', ['id' => $mine->id]);
+    }
+
+    public function test_team_leader_sees_only_their_team_in_their_branch(): void
+    {
+        $leader = $this->userWithPosition('Cashier Team Leader', 'Cashier');
+        $team = $this->asset('MKT-00011', ['branch' => 'Makati', 'department' => 'Cashier']);
+        $this->asset('MKT-00012', ['branch' => 'Makati', 'department' => 'IT']);
+        $this->asset('ALB-00011', ['branch' => 'Alabang', 'department' => 'Cashier']);
+
+        $this->assertSame([$team->id], Asset::query()->visibleTo($leader)->pluck('id')->all());
+        $this->actingAs($leader)->post(route('admin.assets.store'), $this->newAssetPayload())->assertForbidden();
+    }
+
+    public function test_finance_can_view_and_export_but_not_change_assets(): void
+    {
+        $accountant = $this->userWithPosition('Accountant', 'Finance');
+        $asset = $this->asset('MKT-00021', ['branch' => 'Makati']);
+
+        $this->actingAs($accountant)->get(route('admin.assets.index'))->assertOk();
+        $this->get(route('admin.assets.export-excel', ['ids' => [$asset->id]]))->assertOk();
+        $this->post(route('admin.assets.store'), $this->newAssetPayload())->assertForbidden();
+        // Pages someone cannot open send them back instead of showing an error.
+        $this->get(route('admin.assets.history'))->assertRedirect();
+    }
+
+    public function test_staff_without_a_tier_are_sent_to_my_assets_and_cannot_change_anything(): void
+    {
+        $staff = $this->userWithPosition('Veterinarian', 'Clinic');
+        $asset = $this->asset('MKT-00031', ['branch' => 'Makati']);
+
+        $this->actingAs($staff)->get(route('admin.assets.index'))->assertRedirect();
+        $this->post(route('admin.assets.store'), $this->newAssetPayload())->assertForbidden();
+        $this->post(route('admin.assets.archive', $asset), ['proof_photo' => $this->photo()])->assertForbidden();
+    }
+
+    public function test_inventory_changes_are_queued_and_limited_to_their_branch(): void
+    {
+        $inventory = $this->userWithPosition('Inventory Assistant - Makati', 'Inventory');
+        $alabangAsset = $this->asset('ALB-00041', ['branch' => 'Alabang']);
+
+        $this->actingAs($inventory)->post(route('admin.assets.store'), $this->newAssetPayload())
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('asset_change_requests', [
+            'requested_by' => $inventory->id,
+            'action' => 'admin.assets.store',
+            'status' => 'pending',
+        ]);
+        $this->assertDatabaseMissing('assets', ['name' => 'Access Test Asset']);
+
+        // Another branch is refused before anything is queued.
+        $this->post(route('admin.assets.store'), $this->newAssetPayload('Alabang'))->assertForbidden();
+        $this->post(route('admin.assets.archive', $alabangAsset), ['proof_photo' => $this->photo()])->assertForbidden();
+        $this->assertSame(1, AssetChangeRequest::where('requested_by', $inventory->id)->count());
+
+        // Inventory cannot assign or import, and cannot approve.
+        $change = AssetChangeRequest::firstOrFail();
+        $this->post(route('admin.assets.approvals.approve', $change))->assertForbidden();
+    }
+
+    public function test_it_associate_archive_is_queued_with_the_photo_and_approved_by_the_supervisor(): void
+    {
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $asset = $this->asset('MKT-00051', ['branch' => 'Makati']);
+
+        // No photo, no request.
+        $this->actingAs($associate)->post(route('admin.assets.archive', $asset), [])
+            ->assertSessionHasErrors('proof_photo');
+        $this->assertSame(0, AssetChangeRequest::count());
+
+        $this->post(route('admin.assets.archive', $asset), ['proof_photo' => $this->photo()])
+            ->assertSessionHasNoErrors();
+        $change = AssetChangeRequest::where('action', 'admin.assets.archive')->firstOrFail();
+        $this->assertNotEmpty($change->files);
+        $this->assertDatabaseHas('assets', ['id' => $asset->id]);
+
+        $this->actingAs($supervisor)->post(route('admin.assets.approvals.approve', $change))
+            ->assertSessionHasNoErrors();
+
+        $snapshot = ArchivedAsset::where('asset_tag', 'MKT-00051')->firstOrFail();
+        $this->assertSame($supervisor->id, (int) $snapshot->archived_by);
+        $this->assertSame($associate->id, (int) $snapshot->archive_requested_by);
+        $this->assertNotNull($snapshot->archive_proof_path);
+        $this->assertDatabaseMissing('assets', ['id' => $asset->id]);
+    }
+
+    public function test_only_executives_and_the_it_supervisor_archive_an_import_and_it_archives_instead_of_deleting(): void
+    {
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $workbook = 'saved workbook contents';
+        Storage::disk('local')->put('saved-imports/masterlist.xlsx', $workbook);
+        $batch = AssetImportBatch::create([
+            'uploaded_by' => $supervisor->id,
+            'original_filename' => 'masterlist.xlsx',
+            'stored_path' => 'saved-imports/masterlist.xlsx',
+            'file_hash' => hash('sha256', $workbook),
+            'status' => 'completed',
+        ]);
+        $asset = $this->asset('MKT-00061', ['branch' => 'Makati'])->fresh();
+        AssetImportItem::create([
+            'asset_import_batch_id' => $batch->id,
+            'asset_id' => $asset->id,
+            'created_by_batch' => true,
+            'after_hash' => hash('sha256', json_encode($asset->getAttributes(), JSON_UNESCAPED_UNICODE)),
+        ]);
+
+        $this->actingAs($associate)->post(route('admin.assets.import-batches.reverse', $batch))->assertForbidden();
+
+        $archive = \Mockery::mock(OneDriveAssetPhotoService::class);
+        $archive->shouldReceive('archiveMasterlist')->once()->andReturn(['item_id' => 'archive-item']);
+        $this->app->instance(OneDriveAssetPhotoService::class, $archive);
+
+        $this->actingAs($supervisor)->post(route('admin.assets.import-batches.reverse', $batch))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('reversed', $batch->fresh()->status);
+        $this->assertDatabaseMissing('assets', ['id' => $asset->id]);
+        $this->assertDatabaseHas('archived_assets', ['asset_tag' => 'MKT-00061', 'archive_reason' => 'import_reversal']);
+    }
+
+    public function test_restore_is_direct_for_the_supervisor_and_queued_for_it_staff(): void
+    {
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $asset = $this->asset('MKT-00071', ['branch' => 'Makati']);
+        $this->actingAs($supervisor)->post(route('admin.assets.archive', $asset), ['proof_photo' => $this->photo()])
+            ->assertSessionHasNoErrors();
+        $snapshot = ArchivedAsset::where('asset_tag', 'MKT-00071')->firstOrFail();
+
+        $this->actingAs($associate)->post(route('admin.assets.archived.restore', $snapshot))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('asset_change_requests', ['action' => 'admin.assets.archived.restore', 'target_id' => $snapshot->id]);
+        $this->assertDatabaseMissing('assets', ['asset_tag' => 'MKT-00071']);
+
+        $this->actingAs($supervisor)->post(route('admin.assets.archived.restore', $snapshot))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('assets', ['asset_tag' => 'MKT-00071']);
+    }
+
+    public function test_inventory_cannot_request_a_restore_for_another_branch(): void
+    {
+        $inventory = $this->userWithPosition('Inventory Team Leader', 'Inventory');
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $asset = $this->asset('ALB-00081', ['branch' => 'Alabang']);
+        $this->actingAs($supervisor)->post(route('admin.assets.archive', $asset), ['proof_photo' => $this->photo()]);
+        $snapshot = ArchivedAsset::where('asset_tag', 'ALB-00081')->firstOrFail();
+
+        $this->actingAs($inventory)->post(route('admin.assets.archived.restore', $snapshot))->assertForbidden();
+        $this->get(route('admin.assets.archived'))->assertRedirect();
+    }
+
+    public function test_the_supervisor_hands_one_task_to_an_associate_and_can_take_it_back(): void
+    {
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $intern = $this->userWithPosition('IT Intern', 'IT');
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $evp = $this->userWithPosition('Executive Vice President', 'Executive');
+
+        $this->actingAs($intern)->post(route('admin.assets.store'), $this->newAssetPayload());
+        $this->post(route('admin.assets.store'), ['name' => 'Second Asset'] + $this->newAssetPayload());
+        [$first, $second] = AssetChangeRequest::orderBy('id')->get()->all();
+
+        // The associate cannot decide anything before a handoff, and the EVP cannot hand off.
+        $this->actingAs($associate)->post(route('admin.assets.approvals.approve', $first))->assertForbidden();
+        $this->actingAs($evp)->post(route('admin.assets.approvals.handoffs.store'), [
+            'type' => 'change', 'id' => $first->id, 'to_user_id' => $associate->id,
+        ])->assertForbidden();
+
+        $this->actingAs($supervisor)->post(route('admin.assets.approvals.handoffs.store'), [
+            'type' => 'change', 'id' => $first->id, 'to_user_id' => $associate->id,
+        ])->assertSessionHasNoErrors();
+        $this->actingAs($supervisor)->post(route('admin.assets.approvals.handoffs.store'), [
+            'type' => 'change', 'id' => $second->id, 'to_user_id' => $associate->id,
+        ])->assertSessionHasNoErrors();
+
+        // Only the handed-off tasks show in the associate's queue.
+        $this->actingAs($associate)->get(route('admin.assets.approvals.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->has('requests.data', 2));
+
+        $this->post(route('admin.assets.approvals.approve', $first))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('asset_change_requests', [
+            'id' => $first->id,
+            'status' => 'approved',
+            'reviewed_by' => $associate->id,
+            'approved_for_id' => $supervisor->id,
+        ]);
+        $this->assertDatabaseHas('asset_approval_handoffs', ['asset_change_request_id' => $first->id, 'status' => AssetApprovalHandoff::COMPLETED]);
+
+        $handoff = AssetApprovalHandoff::where('asset_change_request_id', $second->id)->firstOrFail();
+        $this->actingAs($supervisor)->post(route('admin.assets.approvals.handoffs.take-back', $handoff))->assertSessionHasNoErrors();
+        $this->actingAs($associate)->post(route('admin.assets.approvals.approve', $second))->assertForbidden();
+        $this->assertSame('pending', $second->fresh()->status);
+    }
+
+    public function test_history_shows_your_own_activity_and_everyone_for_the_supervisor(): void
+    {
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $other = $this->userWithPosition('IT Intern', 'IT');
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+
+        $this->actingAs($associate)->post(route('admin.assets.store'), $this->newAssetPayload());
+        $this->actingAs($other)->post(route('admin.assets.store'), ['name' => 'Intern Asset'] + $this->newAssetPayload());
+        $this->actingAs($supervisor)->post(route('admin.assets.store'), ['name' => 'Supervisor Asset'] + $this->newAssetPayload());
+
+        $this->actingAs($associate)->get(route('admin.assets.history'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/AssetHistory')
+                ->where('seesEverything', false)
+                ->has('requests.data', 1)
+                ->has('added.data', 0));
+
+        $this->actingAs($supervisor)->get(route('admin.assets.history'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('seesEverything', true)
+                ->has('requests.data', 2)
+                ->has('added.data', 1)
+                ->where('added.data.0.created_by', $supervisor->id));
+    }
+
+    public function test_my_assets_downloads_my_accountable_assets_as_excel(): void
+    {
+        $staff = $this->userWithPosition('Veterinarian', 'Clinic');
+        $this->asset('MKT-00091', ['branch' => 'Makati', 'user_id' => $staff->id]);
+
+        $response = $this->actingAs($staff)->get(route('staff.assets.export-excel'));
+
+        $response->assertOk();
+        $this->assertStringContainsString('my-assets-', (string) $response->headers->get('content-disposition'));
+    }
+}

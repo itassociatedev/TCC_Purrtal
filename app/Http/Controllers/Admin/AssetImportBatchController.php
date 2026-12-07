@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetImportBatch;
+use App\Services\AssetArchiver;
 use App\Services\OneDriveAssetPhotoService;
 use App\Support\AssetAccess;
+use App\Support\AssetAudit;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
@@ -31,9 +33,15 @@ class AssetImportBatchController extends Controller
         return Storage::disk($disk)->download($batch->stored_path, $batch->original_filename);
     }
 
+    /** "Archive import": only executives and the IT Supervisor. Nothing is deleted. */
     public function reverse(Request $request, AssetImportBatch $batch)
     {
-        $this->authorizeBatchAccess();
+        abort_unless(
+            $request->attributes->get('asset_change_approval_bypass')
+                || AssetAccess::canDirectly($request->user(), AssetAccess::REVERSE_IMPORT),
+            403,
+            'Only executives and the IT Supervisor can archive an import.'
+        );
         abort_if($batch->status === 'reversed', 422, 'This import batch has already been reversed.');
 
         $archiveItemId = null;
@@ -68,10 +76,12 @@ class AssetImportBatchController extends Controller
                 );
                 $archiveItemId = $archived['item_id'];
 
+                $archiver = app(AssetArchiver::class);
                 foreach ($items as $item) {
                     $asset = $item->asset;
                     if ($item->created_by_batch) {
-                        $asset->delete();
+                        // Archive, never delete: the tag stays reserved and the asset can be restored.
+                        $archiver->archive($asset, auth()->id(), null, AssetArchiver::REASON_IMPORT_REVERSAL);
                     } elseif ($item->before_values) {
                         $asset->fill($item->before_values);
                         $asset->saveQuietly();
@@ -109,7 +119,9 @@ class AssetImportBatchController extends Controller
             ]);
         }
 
-        return back()->with('success', 'Import batch reversed successfully. The workbook was archived to OneDrive and remains available in Saved Imports.');
+        AssetAudit::log('Archive import', "Archived import batch #{$batch->id} ({$batch->original_filename}): its new assets were archived and changed assets restored.", 'warning');
+
+        return back()->with('success', 'Import archived. Assets it created are now in Archived Assets, changed assets are back to their earlier values, and the workbook was archived to OneDrive.');
     }
 
     private function archiveFilename(AssetImportBatch $batch): string
@@ -168,6 +180,9 @@ class AssetImportBatchController extends Controller
     private function authorizeBatchAccess(): void
     {
         $user = auth()->user();
-        abort_unless(AssetAccess::isFullManager($user) || AssetAccess::isIt($user), 403);
+        abort_unless(
+            AssetAccess::allows($user, AssetAccess::IMPORT) || AssetAccess::allows($user, AssetAccess::REVERSE_IMPORT),
+            403
+        );
     }
 }

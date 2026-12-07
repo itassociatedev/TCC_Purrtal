@@ -483,7 +483,7 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-                        <div className="flex justify-end mb-3"><a href={route('staff.assets.accountability-pdf')} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-indigo-700">View / Print Accountability PDF</a></div>
+                        <div className="flex justify-end gap-2 mb-3"><a href={route('staff.assets.export-excel')} className="inline-flex items-center rounded-md border border-emerald-700 bg-emerald-600 px-3 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-emerald-700">Download Excel</a><a href={route('staff.assets.accountability-pdf')} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-indigo-700">View / Print Accountability PDF</a></div>
                         {[['Personal Accountability', personalAssetList], ['Shared Accountability', sharedAssetList]].map(([title, items]) => (
                             <section key={title} className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
                                 <div className="flex justify-between items-center mb-3"><h3 className="font-black text-gray-900">{title}</h3><span className="text-xs font-bold text-indigo-600">{items.length} asset{items.length === 1 ? '' : 's'}</span></div>

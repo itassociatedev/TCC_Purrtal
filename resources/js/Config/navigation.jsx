@@ -769,40 +769,34 @@ export const getPRPOLinks = (auth) => {
 
 // 🟢 SECURE ROLE-BASED ASSET LINKS
 export const getAssetLinks = (auth) => {
-    const userRole = auth?.user?.role?.name?.toLowerCase().trim() || '';
-    const userDepartment = auth?.user?.department?.name?.toLowerCase().trim() || '';
-    const userPosition = auth?.user?.position?.name?.toLowerCase().trim() || '';
-    const userName = auth?.user?.name?.toLowerCase().trim() || '';
-
-    // Define who is allowed
-    const isSuperAdmin = ['admin', 'super admin', 'executive vice president', 'evp', 'director of corporate services and operations'].includes(userRole);
-    const fullManagerNames = ['ralph ranie saura', 'ralph rainie saura', 'reuben mikko s. capuno', 'patrick mimay', 'robert liton', 'donald rey saberon'];
-    const isFullManager = isSuperAdmin || fullManagerNames.includes(userName);
-    const isAudit = userRole.includes('audit') || userDepartment.includes('audit');
-    const isIT = userDepartment === 'it'
-        || userDepartment.includes('information technology')
-        || userRole.includes('information technology')
-        || /(^|\s)it(\s|$)/i.test(`${userRole} ${userPosition}`);
-    const isItIntern = isIT && (userRole.includes('intern') || userRole.includes('trainee') || userPosition.includes('intern') || userPosition.includes('trainee'));
-    const canManageAssetSettings = userDepartment === 'it'
-        || userDepartment.includes('information technology')
-        || /\bit\b/i.test(userDepartment);
-    const isItSupervisor = isIT && /\b(supervisor|team leader|tl)\b/i.test(`${userRole} ${userPosition}`);
-    const isItAssociateOrIntern = isIT && /\b(associate|member|intern)\b/i.test(`${userRole} ${userPosition}`);
-    const isEvp = ['executive vice president', 'evp'].includes(userRole) || ['ralph ranie saura', 'ralph rainie saura'].includes(userName);
-    // Interim rule, mirrors AssetAccess::canArchiveAssets until ACL covers assets.
-    const canArchiveAssets = isItSupervisor || isEvp;
-    const canEnterAssets = isFullManager || isIT || ['inventory', 'procurement', 'audit'].some(value => userDepartment.includes(value) || userRole.includes(value));
-    const canPrintAssetStickers = isIT || userDepartment.includes('inventory') || userRole.includes('inventory') || userPosition.includes('inventory');
+    // Flags come from App\Support\AssetAccess (position tiers); the server checks every action again.
+    const access = auth?.user?.asset_access || {};
+    const canArchiveAssets = !!access.canViewArchived;
+    const canEnterAssets = !!access.canOpenEntry;
+    const canPrintAssetStickers = !!access.canPrintStickers;
+    const canManageAssetSettings = !!access.canManageSettings;
 
     const links = [];
 
-    // Both Admin and Audit can see the overview page
-    if (isFullManager || isIT) {
+    if (access.canViewList) {
         links.push({
             label: 'Asset Overview',
             href: route('admin.assets.index'),
             active: route().current('admin.assets.index'),
+        });
+    }
+
+    links.push({
+        label: 'My Assets',
+        href: route('staff.assets.index'),
+        active: route().current('staff.assets.index'),
+    });
+
+    if (access.canViewHistory) {
+        links.push({
+            label: 'Asset History',
+            href: route('admin.assets.history'),
+            active: route().current('admin.assets.history'),
         });
     }
 
@@ -831,7 +825,7 @@ export const getAssetLinks = (auth) => {
         });
     }
 
-    if (isFullManager || isItSupervisor || isItAssociateOrIntern) {
+    if (access.canViewApprovals) {
         links.push({
             label: 'Asset Approvals',
             href: route('admin.assets.approvals.index'),

@@ -5,11 +5,14 @@ namespace Tests\Feature;
 use App\Http\Controllers\Admin\AssetController;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
-use App\Models\Role;
+use App\Models\Department;
+use App\Models\Position;
 use App\Models\User;
 use App\Support\AssetQrCode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use ReflectionMethod;
@@ -29,8 +32,9 @@ class AssetQrCodeTest extends TestCase
 
     private function signInAsEvp(): void
     {
-        $role = Role::create(['name' => 'Executive Vice President']);
-        Auth::setUser(User::factory()->create(['role_id' => $role->id]));
+        $department = Department::firstOrCreate(['name' => 'Executive']);
+        $position = Position::firstOrCreate(['name' => 'Executive Vice President'], ['department_id' => $department->id]);
+        $this->actingAs(User::factory()->create(['position_id' => $position->id]));
     }
 
     public function test_every_new_asset_gets_a_permanent_code_that_edits_do_not_change(): void
@@ -56,11 +60,14 @@ class AssetQrCodeTest extends TestCase
         $code = $asset->qr_code;
         $oldId = $asset->id;
 
-        app(AssetController::class)->archive($asset);
+        Storage::fake('local');
+        $this->post(route('admin.assets.archive', $asset), [
+            'proof_photo' => UploadedFile::fake()->image('broken.jpg', 20, 20),
+        ])->assertSessionHasNoErrors();
         $snapshot = ArchivedAsset::where('source_asset_id', $oldId)->firstOrFail();
         $this->assertSame($code, $snapshot->qr_code);
 
-        app(AssetController::class)->restore($snapshot);
+        $this->post(route('admin.assets.archived.restore', $snapshot))->assertSessionHasNoErrors();
         $restored = Asset::where('asset_tag', 'GH-91003')->firstOrFail();
 
         $this->assertNotSame($oldId, $restored->id);

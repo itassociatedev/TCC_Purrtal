@@ -5,10 +5,14 @@ use App\Exports\AssetTemplateExport;
 use App\Http\Controllers\Admin\AssetController;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
+use App\Models\Position;
 use App\Models\Role;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -104,12 +108,28 @@ beforeEach(function () {
     $migration->up();
     $migration = require base_path('database/migrations/2026_12_05_000003_move_archived_assets_out_of_assets_table.php');
     $migration->up();
+    $migration = require base_path('database/migrations/2026_12_07_000001_add_asset_access_control_tables.php');
+    $migration->up();
+    // This hand-built schema has no users table for the handoff foreign keys, and these tests do not use handoffs.
+    Schema::dropIfExists('asset_approval_handoffs');
+    Storage::fake('local');
 
-    // Archive, restore and the archived list all use AssetAccess::canArchiveAssets (IT Supervisors + EVP).
+    // Tiers come from the position: the EVP archives and restores directly.
     $evp = new User(['name' => 'Test EVP']);
-    $evp->setRelation('role', new Role(['name' => 'Executive Vice President']));
+    $evp->setRelation('position', new Position(['name' => 'Executive Vice President']));
     Auth::setUser($evp);
 });
+
+/** An archive request carrying the required photo of the broken asset. */
+function archiveRequest(array $data = [], ?array $files = null): Request
+{
+    $request = Request::create('/admin/assets/archive', 'POST', $data, [], $files ?? [
+        'proof_photo' => UploadedFile::fake()->image('broken.jpg', 20, 20),
+    ]);
+    $request->setUserResolver(fn () => Auth::user());
+
+    return $request;
+}
 
 test('archiving removes the asset row and keeps a full archive snapshot', function () {
     $activeAsset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Active Laptop', 'asset_tag' => 'GH-90001']));
@@ -122,7 +142,7 @@ test('archiving removes the asset row and keeps a full archive snapshot', functi
         'accountability_type' => 'shared',
     ]));
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive($archivedAsset));
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $archivedAsset));
 
     $this->assertDatabaseMissing('assets', ['id' => $archivedAsset->id]);
     expect(Asset::active()->pluck('id')->all())->toBe([$activeAsset->id]);
@@ -134,6 +154,17 @@ test('archiving removes the asset row and keeps a full archive snapshot', functi
     expect($snapshot->remarks)->toBe('Keep original record details');
     expect($snapshot->accountability_type)->toBe('shared');
     expect($snapshot->archived_at)->not->toBeNull();
+    expect($snapshot->archive_reason)->toBe('archived');
+    expect($snapshot->archive_proof_path)->not->toBeNull();
+    Storage::disk('local')->assertExists($snapshot->archive_proof_path);
+});
+
+test('archiving without a photo of the asset is rejected', function () {
+    $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'No Photo Laptop', 'asset_tag' => 'GH-90020']));
+
+    expect(fn () => app(AssetController::class)->archive(archiveRequest([], []), $asset))->toThrow(ValidationException::class);
+    $this->assertDatabaseHas('assets', ['id' => $asset->id]);
+    expect(ArchivedAsset::count())->toBe(0);
 });
 
 test('restoring recreates the active asset and reconnects import history', function () {
@@ -151,12 +182,12 @@ test('restoring recreates the active asset and reconnects import history', funct
         'updated_at' => now(),
     ]);
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive($asset));
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
     $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
     $this->assertDatabaseMissing('assets', ['id' => $asset->id]);
     $this->assertDatabaseHas('asset_import_items', ['id' => $importItemId, 'asset_id' => null]);
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->restore($snapshot));
+    Asset::withoutEvents(fn () => app(AssetController::class)->restore(archiveRequest([], []), $snapshot));
 
     $restoredAsset = Asset::where('asset_tag', 'GH-90003')->firstOrFail();
     expect($restoredAsset->name)->toBe('Archived Desktop');
@@ -176,18 +207,18 @@ test('an IT supervisor can archive and restore assets', function () {
 
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Supervisor Laptop', 'asset_tag' => 'GH-90010']));
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive($asset));
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
     $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->restore($snapshot));
+    Asset::withoutEvents(fn () => app(AssetController::class)->restore(archiveRequest([], []), $snapshot));
 
     expect(Asset::where('asset_tag', 'GH-90010')->exists())->toBeTrue()
         ->and(ArchivedAsset::count())->toBe(0);
 });
 
-test('a super admin can no longer archive, list or restore archived assets', function () {
+test('a super admin role without an asset position cannot archive, list or restore archived assets', function () {
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Admin Laptop', 'asset_tag' => 'GH-90011']));
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive($asset));
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
     $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
 
     $superAdmin = new User(['name' => 'Test Super Admin']);
@@ -197,17 +228,22 @@ test('a super admin can no longer archive, list or restore archived assets', fun
     $other = Asset::withoutEvents(fn () => Asset::create(['name' => 'Other Laptop', 'asset_tag' => 'GH-90012']));
     $controller = app(AssetController::class);
 
-    expect(fn () => $controller->archive($other))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
+    expect(fn () => $controller->archive(archiveRequest(), $other))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
         ->and(fn () => $controller->archived())->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
-        ->and(fn () => $controller->restore($snapshot))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        ->and(fn () => $controller->restore(archiveRequest([], []), $snapshot))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
 });
 
 test('bulk archive removes selected assets from the overview', function () {
     $firstAsset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop One', 'asset_tag' => 'GH-90004']));
     $secondAsset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop Two', 'asset_tag' => 'GH-90005']));
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->bulkArchive(Request::create('/admin/assets/bulk-archive', 'POST', [
+    Asset::withoutEvents(fn () => app(AssetController::class)->bulkArchive(archiveRequest([
         'ids' => [$firstAsset->id, $secondAsset->id],
+    ], [
+        'proof_photos' => [
+            $firstAsset->id => UploadedFile::fake()->image('one.jpg', 20, 20),
+            $secondAsset->id => UploadedFile::fake()->image('two.jpg', 20, 20),
+        ],
     ])));
 
     expect(ArchivedAsset::count())->toBe(2);
@@ -224,7 +260,12 @@ test('the move migration backfills archived assets and removes their source rows
         'archived_at' => now(),
     ]));
 
+    // Replay the migrations in production order: assets.created_by arrives after the move.
     Schema::dropIfExists('archived_assets');
+    Schema::table('assets', function (Blueprint $table) {
+        $table->dropIndex(['created_by']);
+        $table->dropColumn('created_by');
+    });
     $migration = require base_path('database/migrations/2026_12_05_000002_create_archived_assets_table.php');
     $migration->up();
     $migration = require base_path('database/migrations/2026_12_05_000003_move_archived_assets_out_of_assets_table.php');

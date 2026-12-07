@@ -8,7 +8,7 @@ use App\Models\AssetChangeRequest;
 use App\Models\AssetImportBatch;
 use App\Models\AssetPhotoSubmission;
 use App\Models\Department;
-use App\Models\Role;
+use App\Models\Position;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Services\OneDriveAssetPhotoService;
@@ -23,20 +23,28 @@ class AssetAccountabilityCreationTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function positionNamed(string $name): Position
+    {
+        $department = Department::firstOrCreate(['name' => 'Positions']);
+
+        return Position::firstOrCreate(['name' => $name], ['department_id' => $department->id]);
+    }
+
     private function adminUser(): User
     {
-        $role = Role::create(['name' => 'Admin']);
+        // Asset tiers come from positions; the IT Team Leader has every asset permission.
+        $position = $this->positionNamed('IT Team Leader');
 
-        return User::factory()->create(['role_id' => $role->id]);
+        return User::factory()->create(['position_id' => $position->id]);
     }
 
     public function test_it_intern_can_preview_an_asset_tag(): void
     {
         $it = Department::create(['name' => 'IT']);
-        $role = Role::create(['name' => 'IT Intern']);
+        $role = $this->positionNamed('IT Intern');
         $intern = User::factory()->create([
             'department_id' => $it->id,
-            'role_id' => $role->id,
+            'position_id' => $role->id,
         ]);
 
         $this->actingAs($intern)
@@ -87,10 +95,10 @@ class AssetAccountabilityCreationTest extends TestCase
     public function test_it_associate_asset_creation_waits_for_supervisor_approval(): void
     {
         $it = Department::create(['name' => 'IT']);
-        $associateRole = Role::create(['name' => 'IT Associate']);
-        $supervisorRole = Role::create(['name' => 'IT Team Leader']);
-        $associate = User::factory()->create(['department_id' => $it->id, 'role_id' => $associateRole->id]);
-        $supervisor = User::factory()->create(['department_id' => $it->id, 'role_id' => $supervisorRole->id]);
+        $associateRole = $this->positionNamed('IT Associate');
+        $supervisorRole = $this->positionNamed('IT Team Leader');
+        $associate = User::factory()->create(['department_id' => $it->id, 'position_id' => $associateRole->id]);
+        $supervisor = User::factory()->create(['department_id' => $it->id, 'position_id' => $supervisorRole->id]);
 
         $this->actingAs($associate)->post(route('admin.assets.store'), [
             'name' => 'Approval Queue Asset',
@@ -118,10 +126,10 @@ class AssetAccountabilityCreationTest extends TestCase
     public function test_rejected_asset_change_requires_feedback_and_notifies_requester(): void
     {
         $it = Department::create(['name' => 'IT']);
-        $associateRole = Role::create(['name' => 'IT Associate']);
-        $supervisorRole = Role::create(['name' => 'IT Supervisor']);
-        $associate = User::factory()->create(['department_id' => $it->id, 'role_id' => $associateRole->id]);
-        $supervisor = User::factory()->create(['department_id' => $it->id, 'role_id' => $supervisorRole->id]);
+        $associateRole = $this->positionNamed('IT Associate');
+        $supervisorRole = $this->positionNamed('IT Team Leader');
+        $associate = User::factory()->create(['department_id' => $it->id, 'position_id' => $associateRole->id]);
+        $supervisor = User::factory()->create(['department_id' => $it->id, 'position_id' => $supervisorRole->id]);
 
         $this->actingAs($associate)->post(route('admin.assets.store'), [
             'name' => 'Rejected Asset Request',
@@ -163,10 +171,10 @@ class AssetAccountabilityCreationTest extends TestCase
     public function test_delegated_associate_can_approve_their_own_asset_change(): void
     {
         $it = Department::create(['name' => 'IT']);
-        $associateRole = Role::create(['name' => 'IT Associate']);
-        $supervisorRole = Role::create(['name' => 'IT Supervisor']);
-        $associate = User::factory()->create(['department_id' => $it->id, 'role_id' => $associateRole->id]);
-        $supervisor = User::factory()->create(['department_id' => $it->id, 'role_id' => $supervisorRole->id]);
+        $associateRole = $this->positionNamed('IT Associate');
+        $supervisorRole = $this->positionNamed('IT Team Leader');
+        $associate = User::factory()->create(['department_id' => $it->id, 'position_id' => $associateRole->id]);
+        $supervisor = User::factory()->create(['department_id' => $it->id, 'position_id' => $supervisorRole->id]);
 
         $this->actingAs($associate)->post(route('admin.assets.store'), [
             'name' => 'Delegated Approval Asset',
@@ -206,8 +214,8 @@ class AssetAccountabilityCreationTest extends TestCase
 
     public function test_saved_import_reversal_approval_resolves_the_batch_not_an_asset(): void
     {
-        $supervisorRole = Role::create(['name' => 'IT Supervisor']);
-        $supervisor = User::factory()->create(['role_id' => $supervisorRole->id]);
+        $supervisorRole = $this->positionNamed('IT Team Leader');
+        $supervisor = User::factory()->create(['position_id' => $supervisorRole->id]);
         $workbook = 'saved workbook contents';
         Storage::fake('local');
         Storage::disk('local')->put('saved-imports/masterlist.xlsx', $workbook);
@@ -239,24 +247,31 @@ class AssetAccountabilityCreationTest extends TestCase
         $this->assertSame('approved', $change->fresh()->status);
     }
 
-    public function test_evp_can_manage_it_associate_and_intern_delegations(): void
+    public function test_it_supervisor_manages_it_associate_and_intern_delegations_and_the_evp_cannot(): void
     {
         $it = Department::create(['name' => 'IT']);
-        $associateRole = Role::create(['name' => 'IT Associate']);
-        $internRole = Role::create(['name' => 'IT Intern']);
-        $evpRole = Role::create(['name' => 'Executive Vice President']);
+        $associateRole = $this->positionNamed('IT Associate');
+        $internRole = $this->positionNamed('IT Intern');
+        $evpRole = $this->positionNamed('Executive Vice President');
         $associate = User::factory()->create([
             'name' => 'Alice Associate',
             'department_id' => $it->id,
-            'role_id' => $associateRole->id,
+            'position_id' => $associateRole->id,
         ]);
         $intern = User::factory()->create([
             'name' => 'Bob Intern',
             'department_id' => $it->id,
-            'role_id' => $internRole->id,
+            'position_id' => $internRole->id,
         ]);
-        $evp = User::factory()->create(['role_id' => $evpRole->id]);
-        $this->assertTrue(AssetAccess::isItSupervisor($evp));
+        $evp = User::factory()->create(['position_id' => $evpRole->id]);
+        $this->assertTrue(AssetAccess::canApprove($evp));
+        $this->assertFalse(AssetAccess::canManageAssetDelegations($evp));
+        $this->actingAs($evp)->post(route('admin.assets.approvals.delegations.store'), [
+            'associate_id' => $associate->id,
+            'starts_at' => now()->subMinute()->format('Y-m-d H:i:s'),
+            'ends_at' => now()->addHour()->format('Y-m-d H:i:s'),
+        ])->assertForbidden();
+        $evp = User::factory()->create(['position_id' => $this->positionNamed('IT Team Leader')->id]);
 
         $this->actingAs($evp)->get(route('admin.assets.approvals.index'))
             ->assertOk()
@@ -300,8 +315,8 @@ class AssetAccountabilityCreationTest extends TestCase
         $asset = Asset::where('name', 'Photo Queue Asset')->firstOrFail();
 
         $it = Department::create(['name' => 'IT']);
-        $associateRole = Role::create(['name' => 'IT Associate']);
-        $associate = User::factory()->create(['department_id' => $it->id, 'role_id' => $associateRole->id]);
+        $associateRole = $this->positionNamed('IT Associate');
+        $associate = User::factory()->create(['department_id' => $it->id, 'position_id' => $associateRole->id]);
         $submission = AssetPhotoSubmission::create([
             'asset_id' => $asset->id,
             'submission_type' => 'photo_update',
@@ -330,10 +345,10 @@ class AssetAccountabilityCreationTest extends TestCase
         $asset = Asset::where('name', 'Photo Feedback Asset')->firstOrFail();
 
         $it = Department::create(['name' => 'IT']);
-        $associateRole = Role::create(['name' => 'IT Associate']);
-        $supervisorRole = Role::create(['name' => 'IT Supervisor']);
-        $associate = User::factory()->create(['department_id' => $it->id, 'role_id' => $associateRole->id]);
-        $supervisor = User::factory()->create(['department_id' => $it->id, 'role_id' => $supervisorRole->id]);
+        $associateRole = $this->positionNamed('IT Associate');
+        $supervisorRole = $this->positionNamed('IT Team Leader');
+        $associate = User::factory()->create(['department_id' => $it->id, 'position_id' => $associateRole->id]);
+        $supervisor = User::factory()->create(['department_id' => $it->id, 'position_id' => $supervisorRole->id]);
         $submission = AssetPhotoSubmission::create([
             'asset_id' => $asset->id,
             'submission_type' => 'photo_update',
@@ -375,10 +390,10 @@ class AssetAccountabilityCreationTest extends TestCase
         $asset = Asset::where('name', 'Delegated Photo Asset')->firstOrFail();
 
         $it = Department::create(['name' => 'IT']);
-        $associateRole = Role::create(['name' => 'IT Associate']);
-        $supervisorRole = Role::create(['name' => 'IT Supervisor']);
-        $associate = User::factory()->create(['department_id' => $it->id, 'role_id' => $associateRole->id]);
-        $supervisor = User::factory()->create(['department_id' => $it->id, 'role_id' => $supervisorRole->id]);
+        $associateRole = $this->positionNamed('IT Associate');
+        $supervisorRole = $this->positionNamed('IT Team Leader');
+        $associate = User::factory()->create(['department_id' => $it->id, 'position_id' => $associateRole->id]);
+        $supervisor = User::factory()->create(['department_id' => $it->id, 'position_id' => $supervisorRole->id]);
         AssetApprovalDelegation::create([
             'supervisor_id' => $supervisor->id,
             'associate_id' => $associate->id,
@@ -481,8 +496,8 @@ class AssetAccountabilityCreationTest extends TestCase
         $employee = User::factory()->create(['name' => 'Pending Shared Employee']);
         $leader = User::factory()->create(['name' => 'Pending Shared Leader']);
         $it = Department::create(['name' => 'IT']);
-        $reviewerRole = Role::create(['name' => 'IT Supervisor']);
-        $reviewer = User::factory()->create(['department_id' => $it->id, 'role_id' => $reviewerRole->id]);
+        $reviewerRole = $this->positionNamed('IT Team Leader');
+        $reviewer = User::factory()->create(['department_id' => $it->id, 'position_id' => $reviewerRole->id]);
 
         $this->actingAs($admin)->post(route('admin.assets.store'), [
             'name' => 'Photo Review Shared Asset',

@@ -6,7 +6,7 @@ import PageNumberInput from '@/Components/PageNumberInput';
 
 const getArray = value => Array.isArray(value) ? value : Array.isArray(value?.data) ? value.data : [];
 
-export default function ArchivedAssets({ auth, assets }) {
+export default function ArchivedAssets({ auth, assets, canRestore = false }) {
     const archivedAssets = getArray(assets);
     const [search, setSearch] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
@@ -33,6 +33,7 @@ export default function ArchivedAssets({ auth, assets }) {
     const changePage = page => setCurrentPage(Math.max(1, Math.min(totalPages, page)));
 
     const restoreAsset = asset => {
+        if (!window.confirm(`Restore ${asset.name} (${asset.asset_tag}) to the asset list?`)) return;
         router.post(route('admin.assets.archived.restore', asset.id), {}, { preserveScroll: true });
     };
 
@@ -79,7 +80,7 @@ export default function ArchivedAssets({ auth, assets }) {
                             <table className="relative min-w-full table-auto divide-y divide-gray-200">
                                 <thead className="sticky top-0 z-20 border-b border-gray-200 bg-gray-100 shadow-sm">
                                     <tr>
-                                        {['Asset', 'Asset Tag', 'Category', 'Department', 'Branch', 'Archived On', 'Action'].map(label => (
+                                        {['Asset', 'Asset Tag', 'Category', 'Department', 'Branch', 'Archived On', 'Archived By', 'Reason', 'Photo', 'Action'].map(label => (
                                             <th key={label} scope="col" className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">
                                                 {label}
                                             </th>
@@ -89,7 +90,7 @@ export default function ArchivedAssets({ auth, assets }) {
                                 <tbody className="divide-y divide-gray-200 bg-white">
                                     {paginatedAssets.length === 0 ? (
                                         <tr>
-                                            <td colSpan="7" className="px-4 py-12 text-center text-sm font-medium text-gray-500">
+                                            <td colSpan="10" className="px-4 py-12 text-center text-sm font-medium text-gray-500">
                                                 {archivedAssets.length === 0 ? 'There are no archived assets.' : 'No archived assets match your search.'}
                                             </td>
                                         </tr>
@@ -104,13 +105,31 @@ export default function ArchivedAssets({ auth, assets }) {
                                                 {asset.archived_at ? new Date(asset.archived_at).toLocaleDateString() : '-'}
                                             </td>
                                             <td className="whitespace-nowrap px-4 py-4">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => restoreAsset(asset)}
-                                                    className="font-bold text-indigo-700 hover:text-indigo-900 hover:underline"
-                                                >
-                                                    Restore
-                                                </button>
+                                                <div>{asset.archiver?.name || '-'}</div>
+                                                {asset.archive_requester && asset.archive_requester.id !== asset.archiver?.id && (
+                                                    <div className="text-xs text-gray-500">Requested by {asset.archive_requester.name}</div>
+                                                )}
+                                            </td>
+                                            <td className="whitespace-nowrap px-4 py-4">
+                                                {asset.archive_reason === 'import_reversal' ? 'Import archived' : 'Archived'}
+                                            </td>
+                                            <td className="whitespace-nowrap px-4 py-4">
+                                                {asset.proof_url ? (
+                                                    <a href={asset.proof_url} target="_blank" rel="noreferrer">
+                                                        <img src={asset.proof_url} alt={`Photo of ${asset.name}`} className="h-12 w-12 rounded object-cover" />
+                                                    </a>
+                                                ) : '-'}
+                                            </td>
+                                            <td className="whitespace-nowrap px-4 py-4">
+                                                {canRestore ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => restoreAsset(asset)}
+                                                        className="font-bold text-indigo-700 hover:text-indigo-900 hover:underline"
+                                                    >
+                                                        Restore
+                                                    </button>
+                                                ) : <span className="text-xs text-gray-400">-</span>}
                                             </td>
                                         </tr>
                                     ))}

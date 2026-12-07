@@ -13,6 +13,7 @@ export default function PhotoReview({
     canDecide = false,
     embedded = false,
     initialTab = 'pending',
+    renderHandoff = null,
 }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
@@ -261,6 +262,7 @@ export default function PhotoReview({
                                                 </button>
                                             </div>
                                         ) : null}
+                                        {tab === 'pending' && renderHandoff ? renderHandoff(submission) : null}
                                     </div>
                                 </article>
                             ))}

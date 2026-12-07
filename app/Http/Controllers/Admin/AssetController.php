@@ -26,7 +26,9 @@ use App\Exports\AssetTemplateExport;
 use App\Exports\ArchivedAssetsExport;
 use App\Models\ArchivedAsset;
 use App\Models\AssetPhotoSubmission;
+use App\Services\AssetArchiver;
 use App\Support\AssetAccess;
+use App\Support\AssetAudit;
 use App\Support\AssetImportHeaderMatcher;
 use App\Support\AssetImportWorksheetSelector;
 use App\Support\ImportedPersonnelMatcher;
@@ -37,12 +39,46 @@ use Illuminate\Validation\ValidationException;
 
 class AssetController extends Controller
 {
+    /**
+     * Every action checks the access matrix here as well as in the route middleware. A request being
+     * replayed after approval was already checked when it was submitted and when it was approved.
+     */
+    private function authorizeAsset(Request $request, bool $allowed, string $message = 'You do not have access to this asset action.'): void
+    {
+        if ($request->attributes->get('asset_change_approval_bypass')) {
+            return;
+        }
+
+        abort_unless($allowed, 403, $message);
+    }
+
+    private function isApprovalReplay(Request $request): bool
+    {
+        return (bool) $request->attributes->get('asset_change_approval_bypass');
+    }
+
+    /** Branch picker options, limited to the user's own branches for branch-limited tiers. */
+    private function branchOptions($user): array
+    {
+        $branches = app(AssetBranchLocationService::class)->all();
+        if (!AssetAccess::isBranchLimited($user)) {
+            return $branches;
+        }
+
+        $codes = AssetAccess::branchCodes($user);
+
+        return array_values(array_filter($branches, fn ($branch) => in_array(strtoupper((string) ($branch['code'] ?? '')), $codes, true)));
+    }
+
     public function index()
     {
         $user = Auth::user();
-        if (!AssetAccess::canViewOverview($user)) return redirect()->route('admin.assets.entry');
+        if (!AssetAccess::allows($user, AssetAccess::VIEW_LIST)) {
+            return AssetAccess::canOpenEntry($user)
+                ? redirect()->route('admin.assets.entry')
+                : redirect()->route('staff.assets.index');
+        }
 
-        $isIt = AssetAccess::isIt($user);
         $users = User::with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
         $leaderUserIds = $users
             ->filter(fn ($employee) => preg_match('/(team leader|(?:^|\s)tl(?:\s|$)|supervisor|manager|head|director|chief|president)/i', $employee->position?->name ?? ''))
@@ -52,8 +88,8 @@ class AssetController extends Controller
 
         $rejectedPhotos = AssetPhotoSubmission::with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name', 'reviewedOnBehalfOf:id,name'])
             ->where('status', 'rejected');
-        // Rejected history visibility: submitter sees own; IT interns + full-access see all
-        if (!AssetAccess::isItIntern($user) && !AssetAccess::isFullManager($user)) {
+        // Rejected photo history: executives and IT see everyone's; others only their own.
+        if (!AssetAccess::seesEverything($user) && !AssetAccess::isItStaff($user)) {
             $rejectedPhotos->where('submitted_by', $user->id);
         }
 
@@ -61,48 +97,70 @@ class AssetController extends Controller
         $this->attachDraftAssetData($rejectedPhotoSubmissions);
 
         return Inertia::render('Admin/Assets', [
-            'assets' => Asset::active()->with(['user', 'supplier', 'accountableUsers.department', 'accountableUsers.position'])->latest()->get(),
+            'assets' => Asset::active()->visibleTo($user)->with(['user', 'supplier', 'accountableUsers.department', 'accountableUsers.position'])->latest()->get(),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'users' => $users,
             'leaderUserIds' => $leaderUserIds,
-            'branches' => app(AssetBranchLocationService::class)->all(),
+            'branches' => $this->branchOptions($user),
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
-            'canReviewPhotos' => AssetAccess::canReviewPhotos($user),
-            // Direct archivers, plus IT associates/interns whose archives are queued for approval.
-            'canArchiveAssets' => AssetAccess::canArchiveAssets($user) || AssetAccess::requiresAssetApproval($user),
+            'canReviewPhotos' => AssetAccess::canApprove($user),
+            'canArchiveAssets' => AssetAccess::allows($user, AssetAccess::ARCHIVE),
+            'access' => AssetAccess::capabilities($user),
         ]);
     }
 
     public function archived()
     {
-        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can view archived assets.');
+        $user = Auth::user();
+        abort_unless(AssetAccess::canViewArchived($user), 403, 'Only executives and the IT Supervisor can view every archived asset.');
 
         return Inertia::render('Admin/ArchivedAssets', [
             'assets' => ArchivedAsset::query()
-                ->with(['user', 'supplier'])
+                ->with(['user', 'supplier', 'archiver:id,name', 'archiveRequester:id,name'])
                 ->latest('archived_at')
-                ->get(),
+                ->get()
+                ->each(fn (ArchivedAsset $asset) => $asset->setAttribute(
+                    'proof_url',
+                    $asset->archive_proof_path ? route('admin.assets.archived.proof', $asset) : null
+                )),
+            'canRestore' => AssetAccess::canDirectly($user, AssetAccess::RESTORE),
         ]);
     }
 
     public function exportArchivedAssets()
     {
-        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can export archived assets.');
+        abort_unless(AssetAccess::canViewArchived(Auth::user()), 403, 'Only executives and the IT Supervisor can export archived assets.');
 
         return Excel::download(new ArchivedAssetsExport(), 'archived_assets.xlsx');
+    }
+
+    /** The photo of the broken asset taken when it was archived. */
+    public function archivedProof(Request $request, ArchivedAsset $archivedAsset)
+    {
+        $user = $request->user();
+        abort_unless(
+            AssetAccess::canViewArchived($user)
+                || (int) $archivedAsset->archived_by === (int) $user->id
+                || (int) $archivedAsset->archive_requested_by === (int) $user->id,
+            403
+        );
+        $path = (string) $archivedAsset->archive_proof_path;
+        abort_unless($path !== '' && Storage::disk('local')->exists($path), 404);
+
+        return response()->file(Storage::disk('local')->path($path));
     }
 
     public function entry()
     {
         $user = Auth::user();
-        abort_unless(AssetAccess::canEnter($user), 403);
+        abort_unless(AssetAccess::canOpenEntry($user), 403);
 
-        // Non-admin entry users see only their own rejected-photo history.
+        // Rejected photo history: executives and the IT Supervisor see everyone's; others only their own.
         $rejectedPhotos = AssetPhotoSubmission::with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name', 'reviewedOnBehalfOf:id,name'])
             ->where('status', 'rejected');
-        if (!AssetAccess::isFullManager($user)) {
+        if (!AssetAccess::seesEverything($user)) {
             $rejectedPhotos->where('submitted_by', $user->id);
         }
 
@@ -116,6 +174,7 @@ class AssetController extends Controller
             ->values()
             ->all();
         $assets = Asset::select('id', 'name', 'asset_tag', 'image_path', 'branch')
+            ->visibleTo($user)
             ->withExists([
                 'photoSubmissions as has_pending_photo' => fn ($query) => $query->where('status', 'pending'),
                 'photoSubmissions as has_approved_photo' => fn ($query) => $query
@@ -134,39 +193,36 @@ class AssetController extends Controller
             // not receive the full asset-management record creation privileges.
             'assets' => $assets,
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
-            'branches' => app(AssetBranchLocationService::class)->all(),
+            'branches' => $this->branchOptions($user),
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'users' => $users,
             'leaderUserIds' => $leaderUserIds,
             'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
             'canEnterAssets' => true,
-            'canAddAssetRecords' => AssetAccess::canEnter($user),
+            'canAddAssetRecords' => AssetAccess::allows($user, AssetAccess::ADD),
+            'canSubmitPhotos' => AssetAccess::allows($user, AssetAccess::SUBMIT_PHOTOS),
+            'access' => AssetAccess::capabilities($user),
         ]);
     }
 
+    /** The old masterlist page showed every asset to anyone signed in; send people to the scoped pages instead. */
     public function masterlist()
     {
-        // Security Bouncer for Admins
-        $userRole = strtolower(trim(Auth::user()?->role?->name ?? ''));
-        $isAdmin = AssetAccess::isFullManager(Auth::user());
-        
-        if ($isAdmin) {
-            return redirect()->route('admin.assets.index');
-        }
-
-        $assets = Asset::with(['supplier', 'user', 'accountableUsers'])->latest()->get();
-        
-        return Inertia::render('Admin/AssetMasterlist', [
-            'assets' => $assets,
-        ]);
+        return AssetAccess::allows(Auth::user(), AssetAccess::VIEW_LIST)
+            ? redirect()->route('admin.assets.index')
+            : redirect()->route('staff.assets.index');
     }
 
     /** Excel masterlist (Asset Roll layout) for the assets the user is looking at; ids come from the overview table. */
     public function exportExcel(Request $request)
     {
+        $user = $request->user();
+        abort_unless(AssetAccess::allows($user, AssetAccess::EXPORT), 403);
         $ids = collect($request->input('ids', []))->map(fn ($id) => (int) $id)->filter()->unique()->values();
         abort_if($ids->isEmpty(), 422, 'No assets were selected for the export.');
+        // Only rows from the list the user can see.
+        AssetAccess::assertVisibleIds($user, $ids);
 
         $assets = Asset::with(['user', 'supplier', 'accountableUsers', 'photoSubmissions'])
             ->whereIn('id', $ids)
@@ -186,6 +242,7 @@ class AssetController extends Controller
     /** Preview of the tag a new asset in this branch would get (used by the Add Asset form). */
     public function nextTag(Request $request)
     {
+        abort_unless(AssetAccess::allows($request->user(), AssetAccess::ADD), 403);
         $code = AssetTagGenerator::codeForBranch((string) $request->query('branch'));
         $count = min(50, max(1, (int) $request->query('count', 1)));
         $tags = $code ? app(AssetTagGenerator::class)->nextMany($code, $count) : [];
@@ -199,6 +256,7 @@ class AssetController extends Controller
 
         return Inertia::render('Admin/AssetStickers', [
             'assets' => Asset::select(['id', 'name', 'asset_tag', 'branch', 'department'])
+                ->visibleTo(Auth::user())
                 ->orderBy('asset_tag')
                 ->get(),
         ]);
@@ -212,6 +270,7 @@ class AssetController extends Controller
             'ids' => ['required', 'array', 'min:1'],
             'ids.*' => ['integer', 'distinct', 'exists:assets,id'],
         ]);
+        AssetAccess::assertVisibleIds(Auth::user(), $validated['ids']);
 
         $assets = Asset::select(['id', 'name', 'asset_tag', 'image_path', 'qr_code'])
             ->whereIn('id', $validated['ids'])
@@ -233,6 +292,7 @@ class AssetController extends Controller
     public function sticker(Request $request, Asset $asset, AssetStickerPdfService $pdfService)
     {
         abort_unless(AssetAccess::canPrintAssetStickers($request->user()), 403);
+        abort_unless(AssetAccess::canSeeAsset($request->user(), $asset), 403);
         abort_if(blank($asset->image_path), 404, 'This asset does not have an image linked yet.');
 
         $asset->public_image_url = $this->stickerQrUrl($asset);
@@ -247,7 +307,12 @@ class AssetController extends Controller
 
     public function store(Request $request)
     {
-        abort_unless(AssetAccess::canEnter($request->user()), 403);
+        $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::ADD));
+        $this->authorizeAsset(
+            $request,
+            AssetAccess::canUseBranch($request->user(), $request->input('branch')),
+            'You can only add assets in your own branch.'
+        );
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -409,6 +474,11 @@ class AssetController extends Controller
 
 public function update(Request $request, Asset $asset)
     {
+        $user = $request->user();
+        $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::EDIT) && AssetAccess::canSeeAsset($user, $asset));
+        if ($request->filled('branch')) {
+            $this->authorizeAsset($request, AssetAccess::canUseBranch($user, $request->input('branch')), 'You can only move assets within your own branch.');
+        }
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'asset_tag' => 'required|string|max:255|unique:assets,asset_tag,' . $asset->id,
@@ -483,23 +553,44 @@ public function update(Request $request, Asset $asset)
         return back()->with('success', 'Asset updated successfully.');
     }
 
-    public function archive(Asset $asset)
+    /** Archive, never delete. A photo of the broken asset is required every time. */
+    public function archive(Request $request, Asset $asset)
     {
-        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can archive assets.');
+        $user = $request->user();
+        $this->authorizeAsset(
+            $request,
+            AssetAccess::canDirectly($user, AssetAccess::ARCHIVE) && AssetAccess::canSeeAsset($user, $asset),
+            'You cannot archive this asset directly.'
+        );
+        $request->validate(
+            ['proof_photo' => AssetArchiver::PROOF_RULES],
+            ['proof_photo.required' => 'Add a photo of the asset before archiving it.']
+        );
 
-        DB::transaction(function () use ($asset) {
-            $asset = Asset::query()->lockForUpdate()->findOrFail($asset->id);
-            abort_if($asset->archived_at, 404);
+        $archiver = app(AssetArchiver::class);
+        $proofPath = $archiver->storeProof($request->file('proof_photo'));
+        try {
+            DB::transaction(function () use ($asset, $archiver, $proofPath, $request) {
+                $asset = Asset::query()->lockForUpdate()->findOrFail($asset->id);
+                abort_if($asset->archived_at, 404);
 
-            $this->storeArchiveSnapshot($asset);
-        });
+                $archiver->archive($asset, Auth::id(), $proofPath, AssetArchiver::REASON_ARCHIVED, $request->attributes->get('asset_change_requested_by'));
+            });
+        } catch (\Throwable $exception) {
+            Storage::disk('local')->delete($proofPath);
+            throw $exception;
+        }
 
         return back()->with('success', 'Asset moved to Archived Assets.');
     }
 
-    public function restore(ArchivedAsset $archivedAsset)
+    public function restore(Request $request, ArchivedAsset $archivedAsset)
     {
-        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can restore archived assets.');
+        $this->authorizeAsset(
+            $request,
+            AssetAccess::canDirectly($request->user(), AssetAccess::RESTORE),
+            'Only the IT Supervisor and the EVP can restore archived assets.'
+        );
 
         DB::transaction(function () use ($archivedAsset) {
             $archivedAsset = ArchivedAsset::query()->lockForUpdate()->findOrFail($archivedAsset->id);
@@ -517,7 +608,11 @@ public function update(Request $request, Asset $asset)
                 $attributes['updated_at'],
                 $attributes['accountability_snapshot'],
                 $attributes['photo_submissions_snapshot'],
-                $attributes['import_item_ids_snapshot']
+                $attributes['import_item_ids_snapshot'],
+                $attributes['archived_by'],
+                $attributes['archive_requested_by'],
+                $attributes['archive_reason'],
+                $attributes['archive_proof_path']
             );
 
             $asset = new Asset();
@@ -527,6 +622,15 @@ public function update(Request $request, Asset $asset)
             $this->restoreArchivedAssetRelationships($archivedAsset, $asset);
             $archivedAsset->delete();
         });
+
+        $requestedBy = $request->attributes->get('asset_change_requested_by');
+        AssetAudit::log(
+            'Restore',
+            "Restored archived asset {$archivedAsset->asset_tag} ({$archivedAsset->name})".($requestedBy ? " requested by user #{$requestedBy}" : '').'.'
+        );
+        if ($archivedAsset->archive_proof_path) {
+            Storage::disk('local')->delete($archivedAsset->archive_proof_path);
+        }
 
         return back()->with('success', 'Asset restored to the overview.');
     }
@@ -581,6 +685,11 @@ public function update(Request $request, Asset $asset)
 
     public function bulkTransfer(Request $request)
     {
+        $user = $request->user();
+        $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::ASSIGN));
+        if (!$this->isApprovalReplay($request)) {
+            AssetAccess::assertVisibleIds($user, (array) $request->input('ids', []));
+        }
         $data = $request->validate([
             'ids' => 'required|array',
             'ids.*' => 'exists:assets,id',
@@ -639,7 +748,11 @@ public function update(Request $request, Asset $asset)
 
     public function unassign(Request $request)
     {
+        $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::ASSIGN));
         $data = $request->validate(['ids' => ['required', 'array', 'min:1'], 'ids.*' => ['integer', 'exists:assets,id']]);
+        if (!$this->isApprovalReplay($request)) {
+            AssetAccess::assertVisibleIds($request->user(), $data['ids']);
+        }
         Asset::whereIn('id', $data['ids'])->update([
             'user_id' => null,
             'assigned_personnel' => null,
@@ -652,6 +765,8 @@ public function update(Request $request, Asset $asset)
 
     public function syncAccountability(Request $request, Asset $asset)
     {
+        $user = $request->user();
+        $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::ASSIGN) && AssetAccess::canSeeAsset($user, $asset));
         $data = $request->validate([
             'type' => ['required', 'in:personal,shared'],
             'user_ids' => ['array'],
@@ -693,6 +808,7 @@ public function update(Request $request, Asset $asset)
 
     public function importSpreadsheet(Request $request)
     {
+        $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::IMPORT));
         $request->validate([
             'file' => ['required', 'file', 'mimes:csv,txt,xlsx,xls', 'max:20480'],
             'fallback_branch' => ['nullable', 'string', 'max:255'],
@@ -945,27 +1061,48 @@ public function update(Request $request, Asset $asset)
         return strtotime((string) $value) ? date('Y-m-d', strtotime((string) $value)) : null;
     }
 
+    /** Archives several assets; each one needs its own photo (proof_photos[<asset id>]). */
     public function bulkArchive(Request $request)
     {
-        abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can archive assets.');
+        $user = $request->user();
+        $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::ARCHIVE), 'You cannot archive assets directly.');
 
-        $data = $request->validate([
-            'ids' => ['required', 'array', 'min:1'],
-            'ids.*' => ['integer', 'distinct', 'exists:assets,id'],
-        ]);
+        $ids = collect((array) $request->input('ids', []))->map(fn ($id) => (int) $id)->all();
+        $data = $request->validate(
+            [
+                'ids' => ['required', 'array', 'min:1'],
+                'ids.*' => ['integer', 'distinct', 'exists:assets,id'],
+                'proof_photos' => ['required', 'array'],
+            ] + collect($ids)->mapWithKeys(fn ($id) => ['proof_photos.'.$id => AssetArchiver::PROOF_RULES])->all(),
+            ['proof_photos.*.required' => 'Add a photo of every asset before archiving.', 'proof_photos.required' => 'Add a photo of every asset before archiving.']
+        );
+        if (!$this->isApprovalReplay($request)) {
+            AssetAccess::assertVisibleIds($user, $data['ids']);
+        }
 
-        $count = DB::transaction(function () use ($data) {
-            $assets = Asset::active()
-                ->whereIn('id', $data['ids'])
-                ->lockForUpdate()
-                ->get();
+        $archiver = app(AssetArchiver::class);
+        $proofPaths = [];
+        foreach ($data['ids'] as $id) {
+            $proofPaths[(int) $id] = $archiver->storeProof($request->file('proof_photos.'.(int) $id));
+        }
 
-            foreach ($assets as $asset) {
-                $this->storeArchiveSnapshot($asset);
-            }
+        try {
+            $count = DB::transaction(function () use ($data, $archiver, $proofPaths, $request) {
+                $assets = Asset::active()
+                    ->whereIn('id', $data['ids'])
+                    ->lockForUpdate()
+                    ->get();
 
-            return $assets->count();
-        });
+                foreach ($assets as $asset) {
+                    $archiver->archive($asset, Auth::id(), $proofPaths[(int) $asset->id] ?? null, AssetArchiver::REASON_ARCHIVED, $request->attributes->get('asset_change_requested_by'));
+                }
+
+                return $assets->count();
+            });
+        } catch (\Throwable $exception) {
+            Storage::disk('local')->delete(array_values($proofPaths));
+            throw $exception;
+        }
 
         try {
             SystemLog::create([
@@ -1008,42 +1145,9 @@ public function update(Request $request, Asset $asset)
         return $appUrl.route('assets.qr', ['code' => $asset->qr_code], false);
     }
 
-    private function storeArchiveSnapshot(Asset $asset): ArchivedAsset
-    {
-        $archivedAt = now();
-        $attributes = $asset->getAttributes();
-        unset($attributes['id']);
-
-        $attributes['source_asset_id'] = $asset->id;
-        $attributes['archived_at'] = $archivedAt;
-        $attributes['accountability_snapshot'] = DB::table('asset_user')
-            ->where('asset_id', $asset->id)
-            ->get()
-            ->map(fn ($row) => (array) $row)
-            ->all();
-        $attributes['photo_submissions_snapshot'] = DB::table('asset_photo_submissions')
-            ->where('asset_id', $asset->id)
-            ->get()
-            ->map(fn ($row) => (array) $row)
-            ->all();
-        $attributes['import_item_ids_snapshot'] = DB::table('asset_import_items')
-            ->where('asset_id', $asset->id)
-            ->pluck('id')
-            ->all();
-        $archivedAsset = ArchivedAsset::create($attributes);
-
-        DB::table('asset_user')->where('asset_id', $asset->id)->delete();
-        DB::table('asset_photo_submissions')->where('asset_id', $asset->id)->delete();
-        DB::table('asset_import_items')
-            ->where('asset_id', $asset->id)
-            ->update(['asset_id' => null]);
-        $asset->delete();
-
-        return $archivedAsset;
-    }
-
     public function import(Request $request)
     {
+        $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::IMPORT));
         $request->validate([
             'file' => 'required|file',
         ]);
@@ -1182,8 +1286,11 @@ public function update(Request $request, Asset $asset)
     }
 
     // 🟢 FIXED: Export function rewritten to avoid closure scope issues, match React headers, and fix Excel '#' dates
-    public function export(Request $request) 
+    public function export(Request $request)
     {
+        $user = $request->user();
+        abort_unless(AssetAccess::allows($user, AssetAccess::EXPORT), 403);
+
         try {
             SystemLog::create([
                 'user_id' => Auth::id(),
@@ -1197,7 +1304,7 @@ public function update(Request $request, Asset $asset)
             Log::info("Asset records exported by User " . Auth::id());
         }
 
-        $assets = Asset::with(['user', 'supplier', 'photoSubmissions'])->latest()->get();
+        $assets = Asset::visibleTo($user)->with(['user', 'supplier', 'photoSubmissions'])->latest()->get();
         $fileName = "assets_records_export_" . date('Y-m-d') . ".csv";
 
         $headers = [
@@ -1311,8 +1418,18 @@ public function update(Request $request, Asset $asset)
 
     public function pdf(Request $request)
     {
+        $user = $request->user();
         $ids = collect($request->input('ids', []))->map(fn ($id) => (int) $id)->filter()->unique()->values();
         abort_if($ids->isEmpty(), 422, 'No assets were selected for the PDF.');
+        // Assets in the user's list scope, or assets the user is accountable for (My Assets).
+        $ownIds = Asset::whereIn('id', $ids)
+            ->where(fn ($query) => $query->where('user_id', $user->id)
+                ->orWhereHas('accountableUsers', fn ($people) => $people->where('users.id', $user->id)))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $allowedIds = array_unique(array_merge($ownIds, AssetAccess::visibleIds($user, $ids)));
+        abort_if(count($allowedIds) !== $ids->count(), 403, 'One or more selected assets are outside your branch or team.');
 
         $assets = Asset::with(['user.department', 'user.branches', 'accountableUsers.department', 'accountableUsers.branches'])
             ->whereIn('id', $ids)
@@ -1414,69 +1531,6 @@ public function update(Request $request, Asset $asset)
         }
 
         return Excel::download(new AssetTemplateExport, 'asset_import_template.xlsx');
-    }
-
-    /**
-     * Handle photo submission from the Asset Entry page
-     * Delegates to AssetPhotoController logic for consistency
-     */
-    public function submitPhoto(Request $request)
-    {
-        abort_unless(AssetAccess::canEnter($request->user()), 403);
-
-        $data = $request->validate([
-            'asset_id' => ['required', 'exists:assets,id'],
-            'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
-        ]);
-
-        $photo = $request->file('photo');
-        $path = 'asset-photos/pending/' . Str::uuid() . '.jpg';
-        Storage::disk('local')->put($path, $this->compressedJpeg($photo));
-        AssetPhotoSubmission::create(['asset_id' => $data['asset_id'], 'submitted_by' => $request->user()->id, 'temporary_path' => $path]);
-
-        return back()->with('success', 'Photo submitted for IT review.');
-    }
-
-    /**
-     * Show/preview a photo submission
-     */
-    public function showPhoto(Request $request, AssetPhotoSubmission $submission)
-    {
-        $user = $request->user();
-        abort_unless(AssetAccess::canViewPhotoReview($user) || (AssetAccess::canEnter($user) && $submission->submitted_by === $user->id), 403);
-        abort_unless(Storage::disk('local')->exists($submission->temporary_path), 404);
-        return response()->file(Storage::disk('local')->path($submission->temporary_path));
-    }
-
-    /**
-     * Download the original import file for a batch
-     */
-    public function downloadImportBatch(Request $request, AssetImportBatch $batch)
-    {
-        abort_unless(AssetAccess::canViewOverview($request->user()), 403);
-
-        if (!Storage::disk('local')->exists($batch->stored_path)) {
-            abort(404, 'Import file not found.');
-        }
-
-        return Storage::disk('local')->download($batch->stored_path, $batch->original_filename);
-    }
-
-    /**
-     * Delete an import batch and optionally its records
-     */
-    public function deleteImportBatch(Request $request, AssetImportBatch $batch)
-    {
-        abort_unless(AssetAccess::canViewOverview($request->user()), 403);
-
-        if (Storage::disk('local')->exists($batch->stored_path)) {
-            Storage::disk('local')->delete($batch->stored_path);
-        }
-
-        $batch->items()->delete();
-        $batch->delete();
-
-        return back()->with('success', 'Import batch deleted.');
     }
 
     private function stageAssetPhoto(Request $request, ?int $assetId, string $type, array $assetData, ?\Illuminate\Http\UploadedFile $file = null): void

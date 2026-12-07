@@ -7,10 +7,11 @@ import AssetRegisterForm from '@/Pages/Admin/AssetRegisterForm';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import { getAssetLinks } from '@/Config/navigation';
 
-export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], rejectedPhotoSubmissions = [], canEnterAssets = false, canAddAssetRecords = false }) {
+export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], rejectedPhotoSubmissions = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
-    const assetPerms = auth?.user?.asset_permissions || {};
+    // Tier flags from App\Support\AssetAccess; the server checks every action again.
+    const access = auth?.user?.asset_access || {};
     const branchOptions = useMemo(() => {
         const branchNames = (Array.isArray(branches) ? branches : [])
             .map(branch => typeof branch === 'object' ? branch?.name : branch)
@@ -18,8 +19,9 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
         const assetBranchNames = assets.map(asset => asset.branch).filter(Boolean);
         return [...new Set([...branchNames, ...assetBranchNames])];
     }, [branches, assets]);
-    const canAdd = canAddAssetRecords || assetPerms.canAddAssetRecords || false;
-    const canEnter = canEnterAssets || assetPerms.canViewAssetManagement || false;
+    const canAdd = canAddAssetRecords || !!access.canAdd;
+    const canEnter = canEnterAssets || !!access.canOpenEntry;
+    const canPhoto = canSubmitPhotos || !!access.canSubmitPhotos;
 
     // Form for photo submission
     const [search, setSearch] = useState('');
@@ -105,7 +107,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
             )}
 
             {/* Photo Capture Section */}
-            <section className="rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm">
+            {canPhoto && <section className="rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm">
                 <form onSubmit={submit} className="space-y-5">
                     <div>
                         <h1 className="text-lg font-black text-gray-900">Submit an asset photo</h1>
@@ -168,7 +170,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
 
                     <PrimaryButton disabled={form.processing || !form.data.asset_id || !form.data.photo}>{form.processing ? 'Submitting…' : 'Submit for review'}</PrimaryButton>
                 </form>
-            </section>
+            </section>}
 
             {/* Rejected Photo History */}
             <section className="rounded-2xl border border-red-100 bg-white p-6 shadow-sm">

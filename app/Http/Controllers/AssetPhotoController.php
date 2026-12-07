@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Asset;
+use App\Models\AssetApprovalHandoff;
 use App\Models\AssetPhotoSubmission;
+use App\Support\AssetAudit;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Services\ImageOptimizer;
@@ -21,7 +23,7 @@ class AssetPhotoController extends Controller
 {
     public function capture(Request $request)
     {
-        abort_unless(AssetAccess::canEnter($request->user()), 403);
+        abort_unless(AssetAccess::allows($request->user(), AssetAccess::SUBMIT_PHOTOS), 403);
 
         return redirect()->route('admin.assets.entry', $request->only('asset_id'));
     }
@@ -29,18 +31,20 @@ class AssetPhotoController extends Controller
     public function index(Request $request)
     {
         $user = $request->user();
-        abort_unless(AssetAccess::canViewPhotoReview($user), 403);
+        abort_unless(AssetAccess::canViewAssetApprovals($user), 403);
 
         return redirect()->route('admin.assets.approvals.index', ['tab' => 'photos']);
     }
 
     public function submit(Request $request)
     {
-        abort_unless(AssetAccess::canEnter($request->user()), 403);
+        $user = $request->user();
+        abort_unless(AssetAccess::allows($user, AssetAccess::SUBMIT_PHOTOS), 403);
         $data = $request->validate([
             'asset_id' => ['required', 'exists:assets,id'],
             'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
         ]);
+        abort_unless(AssetAccess::canSeeAsset($user, Asset::findOrFail($data['asset_id'])), 403, 'This asset is outside your branch.');
 
         $photo = $request->file('photo');
         if (AssetPhotoSubmission::where('asset_id', $data['asset_id'])->where('status', 'pending')->exists()) {
@@ -56,20 +60,19 @@ class AssetPhotoController extends Controller
     public function decide(Request $request, AssetPhotoSubmission $submission)
     {
         $user = $request->user();
-        abort_unless(AssetAccess::canReviewPhotos($user), 403);
+        abort_unless(AssetAccess::canDecide($user, $submission), 403, 'Only the IT Supervisor, the EVP, or someone this photo was handed to can review it.');
 
         $data = $request->validate([
             'decision' => ['required', 'in:approved,rejected'],
             'reason' => ['required_if:decision,rejected', 'nullable', 'string', 'max:1000'],
         ]);
         abort_if($submission->status !== 'pending', 422, 'Only pending photos can be reviewed.');
-        $delegation = AssetAccess::isItSupervisor($user) || AssetAccess::isFullManager($user)
-            ? null
-            : AssetAccess::activeAssetDelegation($user);
-        $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, $delegation?->supervisor_id);
+        $onBehalfOf = AssetAccess::decidingOnBehalfOf($user, $submission);
+        $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, $onBehalfOf);
         if ($error) {
             return back()->withErrors(['photo' => $error]);
         }
+        $this->closeHandoffs($submission, $data['decision']);
 
         return back()->with('success', $data['decision'] === 'approved'
             ? (config('services.onedrive.enabled') ? 'Photo approved and uploaded to OneDrive.' : 'Photo approved and saved locally.')
@@ -79,7 +82,7 @@ class AssetPhotoController extends Controller
     public function bulkDecide(Request $request)
     {
         $user = $request->user();
-        abort_unless(AssetAccess::canReviewPhotos($user), 403);
+        abort_unless(AssetAccess::canReviewSomething($user), 403);
 
         $data = $request->validate([
             'ids' => ['required', 'array', 'min:1'],
@@ -90,15 +93,18 @@ class AssetPhotoController extends Controller
 
         $processed = 0;
         $failed = [];
-        $delegation = AssetAccess::isItSupervisor($user) || AssetAccess::isFullManager($user)
-            ? null
-            : AssetAccess::activeAssetDelegation($user);
         $submissions = AssetPhotoSubmission::whereIn('id', $data['ids'])->where('status', 'pending')->get();
         foreach ($submissions as $submission) {
-            $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, $delegation?->supervisor_id);
+            $label = $submission->asset?->asset_tag ?? $submission->asset_data['asset_tag'] ?? 'Submission '.$submission->id;
+            if (!AssetAccess::canDecide($user, $submission)) {
+                $failed[] = $label.': not handed to you';
+                continue;
+            }
+            $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, AssetAccess::decidingOnBehalfOf($user, $submission));
             if ($error) {
-                $failed[] = ($submission->asset?->asset_tag ?? $submission->asset_data['asset_tag'] ?? 'Submission '.$submission->id).': '.$error;
+                $failed[] = $label.': '.$error;
             } else {
+                $this->closeHandoffs($submission, $data['decision']);
                 $processed++;
             }
         }
@@ -303,10 +309,31 @@ class AssetPhotoController extends Controller
         return ImageOptimizer::compressToJpeg($file);
     }
 
+    /** A decided photo's handoffs are done; log the decision. */
+    private function closeHandoffs(AssetPhotoSubmission $submission, string $decision): void
+    {
+        AssetApprovalHandoff::query()
+            ->where('asset_photo_submission_id', $submission->id)
+            ->where('status', AssetApprovalHandoff::ACTIVE)
+            ->update(['status' => AssetApprovalHandoff::COMPLETED]);
+
+        $tag = $submission->asset?->asset_tag ?? data_get($submission->asset_data, 'asset_tag') ?? 'new asset';
+        AssetAudit::log(
+            $decision === 'approved' ? 'Approve' : 'Reject',
+            ucfirst($decision)." asset photo submission #{$submission->id} ({$tag}) from user #{$submission->submitted_by}.",
+            $decision === 'approved' ? 'success' : 'warning'
+        );
+    }
+
     public function preview(Request $request, AssetPhotoSubmission $submission)
     {
         $user = $request->user();
-        abort_unless(AssetAccess::canViewPhotoReview($user) || (AssetAccess::canEnter($user) && $submission->submitted_by === $user->id), 403);
+        abort_unless(
+            AssetAccess::canDecide($user, $submission)
+                || AssetAccess::seesEverything($user)
+                || (int) $submission->submitted_by === (int) $user->id,
+            403
+        );
         abort_unless($submission->status === 'pending' && filled($submission->temporary_path), 404);
         abort_unless(Storage::disk('local')->exists($submission->temporary_path), 404);
 
@@ -315,7 +342,10 @@ class AssetPhotoController extends Controller
 
     public function showApproved(Request $request, Asset $asset)
     {
-        abort_unless(AssetAccess::canViewOverview($request->user()), 403);
+        $user = $request->user();
+        $isAccountable = (int) $asset->user_id === (int) $user->id
+            || $asset->accountableUsers()->where('users.id', $user->id)->exists();
+        abort_unless($isAccountable || AssetAccess::canSeeAsset($user, $asset), 403);
         $submission = $asset->photoSubmissions()
             ->where('status', 'approved')
             ->whereNotNull('onedrive_item_id')

@@ -1,0 +1,87 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\ArchivedAsset;
+use App\Models\Asset;
+use App\Support\AssetAudit;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+
+/**
+ * Archive, never delete: moves an asset into archived_assets with its accountability, photo history
+ * and import links, so its tag stays reserved and it can be restored later.
+ */
+class AssetArchiver
+{
+    public const REASON_ARCHIVED = 'archived';
+    public const REASON_IMPORT_REVERSAL = 'import_reversal';
+
+    public const PROOF_RULES = ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'];
+
+    /** Stores the broken-asset photo privately and returns its path. */
+    public function storeProof(UploadedFile $photo): string
+    {
+        $path = 'asset-archive-proofs/'.Str::uuid().'.jpg';
+        if (!Storage::disk('local')->put($path, ImageOptimizer::compressToJpeg($photo))) {
+            throw new \RuntimeException('The archive photo could not be stored.');
+        }
+
+        return $path;
+    }
+
+    /** Call inside a transaction, with the asset row locked. */
+    public function archive(
+        Asset $asset,
+        ?int $archivedBy,
+        ?string $proofPath,
+        string $reason = self::REASON_ARCHIVED,
+        ?int $requestedBy = null,
+    ): ArchivedAsset {
+        $attributes = $asset->getAttributes();
+        unset($attributes['id']);
+
+        $attributes['source_asset_id'] = $asset->id;
+        $attributes['archived_at'] = now();
+        $attributes['archived_by'] = $archivedBy;
+        $attributes['archive_requested_by'] = $requestedBy;
+        $attributes['archive_reason'] = $reason;
+        $attributes['archive_proof_path'] = $proofPath;
+        $attributes['accountability_snapshot'] = DB::table('asset_user')
+            ->where('asset_id', $asset->id)
+            ->get()
+            ->map(fn ($row) => (array) $row)
+            ->all();
+        $attributes['photo_submissions_snapshot'] = DB::table('asset_photo_submissions')
+            ->where('asset_id', $asset->id)
+            ->get()
+            ->map(fn ($row) => (array) $row)
+            ->all();
+        $attributes['import_item_ids_snapshot'] = DB::table('asset_import_items')
+            ->where('asset_id', $asset->id)
+            ->pluck('id')
+            ->all();
+        $archivedAsset = ArchivedAsset::create($attributes);
+
+        DB::table('asset_user')->where('asset_id', $asset->id)->delete();
+        DB::table('asset_photo_submissions')->where('asset_id', $asset->id)->delete();
+        DB::table('asset_import_items')
+            ->where('asset_id', $asset->id)
+            ->update(['asset_id' => null]);
+        // Removes only the active row; the full record now lives in archived_assets. Quietly, so the
+        // audit log says "Archive" (below) instead of a misleading "Deleted asset".
+        $asset->deleteQuietly();
+
+        $by = $requestedBy && $requestedBy !== $archivedBy ? " (requested by user #{$requestedBy})" : '';
+        AssetAudit::log(
+            'Archive',
+            "Archived asset {$asset->asset_tag} ({$asset->name})".($reason === self::REASON_IMPORT_REVERSAL ? ' by reversing its import' : '').$by.'.',
+            'warning',
+            $archivedBy
+        );
+
+        return $archivedAsset;
+    }
+}

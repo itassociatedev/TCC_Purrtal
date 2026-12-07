@@ -29,4 +29,33 @@ class ArchivedAsset extends Model
     {
         return $this->belongsTo(Supplier::class, 'supplier_id');
     }
+
+    public function archiver()
+    {
+        return $this->belongsTo(User::class, 'archived_by');
+    }
+
+    public function archiveRequester()
+    {
+        return $this->belongsTo(User::class, 'archive_requested_by');
+    }
+
+    public function creator()
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /** Archived assets the user may see: everything for executives and the IT Supervisor, else their branch scope. */
+    public function scopeVisibleTo($query, $user)
+    {
+        if (\App\Support\AssetAccess::seesEverything($user)) {
+            return $query;
+        }
+
+        return $query->where(function ($inner) use ($user) {
+            $inner->where('archived_by', $user?->id)
+                ->orWhere('archive_requested_by', $user?->id)
+                ->orWhere('created_by', $user?->id);
+        });
+    }
 }

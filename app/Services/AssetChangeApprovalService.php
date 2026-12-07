@@ -33,6 +33,7 @@ class AssetChangeApprovalService
         'admin.assets.import' => 'Import asset CSV',
         'admin.assets.import-workbook' => 'Import asset workbook',
         'admin.assets.import-batches.reverse' => 'Reverse saved import',
+        'admin.assets.archived.restore' => 'Restore archived asset',
     ];
 
     public function submit(Request $request, string $action, ?int $targetId = null): AssetChangeRequest
@@ -89,6 +90,8 @@ class AssetChangeApprovalService
         $request->setLaravelSession($session);
         $request->setUserResolver(fn () => $reviewer);
         $request->attributes->set('asset_change_approval_bypass', true);
+        // Lets the replayed action credit the requester (created_by, archive_requested_by).
+        $request->attributes->set('asset_change_requested_by', $change->requested_by);
 
         $application = app();
         $originalRequest = $application->make('request');
@@ -132,7 +135,7 @@ class AssetChangeApprovalService
     private function summary(string $action, ?int $targetId, array $payload, Request $request): string
     {
         $label = self::ACTION_LABELS[$action];
-        $asset = $targetId && str_starts_with($action, 'admin.assets.') && !str_contains($action, 'import-batches')
+        $asset = $targetId && str_starts_with($action, 'admin.assets.') && !str_contains($action, 'import-batches') && !str_contains($action, 'archived')
             ? Asset::find($targetId)
             : null;
 
@@ -141,6 +144,11 @@ class AssetChangeApprovalService
         }
         if ($action === 'admin.assets.store') {
             return $label.': '.($payload['name'] ?? 'Unnamed asset').' · '.($payload['branch'] ?? 'No branch');
+        }
+        if ($action === 'admin.assets.archived.restore') {
+            $archived = $targetId ? \App\Models\ArchivedAsset::find($targetId) : null;
+
+            return $label.': '.($archived ? $archived->asset_tag.' — '.$archived->name : 'Unknown asset');
         }
         if ($action === 'admin.assets.import-batches.reverse') {
             $batch = $targetId ? AssetImportBatch::find($targetId) : null;
@@ -218,7 +226,7 @@ class AssetChangeApprovalService
         $response = match ($change->action) {
             'admin.assets.store' => $assets->store($request),
             'admin.assets.update' => $assets->update($request, $targetAsset),
-            'admin.assets.archive' => $assets->archive($targetAsset),
+            'admin.assets.archive' => $assets->archive($request, $targetAsset),
             'admin.assets.bulk-transfer' => $assets->bulkTransfer($request),
             'admin.assets.bulk-archive' => $assets->bulkArchive($request),
             'admin.assets.unassign' => $assets->unassign($request),
@@ -229,6 +237,7 @@ class AssetChangeApprovalService
                 $request,
                 AssetImportBatch::findOrFail($change->target_id)
             ),
+            'admin.assets.archived.restore' => $assets->restore($request, \App\Models\ArchivedAsset::findOrFail($change->target_id)),
             default => throw new UnexpectedValueException('The approval request contains an unsupported asset action.'),
         };
 

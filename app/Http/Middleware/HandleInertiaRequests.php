@@ -112,6 +112,8 @@ class HandleInertiaRequests extends Middleware
                     'acl_permissions' => $this->getAclPermissionLevels($user),
                     'has_admin_acl_access' => $this->userHasAdminModuleAccess($user),
                     'asset_permissions' => $this->getAssetPermissions($user),
+                // Asset Management tier and capability flags; the server checks every action again.
+                'asset_access' => \App\Support\AssetAccess::capabilities($user),
                 ] : null,
 
                 // FIX: Only attempt to fetch notifications if $user is NOT null!

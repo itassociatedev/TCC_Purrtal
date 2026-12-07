@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetApprovalDelegation;
+use App\Models\AssetApprovalHandoff;
+use App\Support\AssetAudit;
 use App\Models\AssetChangeRequest;
 use App\Models\AssetPhotoSubmission;
 use App\Models\User;
@@ -100,24 +102,34 @@ class AssetApprovalController extends Controller
                 ];
             });
         };
+        // Full queue for the IT Supervisor, the EVP and date-range delegates; handed-off tasks only for
+        // other delegates; nothing to decide for everyone else (they follow their own requests).
+        $fullQueue = AssetAccess::canApprove($user) || AssetAccess::activeAssetDelegation($user) !== null;
+        $handedChangeIds = $this->handedOffIds($user, 'asset_change_request_id');
+        $handedPhotoIds = $this->handedOffIds($user, 'asset_photo_submission_id');
+
         $requestQuery = AssetChangeRequest::with(['requester:id,name', 'reviewer:id,name', 'approvedFor:id,name']);
-        $requests = $formatRequestPage((clone $requestQuery)
-            ->where('status', 'pending')
-            ->latest()
-            ->paginate(25, ['*'], 'requests_page'));
+        $pendingQuery = (clone $requestQuery)->where('status', 'pending');
+        if (!$fullQueue) {
+            $pendingQuery->whereIn('id', $handedChangeIds ?: [0]);
+        }
+        $requests = $formatRequestPage($pendingQuery->latest()->paginate(25, ['*'], 'requests_page'));
         $myRequests = $formatRequestPage((clone $requestQuery)
             ->where('requested_by', $user->id)
             ->latest()
             ->paginate(25, ['*'], 'my_requests_page'));
-        $history = $formatRequestPage((clone $requestQuery)
-            ->whereIn('status', ['approved', 'rejected'])
-            ->latest('reviewed_at')
-            ->paginate(25, ['*'], 'history_page'));
+        $historyQuery = (clone $requestQuery)->whereIn('status', ['approved', 'rejected']);
+        if (!AssetAccess::seesEverything($user)) {
+            $historyQuery->where(fn ($query) => $query->where('requested_by', $user->id)->orWhere('reviewed_by', $user->id));
+        }
+        $history = $formatRequestPage($historyQuery->latest('reviewed_at')->paginate(25, ['*'], 'history_page'));
 
-        $pendingSubmissions = AssetPhotoSubmission::with(['asset:id,name,asset_tag,branch,department,category', 'submitter:id,name'])
-            ->where('status', 'pending')
-            ->latest()
-            ->paginate(25);
+        $pendingPhotoQuery = AssetPhotoSubmission::with(['asset:id,name,asset_tag,branch,department,category', 'submitter:id,name'])
+            ->where('status', 'pending');
+        if (!$fullQueue) {
+            $pendingPhotoQuery->where(fn ($query) => $query->whereIn('id', $handedPhotoIds ?: [0])->orWhere('submitted_by', $user->id));
+        }
+        $pendingSubmissions = $pendingPhotoQuery->latest()->paginate(25);
         $this->attachDraftAssetData($pendingSubmissions);
 
         $rejectedPhotoQuery = AssetPhotoSubmission::with([
@@ -126,11 +138,22 @@ class AssetApprovalController extends Controller
             'reviewer:id,name',
             'reviewedOnBehalfOf:id,name',
         ])->where('status', 'rejected');
-        if (!AssetAccess::isItIntern($user) && !AssetAccess::isFullManager($user)) {
+        if (!AssetAccess::seesEverything($user) && !AssetAccess::isItStaff($user)) {
             $rejectedPhotoQuery->where('submitted_by', $user->id);
         }
         $rejectedSubmissions = $rejectedPhotoQuery->latest()->paginate(25, ['*'], 'rejected_photos_page');
         $this->attachDraftAssetData($rejectedSubmissions);
+
+        // Active per-task handoffs, so the supervisor sees who holds each task and can take it back.
+        $activeHandoffs = AssetApprovalHandoff::with('toUser:id,name')
+            ->where('status', AssetApprovalHandoff::ACTIVE)
+            ->get();
+        $handoffFor = fn (string $column) => $activeHandoffs
+            ->filter(fn (AssetApprovalHandoff $handoff) => $handoff->{$column})
+            ->mapWithKeys(fn (AssetApprovalHandoff $handoff) => [$handoff->{$column} => [
+                'id' => $handoff->id,
+                'to' => $handoff->toUser?->only(['id', 'name']),
+            ]]);
 
         $delegations = AssetApprovalDelegation::with('associate:id,name,position_id')
             ->where('supervisor_id', $user->id)
@@ -146,7 +169,7 @@ class AssetApprovalController extends Controller
 
         $associates = AssetAccess::canManageAssetDelegations($user)
             ? User::with(['department', 'position', 'role'])->orderBy('name')->get()
-                ->filter(fn (User $candidate) => AssetAccess::isItAssociate($candidate) || AssetAccess::isItIntern($candidate))
+                ->filter(fn (User $candidate) => AssetAccess::canReceiveHandoff($candidate))
                 ->map(fn (User $candidate) => [
                     'id' => $candidate->id,
                     'name' => $candidate->name,
@@ -160,12 +183,15 @@ class AssetApprovalController extends Controller
             'history' => $history,
             'pendingSubmissions' => $pendingSubmissions,
             'rejectedSubmissions' => $rejectedSubmissions,
-            'pendingCount' => AssetPhotoSubmission::where('status', 'pending')->count(),
-            'canDecidePhotos' => AssetAccess::canReviewPhotos($user),
+            'pendingCount' => $pendingSubmissions->total(),
+            'canDecidePhotos' => AssetAccess::canReviewSomething($user),
             'delegations' => $delegations,
             'associates' => $associates,
-            'canApprove' => AssetAccess::canReviewAssetActions($user),
+            'canApprove' => AssetAccess::canReviewSomething($user),
             'canManageDelegations' => AssetAccess::canManageAssetDelegations($user),
+            'canHandOff' => AssetAccess::canManageAssetDelegations($user),
+            'changeHandoffs' => AssetAccess::canManageAssetDelegations($user) ? $handoffFor('asset_change_request_id') : [],
+            'photoHandoffs' => AssetAccess::canManageAssetDelegations($user) ? $handoffFor('asset_photo_submission_id') : [],
             'initialTab' => $request->query('tab') === 'photos' ? 'photos' : 'changes',
             'initialRequestView' => in_array($request->query('view'), ['mine', 'history'], true)
                 ? $request->query('view')
@@ -183,9 +209,26 @@ class AssetApprovalController extends Controller
         });
     }
 
+    private function handedOffIds($user, string $column): array
+    {
+        if (!AssetAccess::isItStaff($user)) {
+            return [];
+        }
+
+        return AssetApprovalHandoff::query()
+            ->where('to_user_id', $user->id)
+            ->where('status', AssetApprovalHandoff::ACTIVE)
+            ->whereNotNull($column)
+            ->pluck($column)
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
     public function downloadFile(Request $request, AssetChangeRequest $change, int $file)
     {
-        abort_unless(AssetAccess::canViewAssetApprovals($request->user()), 403);
+        $user = $request->user();
+        // The approver sees the attachments (e.g. the archive photo); so does the requester.
+        abort_unless(AssetAccess::canDecide($user, $change) || (int) $change->requested_by === (int) $user->id, 403);
         abort_if($change->status !== 'pending', 404);
 
         $metadata = array_values($change->files ?? [])[$file] ?? null;
@@ -198,17 +241,14 @@ class AssetApprovalController extends Controller
     public function approve(Request $request, AssetChangeRequest $change, AssetChangeApprovalService $service)
     {
         $actor = $request->user();
-        abort_unless(AssetAccess::canReviewAssetActions($actor), 403);
+        abort_unless(AssetAccess::canDecide($actor, $change), 403, 'Only the IT Supervisor, the EVP, or someone this task was handed to can approve it.');
         abort_if($change->status !== 'pending', 422, 'Only pending asset changes can be approved.');
 
-        $delegation = AssetAccess::isItSupervisor($actor) || AssetAccess::isFullManager($actor)
-            ? null
-            : AssetAccess::activeAssetDelegation($actor);
-        abort_unless(AssetAccess::isItSupervisor($actor) || AssetAccess::isFullManager($actor) || $delegation, 403);
+        $onBehalfOf = AssetAccess::decidingOnBehalfOf($actor, $change);
 
         $data = $request->validate(['note' => ['nullable', 'string', 'max:1000']]);
         try {
-            DB::transaction(function () use ($change, $actor, $delegation, $data, $service) {
+            DB::transaction(function () use ($change, $actor, $onBehalfOf, $data, $service) {
                 $lockedChange = AssetChangeRequest::query()->lockForUpdate()->findOrFail($change->id);
                 abort_if($lockedChange->status !== 'pending', 422, 'Only pending asset changes can be approved.');
 
@@ -216,7 +256,7 @@ class AssetApprovalController extends Controller
                 $lockedChange->update([
                     'status' => 'approved',
                     'reviewed_by' => $actor->id,
-                    'approved_for_id' => $delegation?->supervisor_id,
+                    'approved_for_id' => $onBehalfOf,
                     'reviewed_at' => now(),
                     'review_note' => $data['note'] ?? null,
                     'failure_message' => null,
@@ -231,6 +271,8 @@ class AssetApprovalController extends Controller
         }
 
         $service->cleanupAfterDecision($change->fresh());
+        $this->closeHandoffs($change);
+        AssetAudit::log('Approve', "Approved asset request #{$change->id} from user #{$change->requested_by}: {$change->summary}".($onBehalfOf ? " (on behalf of user #{$onBehalfOf})" : '').'.');
 
         return back()->with('success', 'Asset change approved and applied.');
     }
@@ -238,22 +280,19 @@ class AssetApprovalController extends Controller
     public function reject(Request $request, AssetChangeRequest $change, AssetChangeApprovalService $service)
     {
         $actor = $request->user();
-        abort_unless(AssetAccess::canReviewAssetActions($actor), 403);
+        abort_unless(AssetAccess::canDecide($actor, $change), 403, 'Only the IT Supervisor, the EVP, or someone this task was handed to can reject it.');
         abort_if($change->status !== 'pending', 422, 'Only pending asset changes can be rejected.');
 
-        $delegation = AssetAccess::isItSupervisor($actor) || AssetAccess::isFullManager($actor)
-            ? null
-            : AssetAccess::activeAssetDelegation($actor);
-        abort_unless(AssetAccess::isItSupervisor($actor) || AssetAccess::isFullManager($actor) || $delegation, 403);
+        $onBehalfOf = AssetAccess::decidingOnBehalfOf($actor, $change);
 
         $data = $request->validate(['note' => ['required', 'string', 'max:1000']]);
-        DB::transaction(function () use ($change, $actor, $delegation, $data) {
+        DB::transaction(function () use ($change, $actor, $onBehalfOf, $data) {
             $lockedChange = AssetChangeRequest::query()->lockForUpdate()->findOrFail($change->id);
             abort_if($lockedChange->status !== 'pending', 422, 'Only pending asset changes can be rejected.');
             $lockedChange->update([
                 'status' => 'rejected',
                 'reviewed_by' => $actor->id,
-                'approved_for_id' => $delegation?->supervisor_id,
+                'approved_for_id' => $onBehalfOf,
                 'reviewed_at' => now(),
                 'review_note' => $data['note'] ?? null,
                 'failure_message' => null,
@@ -266,8 +305,73 @@ class AssetApprovalController extends Controller
             ));
         });
         $service->cleanupAfterDecision($change->fresh());
+        $this->closeHandoffs($change);
+        AssetAudit::log('Reject', "Rejected asset request #{$change->id} from user #{$change->requested_by}: {$change->summary}. Reason: {$data['note']}", 'warning');
 
         return back()->with('success', 'Asset change request rejected.');
+    }
+
+    /** Hand one pending request or photo to an IT Associate or Intern. Only the IT Supervisor. */
+    public function storeHandoff(Request $request)
+    {
+        $supervisor = $request->user();
+        abort_unless(AssetAccess::canManageAssetDelegations($supervisor), 403);
+
+        $data = $request->validate([
+            'type' => ['required', 'in:change,photo'],
+            'id' => ['required', 'integer'],
+            'to_user_id' => ['required', 'integer', 'exists:users,id'],
+        ]);
+        $delegate = User::with('position')->findOrFail($data['to_user_id']);
+        abort_unless(AssetAccess::canReceiveHandoff($delegate), 422, 'Tasks can only be handed to an IT Associate or IT Intern.');
+
+        $task = $data['type'] === 'change'
+            ? AssetChangeRequest::findOrFail($data['id'])
+            : AssetPhotoSubmission::findOrFail($data['id']);
+        abort_if($task->status !== 'pending', 422, 'Only pending tasks can be handed off.');
+        $column = $data['type'] === 'change' ? 'asset_change_request_id' : 'asset_photo_submission_id';
+
+        DB::transaction(function () use ($column, $task, $supervisor, $delegate) {
+            // One holder per task: handing it to someone else takes it back from the previous delegate.
+            AssetApprovalHandoff::query()
+                ->where($column, $task->id)
+                ->where('status', AssetApprovalHandoff::ACTIVE)
+                ->update(['status' => AssetApprovalHandoff::TAKEN_BACK, 'taken_back_at' => now()]);
+
+            AssetApprovalHandoff::create([
+                $column => $task->id,
+                'from_user_id' => $supervisor->id,
+                'to_user_id' => $delegate->id,
+                'status' => AssetApprovalHandoff::ACTIVE,
+            ]);
+        });
+
+        $label = $data['type'] === 'change' ? "asset request #{$task->id}" : "photo submission #{$task->id}";
+        AssetAudit::log('Handoff', "Handed {$label} to {$delegate->name} (user #{$delegate->id}).");
+
+        return back()->with('success', "Handed off to {$delegate->name}.");
+    }
+
+    public function takeBackHandoff(Request $request, AssetApprovalHandoff $handoff)
+    {
+        abort_unless(AssetAccess::canManageAssetDelegations($request->user()), 403);
+        abort_if($handoff->status !== AssetApprovalHandoff::ACTIVE, 422, 'This task is no longer handed off.');
+
+        $handoff->update(['status' => AssetApprovalHandoff::TAKEN_BACK, 'taken_back_at' => now()]);
+        $label = $handoff->asset_change_request_id
+            ? "asset request #{$handoff->asset_change_request_id}"
+            : "photo submission #{$handoff->asset_photo_submission_id}";
+        AssetAudit::log('Take back', "Took back {$label} from user #{$handoff->to_user_id}.");
+
+        return back()->with('success', 'Task taken back.');
+    }
+
+    private function closeHandoffs(AssetChangeRequest $change): void
+    {
+        AssetApprovalHandoff::query()
+            ->where('asset_change_request_id', $change->id)
+            ->where('status', AssetApprovalHandoff::ACTIVE)
+            ->update(['status' => AssetApprovalHandoff::COMPLETED]);
     }
 
     public function storeDelegation(Request $request)
@@ -282,7 +386,7 @@ class AssetApprovalController extends Controller
         ]);
         $associate = User::findOrFail($data['associate_id']);
         abort_unless(
-            AssetAccess::isItAssociate($associate) || AssetAccess::isItIntern($associate),
+            AssetAccess::canReceiveHandoff($associate),
             422,
             'Choose an IT Associate or IT Intern to delegate approvals to.'
         );
@@ -293,6 +397,7 @@ class AssetApprovalController extends Controller
             'starts_at' => $data['starts_at'],
             'ends_at' => $data['ends_at'],
         ]);
+        AssetAudit::log('Handoff', "Delegated all asset approvals to {$associate->name} (user #{$associate->id}) from {$data['starts_at']} to {$data['ends_at']}.");
 
         return back()->with('success', 'Temporary approval delegation created.');
     }
@@ -304,6 +409,7 @@ class AssetApprovalController extends Controller
 
         if (!$delegation->revoked_at) {
             $delegation->update(['revoked_at' => now()]);
+            AssetAudit::log('Take back', "Revoked the approval delegation to user #{$delegation->associate_id}.");
         }
 
         return back()->with('success', 'Approval delegation revoked.');

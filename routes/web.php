@@ -181,6 +181,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('/my-assets', [\App\Http\Controllers\Staff\MyAssetController::class, 'index'])->name('staff.assets.index');
     Route::get('/my-assets/accountability-pdf', [\App\Http\Controllers\Staff\MyAssetController::class, 'accountabilityPdf'])->name('staff.assets.accountability-pdf');
+    Route::get('/my-assets/export-excel', [\App\Http\Controllers\Staff\MyAssetController::class, 'exportExcel'])->name('staff.assets.export-excel');
     // Asset Photo Routes - both unprefixed and admin-prefixed for compatibility
     Route::post('/asset-photos', [\App\Http\Controllers\AssetPhotoController::class, 'submit'])->name('asset-photos.submit');
     Route::get('/asset-photos/capture', [\App\Http\Controllers\AssetPhotoController::class, 'capture'])->name('asset-photos.capture');
@@ -462,6 +463,9 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/approvals/{change}/reject', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'reject'])->name('.assets.approvals.reject');
     Route::post('/assets/approvals/delegations', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'storeDelegation'])->name('.assets.approvals.delegations.store');
     Route::delete('/assets/approvals/delegations/{delegation}', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'revokeDelegation'])->name('.assets.approvals.delegations.revoke');
+    Route::post('/assets/approvals/handoffs', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'storeHandoff'])->name('.assets.approvals.handoffs.store');
+    Route::post('/assets/approvals/handoffs/{handoff}/take-back', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'takeBackHandoff'])->name('.assets.approvals.handoffs.take-back');
+    Route::get('/assets/history', [\App\Http\Controllers\Admin\AssetHistoryController::class, 'index'])->name('.assets.history');
 
     Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-transfer');
     Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
@@ -489,7 +493,8 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetController::class, 'archived'])->name('.assets.archived');
     Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
     Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive');
-    Route::post('/assets/archived/{archivedAsset}/restore', [\App\Http\Controllers\Admin\AssetController::class, 'restore'])->name('.assets.archived.restore');
+    Route::get('/assets/archived/{archivedAsset}/proof', [\App\Http\Controllers\Admin\AssetController::class, 'archivedProof'])->name('.assets.archived.proof');
+    Route::post('/assets/archived/{archivedAsset}/restore', [\App\Http\Controllers\Admin\AssetController::class, 'restore'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archived.restore');
     Route::get('/assets/stickers', [\App\Http\Controllers\Admin\AssetController::class, 'stickers'])->name('.assets.stickers');
     Route::get('/assets/stickers/pdf', [\App\Http\Controllers\Admin\AssetController::class, 'stickerPdf'])->name('.assets.stickers.pdf');
     Route::get('/asset-entry', [\App\Http\Controllers\Admin\AssetController::class, 'entry'])->name('.assets.entry');

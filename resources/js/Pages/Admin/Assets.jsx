@@ -14,6 +14,7 @@ import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
+import AssetArchiveModal from '@/Pages/Admin/AssetArchiveModal';
 
 const getArray = (val) => {
     if (Array.isArray(val)) return val;
@@ -44,24 +45,27 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
-    // SECURE ROLE CHECKING
-    const userRole = getSafeStr(auth?.user?.role?.name || auth?.user?.role);
-    const userPosition = getSafeStr(auth?.user?.position?.name || auth?.user?.position);
+    // ACCESS: flags come from AssetAccess on the server, which also limits `assets` to the user's
+    // branch or team and checks every action again.
+    const access = usePage().props.access || auth?.user?.asset_access || {};
     const userDepartment = getSafeStr(auth?.user?.department?.name || auth?.user?.department);
-    const userName = getSafeStr(auth?.user?.name);
-    const userId = String(auth?.user?.id || '');
-
-    const isSuperAdmin = ['admin', 'super admin', 'executive vice president', 'evp', 'director of corporate services and operations'].includes(userRole)
-        || ['ralph ranie saura', 'ralph rainie saura', 'reuben mikko s. capuno', 'patrick mimay', 'robert liton', 'donald rey saberon'].includes(userName);
-    const isIT = userDepartment.includes('information technology')
-        || userDepartment === 'it'
-        || /\bit\b|information technology/.test(`${userRole} ${userPosition}`);
-    const isItSupervisor = isIT && /\b(supervisor|team leader|tl)\b/.test(`${userRole} ${userPosition}`);
-    const isItAssociateOrIntern = isIT && /\b(associate|member|intern)\b/.test(`${userRole} ${userPosition}`);
-    const isAudit = userRole.includes('audit') || userPosition.includes('audit') || userDepartment.includes('audit') || userRole.includes('view only');
-    const canManageAssets = isSuperAdmin || isItSupervisor || isItAssociateOrIntern;
-    const canSeeAllAssets = isSuperAdmin || isIT;
-    const isAllowedToView = canSeeAllAssets || !isAudit;
+    const canAdd = !!access.canAdd;
+    const canEdit = !!access.canEdit;
+    const canAssign = !!access.canAssign;
+    const canImport = !!access.canImport;
+    const canReverseImport = !!access.canReverseImport;
+    const canExport = !!access.canExport;
+    const canManageAssets = canAdd || canEdit || canAssign || canArchiveAssets;
+    const canSelectRows = canExport || canAssign || canArchiveAssets;
+    const showDepartmentFilter = ['executive', 'it_supervisor', 'it_staff', 'finance', 'operations_manager', 'inventory', 'procurement'].includes(access.tier);
+    const isAllowedToView = !!access.canViewList;
+    const scopeLabel = {
+        operations_manager: 'Your branch',
+        team_leader: 'Your team',
+        department_head: 'Your department',
+        inventory: 'Your branch',
+        procurement: 'Your branch',
+    }[access.tier];
 
     // SAFE DATA ARRAYS
     const rawAssets = getArray(assets);
@@ -111,40 +115,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [alertDialog, setAlertDialog] = useState({ isOpen: false, title: '', message: '', type: 'success' });
     const closeAlert = () => setAlertDialog(prev => ({ ...prev, isOpen: false }));
 
-    const safeAssets = canSeeAllAssets
-        ? rawAssets
-        : rawAssets.filter(asset => {
-            if (!asset) return false;
+    // Already limited to the user's branch / team by the server.
+    const safeAssets = rawAssets.filter(Boolean);
 
-            const assetDept = getSafeStr(asset.department);
-            const assetPersonnel = getSafeStr(asset.assigned_personnel);
-            const assetUserId = String(asset.user_id || '');
-
-            let assignedUserDept = '';
-            if (assetUserId !== '') {
-                const assignedUser = safeUsers.find(u => String(u.id) === assetUserId);
-                if (assignedUser) assignedUserDept = getSafeStr(assignedUser.department?.name || assignedUser.department);
-            } else if (assetPersonnel !== '') {
-                const assignedUser = safeUsers.find(u => getSafeStr(u.name) === assetPersonnel || assetPersonnel.includes(getSafeStr(u.name)));
-                if (assignedUser) assignedUserDept = getSafeStr(assignedUser.department?.name || assignedUser.department);
-            }
-
-            const isMyDepartment = (deptToCheck) => {
-                if (!deptToCheck || !userDepartment) return false;
-                if (deptToCheck === userDepartment) return true;
-                const isCheckingIT = deptToCheck === 'it' || deptToCheck === 'information technology';
-                const amIIT = userDepartment === 'it' || userDepartment === 'information technology';
-                if (isCheckingIT && amIIT) return true;
-                return false;
-            };
-
-            if (isMyDepartment(assetDept)) return true;
-            if (isMyDepartment(assignedUserDept)) return true;
-            if (assetUserId !== '' && assetUserId === userId) return true;
-            if (assetPersonnel !== '' && userName !== '' && (assetPersonnel.includes(userName) || userName.includes(assetPersonnel))) return true;
-
-            return false;
-        });
+    // Archive dialog (photo required for every asset).
+    const [archiveTargets, setArchiveTargets] = useState([]);
 
     const [showColumnDropdown, setShowColumnDropdown] = useState(false);
     const dropdownRef = useRef(null);
@@ -593,14 +568,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
     
     const handleBulkArchive = () => {
-        triggerConfirm(
-            'Archive Selected Assets',
-            `Move ${selectedAssets.length} selected asset(s) to Archived Assets? They will no longer appear in the overview.`,
-            () => {
-                router.post(route('admin.assets.bulk-archive'), { ids: selectedAssets }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); } });
-            },
-            'warning'
-        );
+        setArchiveTargets(safeAssets.filter(asset => selectedAssets.includes(asset.id)));
     };
 
     const handleUnassign = () => {
@@ -673,7 +641,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             <div className="w-full"><InputLabel value="Condition" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCondition} onChange={e => { updateActiveFilter('filterCondition', e.target.value); setCurrentPage(1); }}><option value="">All</option>{conditions.map(condition => <option key={condition} value={condition}>{condition}</option>)}</select></div>
             <div className="w-full"><InputLabel value="Branch" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterBranch} onChange={e => { updateActiveFilter('filterBranch', e.target.value); setCurrentPage(1); }}><option value="">All Branches</option>{branchOptions.map((branch, idx) => { const location = safeBranches.find(item => branchName(item) === branch); return <option key={idx} value={branch}>{branchLabel(location) || branch}</option>; })}</select></div>
             <div className="w-full"><InputLabel value="Category" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCategory} onChange={e => { updateActiveFilter('filterCategory', e.target.value); setCurrentPage(1); }}><option value="">All Categories</option>{allCategories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
-            {isSuperAdmin && (
+            {showDepartmentFilter && (
                 <div className="w-full">
                     <InputLabel value="Department" className="font-black tracking-tighter text-xs" />
                     <select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterDept} onChange={e => { updateActiveFilter('filterDept', e.target.value); setCurrentPage(1); }}>
@@ -704,13 +672,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setCurrentPage(1);
         setIsEditMode(false); reset(); setImagePreview(null); clearErrors();
         setUnitIndex(0); setPreviewTags([]); setUnitPreviews({});
-        const makati = (safeBranches || []).map(b => (typeof b === 'object' ? b?.name : b)).find(name => String(name || '').toLowerCase() === 'makati');
-        setData('branch', makati || 'Makati');
+        // Branch-limited users only get their own branches in `branches`.
+        const branchNames = (safeBranches || []).map(b => (typeof b === 'object' ? b?.name : b)).filter(Boolean);
+        const makati = branchNames.find(name => String(name || '').toLowerCase() === 'makati');
+        setData('branch', makati || branchNames[0] || 'Makati');
         setIsModalOpen(true);
     };
 
     useEffect(() => {
-        if (!canManageAssets || openAddQueryHandledRef.current) return;
+        if (!canAdd || openAddQueryHandledRef.current) return;
 
         const url = new URL(window.location.href);
         if (url.searchParams.get('openAdd') !== '1') return;
@@ -873,12 +843,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
     
     const handleArchive = (id) => {
-        triggerConfirm(
-            'Archive Asset',
-            'Move this asset to Archived Assets? It will no longer appear in the overview.',
-            () => router.post(route('admin.assets.archive', id), {}, { preserveScroll: true }),
-            'warning'
-        );
+        const asset = safeAssets.find(item => item.id === id);
+        if (asset) setArchiveTargets([asset]);
     };
 
     const openImportModal = () => { setImportFile(null); setImportError(''); setImportFallbackBranch(''); setIsImportModalOpen(true); };
@@ -925,11 +891,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             onSuccess: () => {
                 closeImportDeleteConfirmation();
                 loadSavedImports(savedImportsPage);
-                setAlertDialog({ isOpen: true, title: 'Import Changes Deleted', message: 'Assets created by this import were removed and updated assets were restored. The workbook was archived to OneDrive and remains available in Saved Imports.', type: 'success' });
+                setAlertDialog({ isOpen: true, title: 'Import Archived', message: 'Assets created by this import were moved to Archived Assets (nothing was deleted) and updated assets were restored. The workbook was archived to OneDrive and remains available in Saved Imports.', type: 'success' });
             },
             onError: errors => {
                 closeImportDeleteConfirmation();
-                setAlertDialog({ isOpen: true, title: 'Delete Blocked', message: errors?.message || errors?.batch || 'The import could not be undone because an affected asset changed.', type: 'error' });
+                setAlertDialog({ isOpen: true, title: 'Archive Import Blocked', message: errors?.message || errors?.batch || 'The import could not be undone because an affected asset changed.', type: 'error' });
             },
             onFinish: () => setIsReversingImport(false),
         });
@@ -1095,7 +1061,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         link.setAttribute("download", `Filtered_Assets_Export_${new Date().toISOString().split('T')[0]}.csv`);
         document.body.appendChild(link); link.click(); document.body.removeChild(link);
 
-        if (canManageAssets) {
+        if (canExport) {
             try {
                 router.post(route('admin.assets.log-export'), {}, { preserveScroll: true, preserveState: true });
             } catch (e) { console.log('Export logged locally'); }
@@ -1143,17 +1109,23 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             activeModule="Assets" 
             sidebarLinks={displayedAssetLinks}
             activeSidebarLinkLabel={isInlineAddMode ? 'Add Asset' : null}
-            onTriggerAddModal={canManageAssets ? openAddModal : null} 
+            onTriggerAddModal={canAdd ? openAddModal : null}
             header={
                 <div className="flex flex-col 2xl:flex-row justify-between items-start 2xl:items-center w-full gap-4">
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                        {canManageAssets ? 'Asset Management' : 'My Accountability'}
-                        {!canManageAssets && <span className="text-xs ml-2 bg-indigo-100 text-indigo-800 px-2 py-1 rounded-full uppercase tracking-wider">{userDepartment || 'Department'} View</span>}
+                        {canManageAssets ? 'Asset Management' : 'Asset List'}
+                        {!canManageAssets && <span className="text-xs ml-2 bg-gray-100 text-gray-700 px-2 py-1 rounded-full uppercase tracking-wider">Read only</span>}
+                        {scopeLabel && <span className="text-xs ml-2 bg-indigo-100 text-indigo-800 px-2 py-1 rounded-full uppercase tracking-wider">{scopeLabel}{access.tier === 'team_leader' && userDepartment ? `: ${userDepartment}` : ''}</span>}
                     </h2>
-                    
+
                     <div className="flex flex-col lg:flex-row items-center gap-3 w-full xl:w-auto">
                         <div className="flex flex-col sm:flex-row gap-2 w-full lg:w-auto mt-2 sm:mt-0 relative">
-                            {canManageAssets && (
+                            {!canImport && canReverseImport && (
+                                <button onClick={openSavedImports} className="inline-flex items-center px-4 py-2 bg-white border border-indigo-300 rounded-md font-bold text-[10px] text-indigo-700 uppercase tracking-widest shadow-sm hover:bg-indigo-50 focus:outline-none transition ease-in-out duration-150 justify-center gap-2 whitespace-nowrap">
+                                    Saved Imports
+                                </button>
+                            )}
+                            {canImport && (
                                 <>
                                     <a href={route('admin.assets.template')} download="Asset_Template.xlsx" className="inline-flex items-center px-4 py-2 bg-white border border-gray-200 rounded-md font-bold text-[10px] text-gray-700 uppercase tracking-widest shadow-sm hover:bg-gray-50 focus:outline-none transition ease-in-out duration-150 justify-center gap-2 whitespace-nowrap">
                                         <svg className="w-4 h-4 text-indigo-300" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 6a1 1 0 011-1h6a1 1 0 110 2H7a1 1 0 01-1-1zm1 3a1 1 0 100 2h6a1 1 0 110 2H7z" clipRule="evenodd" /></svg>
@@ -1173,7 +1145,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 </div>
             }
         >
-            <Head title={canManageAssets ? "Asset Management" : "My Accountability"} />
+            <Head title={canManageAssets ? "Asset Management" : "Asset List"} />
             <div className={`${activeTab === 'addAsset' ? 'pt-2 pb-0' : 'pt-2 pb-6 sm:pb-12'}`}>
                 <div className="max-w-[100rem] mx-auto sm:px-6 lg:px-8">
 
@@ -1280,7 +1252,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                     {activeTab === 'assetList' && <>
                     <div className="flex items-center gap-3 mb-6 mt-2 border-b border-gray-200 pb-4">
-                        {!isAudit && (
+                        {canSelectRows && (
                             <>
                                 <button type="button" onClick={handleToggleSelectAll} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200">
                                     {selectedAssets.length > 0 ? 'Deselect All' : 'Select All'}
@@ -1312,9 +1284,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         )}
                     </div>
 
-                    {!isAudit && selectedAssets.length > 0 && (
+                    {canSelectRows && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2"><PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer</PrimaryButton><SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Archive Selected</SecondaryButton>}</div></div>
+                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
                     )}
@@ -1325,7 +1297,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <table className="min-w-full table-auto divide-y divide-gray-200 relative">
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
-                                        {canManageAssets && (
+                                        {canSelectRows && (
                                             <th className="px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={paginatedAssets.length > 0 && paginatedAssets.every(asset => selectedAssets.includes(asset.id))} onChange={(e) => e.target.checked ? handleSelectVisible() : paginatedAssets.forEach(asset => setSelectedAssets(prev => prev.filter(id => id !== asset.id)))} /></th>
                                         )}
                                         <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
@@ -1374,7 +1346,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                             return (
                                             <tr key={asset?.id || index} className={`hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${isSelected ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
                                                 
-                                                {canManageAssets && (
+                                                {canSelectRows && (
                                                     <td className="px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
                                                 )}
 
@@ -1469,10 +1441,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                 {canManageAssets && (
                                                     <td className="px-6 py-4 whitespace-nowrap text-right font-medium">
                                                         <div className="flex justify-end items-center gap-3">
-                                                            <button onClick={() => openTransferModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Trans</button>
-                                                            <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>
-                                                            <button onClick={() => openAccountabilityModal(asset)} className="text-blue-600 hover:text-blue-900 font-bold text-xs">Acc</button>
-                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">Archive</button>}
+                                                            {canAssign && <button onClick={() => openTransferModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Trans</button>}
+                                                            {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
+                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-blue-600 hover:text-blue-900 font-bold text-xs">Acc</button>}
+                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
                                                         </div>
                                                     </td>
                                                 )}
@@ -2184,7 +2156,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                             <td className="px-3 py-3 text-gray-700">{batch.uploader?.name || 'System'}</td>
                                             <td className="px-3 py-3 text-xs text-gray-700">{batch.created_count || 0} created · {batch.updated_count || 0} updated</td>
                                             <td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-black uppercase ${batch.status === 'reversed' ? 'bg-gray-100 text-gray-600' : batch.status === 'failed' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'}`}>{batch.status}</span></td>
-                                            <td className="px-3 py-3"><div className="flex flex-wrap gap-2"><a href={route('admin.assets.import-batches.download', batch.id)} className="text-xs font-black text-indigo-700 hover:underline">Download</a>{batch.status === 'completed' && <button type="button" onClick={() => requestImportDelete(batch)} className="text-xs font-black text-red-700 hover:underline">Delete</button>}</div></td>
+                                            <td className="px-3 py-3"><div className="flex flex-wrap gap-2"><a href={route('admin.assets.import-batches.download', batch.id)} className="text-xs font-black text-indigo-700 hover:underline">Download</a>{canReverseImport && batch.status === 'completed' && <button type="button" onClick={() => requestImportDelete(batch)} className="text-xs font-black text-red-700 hover:underline">Archive import</button>}</div></td>
                                         </tr>
                                     ))}
                                 </tbody>
@@ -2207,11 +2179,19 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 </div>
             </Modal>
 
+            <AssetArchiveModal
+                show={archiveTargets.length > 0}
+                assets={archiveTargets}
+                needsApproval={!!access.archiveNeedsApproval}
+                onClose={() => setArchiveTargets([])}
+                onArchived={() => { setSelectedAssets([]); setShowOnlySelected(false); }}
+            />
+
             <Modal show={importDeleteConfirmation.stage === 1} onClose={closeImportDeleteConfirmation} maxWidth="sm">
                 <div className="p-6">
-                    <h2 className="text-lg font-black text-gray-900 uppercase tracking-wider">Delete Imported Asset Changes?</h2>
+                    <h2 className="text-lg font-black text-gray-900 uppercase tracking-wider">Archive this import?</h2>
                     <p className="mt-2 text-sm text-gray-600">
-                        This will remove assets created by <span className="font-bold">{importDeleteConfirmation.batch?.original_filename}</span> and restore assets it updated. The workbook will be archived to OneDrive and remain available for download in Saved Imports. Continue to the final confirmation?
+                        Assets created by <span className="font-bold">{importDeleteConfirmation.batch?.original_filename}</span> will move to Archived Assets (nothing is deleted, and they can be restored) and assets it updated will go back to their earlier values. The workbook will be archived to OneDrive and remain available for download in Saved Imports. Continue to the final confirmation?
                     </p>
                     <div className="mt-6 flex justify-end gap-3">
                         <SecondaryButton type="button" onClick={closeImportDeleteConfirmation}>Cancel</SecondaryButton>
@@ -2224,15 +2204,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
             <Modal show={importDeleteConfirmation.stage === 2} onClose={closeImportDeleteConfirmation} maxWidth="sm">
                 <div className="p-6">
-                    <h2 className="text-lg font-black text-gray-900 uppercase tracking-wider">Confirm Delete</h2>
+                    <h2 className="text-lg font-black text-gray-900 uppercase tracking-wider">Confirm Archive Import</h2>
                     <p className="mt-2 text-sm text-gray-600">
-                        Confirm again: undo the asset changes from <span className="font-bold">{importDeleteConfirmation.batch?.original_filename}</span>. Newly created assets will be removed, updated assets restored, and the workbook archived to OneDrive while remaining available for download in Saved Imports. This cannot be undone.
+                        Are you sure? Confirm again to undo the asset changes from <span className="font-bold">{importDeleteConfirmation.batch?.original_filename}</span>. Newly created assets will be archived, updated assets restored, and the workbook archived to OneDrive while remaining available for download in Saved Imports.
                     </p>
                     <div className="mt-6 flex justify-end gap-3">
                         <SecondaryButton type="button" onClick={closeImportDeleteConfirmation} disabled={isReversingImport}>Cancel</SecondaryButton>
                         <SecondaryButton type="button" onClick={() => setImportDeleteConfirmation(previous => ({ ...previous, stage: 1 }))} disabled={isReversingImport}>Back</SecondaryButton>
                         <button type="button" onClick={confirmImportDelete} disabled={isReversingImport} className="inline-flex items-center rounded-md border border-transparent bg-red-600 px-4 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-red-500 disabled:cursor-wait disabled:opacity-50">
-                            {isReversingImport ? 'Deleting…' : 'Confirm Delete'}
+                            {isReversingImport ? 'Archiving…' : 'Yes, archive import'}
                         </button>
                     </div>
                 </div>

@@ -175,6 +175,58 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers
     );
 }
 
+/**
+ * Per-task handoff (IT Supervisor only): give one pending task to an IT Associate or Intern,
+ * see who holds it, and take it back. Date-range delegation above still covers every task.
+ */
+function HandoffControl({ type, id, holder, associates }) {
+    const [to, setTo] = useState('');
+    const [busy, setBusy] = useState(false);
+    const options = { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => setBusy(false) };
+
+    if (holder) {
+        return (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                <span>Handed to <span className="font-bold">{holder.to?.name || 'a former user'}</span></span>
+                <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => router.post(route('admin.assets.approvals.handoffs.take-back', holder.id), {}, options)}
+                    className="ml-auto font-bold text-sky-700 underline hover:text-sky-900 disabled:opacity-50"
+                >
+                    Take back
+                </button>
+            </div>
+        );
+    }
+
+    if (!associates.length) return null;
+
+    return (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+            <select
+                value={to}
+                onChange={event => setTo(event.target.value)}
+                aria-label="Hand this task to"
+                className="min-w-0 flex-1 rounded-md border-gray-300 py-1 text-xs shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+            >
+                <option value="">Hand off to…</option>
+                {associates.map(associate => (
+                    <option key={associate.id} value={associate.id}>{associate.name}</option>
+                ))}
+            </select>
+            <button
+                type="button"
+                disabled={!to || busy}
+                onClick={() => router.post(route('admin.assets.approvals.handoffs.store'), { type, id, to_user_id: to }, { ...options, onSuccess: () => setTo('') })}
+                className="rounded-md border border-gray-300 px-3 py-1.5 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            >
+                Hand off
+            </button>
+        </div>
+    );
+}
+
 export default function AssetApprovals({
     requests,
     myRequests,
@@ -187,6 +239,9 @@ export default function AssetApprovals({
     associates = [],
     canApprove = false,
     canManageDelegations = false,
+    canHandOff = false,
+    changeHandoffs = {},
+    photoHandoffs = {},
     initialTab = 'changes',
     initialRequestView = 'queue',
     initialPhotoTab = 'pending',
@@ -382,7 +437,7 @@ export default function AssetApprovals({
                         </div>
                         {requestView === 'queue' && !canApprove && (
                             <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                                You can review request details, but only an IT Supervisor or currently delegated approver can approve or reject them.
+                                You can review request details, but only the IT Supervisor, the EVP, a delegated approver, or someone a task was handed to can approve or reject them.
                             </p>
                         )}
                     </div>
@@ -416,7 +471,12 @@ export default function AssetApprovals({
                                             {change.files.map((file, index) => (
                                                 <li key={`${file.name}-${index}`}>
                                                     {file.download_url ? (
-                                                        <a href={file.download_url} className="text-indigo-700 underline hover:text-indigo-900">{file.name}</a>
+                                                        <a href={file.download_url} className="inline-flex items-center gap-2 text-indigo-700 underline hover:text-indigo-900">
+                                                            {String(file.mime || '').startsWith('image/') && (
+                                                                <img src={file.download_url} alt={file.name} className="h-16 w-16 rounded object-cover" />
+                                                            )}
+                                                            {file.name}
+                                                        </a>
                                                     ) : file.name}
                                                 </li>
                                             ))}
@@ -455,6 +515,10 @@ export default function AssetApprovals({
                                     <p className="text-xs text-gray-500">
                                         Reviewed by {change.reviewer?.name || 'Former user'}{change.approved_for?.name ? ` on behalf of ${change.approved_for.name}` : ''} · {formatDate(change.reviewed_at)}
                                     </p>
+                                )}
+
+                                {change.status === 'pending' && canHandOff && requestView === 'queue' && (
+                                    <HandoffControl type="change" id={change.id} holder={changeHandoffs[change.id]} associates={associates} />
                                 )}
 
                                 {change.status === 'pending' && canApprove && (
@@ -514,6 +578,9 @@ export default function AssetApprovals({
                         rejectedSubmissions={rejectedSubmissions}
                         pendingCount={pendingCount}
                         canDecide={canDecidePhotos}
+                        renderHandoff={canHandOff
+                            ? submission => <HandoffControl type="photo" id={submission.id} holder={photoHandoffs[submission.id]} associates={associates} />
+                            : null}
                     />
                 )}
             </div>

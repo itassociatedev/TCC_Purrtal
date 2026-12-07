@@ -31,6 +31,11 @@ class AdminMiddleware
                 return $next($request);
             }
 
+            // Asset actions answer 403 (also for guessed URLs and ids); pages redirect as before.
+            if ($module === 'assets' && !$request->isMethod('GET')) {
+                abort(403, 'You do not have access to this asset action.');
+            }
+
             return redirect()->route('dashboard')
                 ->with('error', config('admin-acl.unauthorized_message'));
         }
@@ -46,64 +51,15 @@ class AdminMiddleware
     private function userCanAccessAdminModule($user, ?string $module, Request $request): bool
     {
         $routeName = $request->route()?->getName();
-        if ($module === 'assets' && str_starts_with((string) $routeName, 'admin.assets.settings')) {
-            return AssetAccess::canManageAssetSettings($user);
+
+        // Asset Management is decided by AssetAccess alone (position tiers), not by the ACL module.
+        // Controllers check every action again, including branch and team scope.
+        if ($module === 'assets') {
+            return $this->userCanAccessAssetRoute($user, (string) $routeName);
         }
 
         if ($user->canAccessModule($module)) {
             return true;
-        }
-
-        // Accountability (assets) is not an ACL module; it uses the same asset admin roles as AssetController
-        if ($module === 'assets') {
-            if (in_array($routeName, ['admin.assets.approvals.index', 'admin.assets.approvals.files.download'], true)) {
-                return AssetAccess::canViewAssetApprovals($user);
-            }
-            if (in_array($routeName, ['admin.assets.approvals.approve', 'admin.assets.approvals.reject'], true)) {
-                return AssetAccess::canReviewAssetActions($user);
-            }
-            if (in_array($routeName, ['admin.assets.approvals.delegations.store', 'admin.assets.approvals.delegations.revoke'], true)) {
-                return AssetAccess::canManageAssetDelegations($user);
-            }
-            if (in_array($routeName, ['admin.assets.archived', 'admin.assets.archived.export', 'admin.assets.archived.restore'], true)) {
-                return AssetAccess::canArchiveAssets($user);
-            }
-            if (in_array($routeName, [
-                'admin.assets.index',
-                'admin.assets.entry',
-                'admin.assets.store',
-                'admin.assets.next-tag',
-                'admin.assets.import-batches',
-                'admin.assets.import-batches.download',
-                'admin.assets.template',
-                'admin.assets.export-excel',
-                'admin.assets.log-template',
-                'admin.assets.log-export',
-                'admin.assets.sticker',
-                'admin.assets.stickers',
-                'admin.assets.stickers.pdf',
-            ], true)) {
-                return AssetAccess::canEnter($user);
-            }
-
-            if (in_array($routeName, [
-                'admin.assets.store',
-                'admin.assets.update',
-                'admin.assets.archive',
-                'admin.assets.bulk-transfer',
-                'admin.assets.bulk-archive',
-                'admin.assets.unassign',
-                'admin.assets.accountability',
-                'admin.assets.import',
-                'admin.assets.import-workbook',
-                'admin.assets.import-batches.reverse',
-            ], true)) {
-                return AssetAccess::canManageAssets($user)
-                    || AssetAccess::requiresAssetApproval($user)
-                    || ($routeName === 'admin.assets.store' && AssetAccess::canEnter($user));
-            }
-
-            return AssetAccess::isFullManager($user);
         }
 
         if ($module === 'admin_overview') {
@@ -125,6 +81,39 @@ class AdminMiddleware
         }
 
         return false;
+    }
+
+    private function userCanAccessAssetRoute($user, string $routeName): bool
+    {
+        if (str_starts_with($routeName, 'admin.assets.settings')) {
+            return AssetAccess::canManageAssetSettings($user);
+        }
+
+        if (isset(QueueAssetChangesForApproval::ROUTE_ACTIONS[$routeName])) {
+            return AssetAccess::allows($user, QueueAssetChangesForApproval::ROUTE_ACTIONS[$routeName]);
+        }
+
+        $importOrReverse = AssetAccess::allows($user, AssetAccess::IMPORT) || AssetAccess::allows($user, AssetAccess::REVERSE_IMPORT);
+
+        return match ($routeName) {
+            // The overview sends people without list access to Asset Entry or My Assets.
+            'admin.assets.index' => true,
+            'admin.assets.entry' => AssetAccess::canOpenEntry($user),
+            'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),
+            'admin.assets.export-excel', 'admin.assets.log-export' => AssetAccess::allows($user, AssetAccess::EXPORT),
+            'admin.assets.template', 'admin.assets.log-template',
+            'admin.assets.import-batches', 'admin.assets.import-batches.download' => $importOrReverse,
+            'admin.assets.sticker', 'admin.assets.stickers', 'admin.assets.stickers.pdf' => AssetAccess::canPrintAssetStickers($user),
+            'admin.assets.archived', 'admin.assets.archived.export' => AssetAccess::canViewArchived($user),
+            // The controller lets the archiver and the requester see their own proof photo.
+            'admin.assets.archived.proof' => true,
+            'admin.assets.history' => AssetAccess::allows($user, AssetAccess::VIEW_HISTORY),
+            'admin.assets.approvals.index', 'admin.assets.approvals.files.download',
+            'admin.assets.approvals.approve', 'admin.assets.approvals.reject' => AssetAccess::canViewAssetApprovals($user),
+            'admin.assets.approvals.delegations.store', 'admin.assets.approvals.delegations.revoke',
+            'admin.assets.approvals.handoffs.store', 'admin.assets.approvals.handoffs.take-back' => AssetAccess::canManageAssetDelegations($user),
+            default => false,
+        };
     }
 
     private function resolveAdminModule(Request $request): ?string

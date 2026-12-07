@@ -37,6 +37,23 @@ class MyAssetController extends Controller
         ]);
     }
 
+    /** Everyone can export the assets they are accountable for (personal and shared), whatever the branch. */
+    public function exportExcel()
+    {
+        $user = Auth::user();
+        $assets = Asset::with(['supplier', 'user', 'accountableUsers', 'photoSubmissions'])
+            ->where(function ($query) use ($user) {
+                $query->where('user_id', $user->id)
+                    ->orWhereHas('accountableUsers', fn ($q) => $q->where('users.id', $user->id));
+            })
+            ->get()
+            ->sort(fn ($a, $b) => strnatcasecmp((string) $a->asset_tag, (string) $b->asset_tag))
+            ->values();
+
+        return app(\App\Services\AssetMasterlistWorkbook::class)
+            ->download($assets, 'my-assets-'.now()->format('Y-m-d').'.xlsx');
+    }
+
     public function accountabilityPdf()
     {
         $user = Auth::user()->load(['department', 'branches']);

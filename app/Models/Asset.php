@@ -49,7 +49,24 @@ class Asset extends Model
             if (blank($asset->qr_code)) {
                 $asset->qr_code = \App\Support\AssetQrCode::generate();
             }
+            // Who added it, for the Asset History tab. An approved request credits the requester.
+            if (blank($asset->created_by)) {
+                $asset->created_by = app()->bound('request')
+                    ? (request()->attributes->get('asset_change_requested_by') ?? auth()->id())
+                    : auth()->id();
+            }
         });
+    }
+
+    /** Assets the user may see in the asset list (branch / team scope). See AssetAccess::scopeVisible. */
+    public function scopeVisibleTo(Builder $query, $user): Builder
+    {
+        return \App\Support\AssetAccess::scopeVisible($query, $user);
+    }
+
+    public function creator()
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 
     protected function casts(): array
