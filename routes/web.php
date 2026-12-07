@@ -485,6 +485,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::delete('/assets/settings/locations/{location}', [AssetSettingsController::class, 'destroyLocation'])->name('.assets.settings.locations.destroy');
 
     Route::get('/assets/{asset}/sticker', [\App\Http\Controllers\Admin\AssetController::class, 'sticker'])->name('.assets.sticker');
+    Route::get('/assets/{asset}/accountability-history', [\App\Http\Controllers\Admin\AssetController::class, 'accountabilityHistory'])->name('.assets.accountability-history');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
     Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetController::class, 'archived'])->name('.assets.archived');
     Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetController::class, 'exportArchivedAssets'])->name('.assets.archived.export');

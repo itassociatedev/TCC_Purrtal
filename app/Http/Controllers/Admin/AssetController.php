@@ -25,6 +25,7 @@ use App\Models\AssetImportItem;
 use App\Exports\AssetTemplateExport;
 use App\Exports\ArchivedAssetsExport;
 use App\Models\ArchivedAsset;
+use App\Models\AssetAssignment;
 use App\Models\AssetPhotoSubmission;
 use App\Support\AssetAccess;
 use App\Support\AssetImportHeaderMatcher;
@@ -500,6 +501,36 @@ public function update(Request $request, Asset $asset)
         return back()->with('success', 'Asset updated successfully.');
     }
 
+    /** Accountability history of one asset, newest first. Same visibility as the asset overview. */
+    public function accountabilityHistory(Asset $asset)
+    {
+        abort_unless(AssetAccess::canViewOverview(Auth::user()), 403);
+
+        $rows = AssetAssignment::with(['assignedBy:id,name', 'requestedBy:id,name', 'releasedBy:id,name', 'acknowledgedBy:id,name'])
+            ->where('asset_id', $asset->id)
+            ->orderByDesc('assigned_at')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (AssetAssignment $row) => [
+                'id' => $row->id,
+                'user_name' => $row->user_name,
+                'accountability_type' => $row->accountability_type,
+                'is_team_leader' => $row->is_team_leader,
+                'assigned_at' => $row->assigned_at?->toIso8601String(),
+                'assigned_by' => $row->assignedBy?->name,
+                'requested_by' => $row->requestedBy?->name,
+                'source' => $row->source,
+                'released_at' => $row->released_at?->toIso8601String(),
+                'released_by' => $row->releasedBy?->name,
+                'release_reason' => $row->release_reason,
+                'condition_on_return' => $row->condition_on_return,
+                'acknowledged_at' => $row->acknowledged_at?->toIso8601String(),
+                'acknowledgment_method' => $row->acknowledgment_method,
+            ]);
+
+        return response()->json(['history' => $rows]);
+    }
+
     public function archive(Asset $asset)
     {
         abort_unless(AssetAccess::canArchiveAssets(Auth::user()), 403, 'Only IT Supervisors and the EVP can archive assets.');
@@ -537,15 +568,67 @@ public function update(Request $request, Asset $asset)
                 $attributes['import_item_ids_snapshot']
             );
 
+            $holders = $this->archivedHolders($archivedAsset);
+            if ($holders['ids']) {
+                // Written by AssetAccountabilityService below.
+                unset($attributes['user_id'], $attributes['assigned_personnel'], $attributes['accountability_type']);
+            } elseif (!empty($attributes['user_id']) && !User::whereKey($attributes['user_id'])->exists()) {
+                $attributes['user_id'] = null;
+            }
+
             $asset = new Asset();
             $asset->forceFill($attributes);
             $asset->save();
 
             $this->restoreArchivedAssetRelationships($archivedAsset, $asset);
+
+            // Restore creates a new asset id. Move this asset's history rows to it (matched on the old
+            // id and the tag, in case the old id was reused).
+            AssetAssignment::where('asset_id', $archivedAsset->source_asset_id)
+                ->where('asset_tag', $archivedAsset->asset_tag)
+                ->update(['asset_id' => $asset->id]);
+
+            if ($holders['ids']) {
+                app(AssetAccountabilityService::class)->assign(
+                    $asset,
+                    $holders['type'],
+                    $holders['ids'],
+                    $holders['leader'],
+                    AccountabilityContext::fromRequest(request(), 'restore')
+                );
+            }
             $archivedAsset->delete();
         });
 
         return back()->with('success', 'Asset restored to the overview.');
+    }
+
+    /**
+     * Holders to give back on restore: the archived asset_user rows, or for older rows with only a
+     * linked user, that user as personal.
+     *
+     * @return array{type: string, ids: list<int>, leader: ?int}
+     */
+    private function archivedHolders(ArchivedAsset $archivedAsset): array
+    {
+        $rows = collect($archivedAsset->accountability_snapshot ?? []);
+        if ($rows->isEmpty()) {
+            $userId = $archivedAsset->user_id ? (int) $archivedAsset->user_id : null;
+            $exists = $userId && User::whereKey($userId)->exists();
+
+            return ['type' => 'personal', 'ids' => $exists ? [$userId] : [], 'leader' => $exists ? $userId : null];
+        }
+
+        $type = $rows->contains(fn ($row) => ($row['accountability_type'] ?? null) === 'shared') ? 'shared' : 'personal';
+        $ids = $rows->pluck('user_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $leader = $type === 'shared'
+            ? (int) ($rows->first(fn ($row) => !empty($row['is_team_leader']))['user_id'] ?? 0) ?: null
+            : ($ids[0] ?? null);
+        if ($type === 'personal') {
+            $ids = array_slice($ids, 0, 1);
+        }
+
+        return ['type' => $type, 'ids' => $ids, 'leader' => $leader];
     }
 
     private function restoreArchivedAssetRelationships(ArchivedAsset $archivedAsset, Asset $asset): void
@@ -570,12 +653,6 @@ public function update(Request $request, Asset $asset)
                 409,
                 'A linked user account no longer exists. Restore that account before restoring this asset.'
             );
-        }
-
-        foreach ($accountability as $row) {
-            unset($row['id']);
-            $row['asset_id'] = $asset->id;
-            DB::table('asset_user')->insert($row);
         }
 
         foreach ($photoSubmissions as $row) {
@@ -1063,6 +1140,11 @@ public function update(Request $request, Asset $asset)
             ->get()
             ->map(fn ($row) => (array) $row)
             ->all();
+        // Taken after the snapshot, so restore can rebuild the holders. Closes the history rows
+        // with reason "archived"; the archived row keeps the holder columns as they were.
+        if ($asset->user_id || $attributes['accountability_snapshot'] !== []) {
+            app(AssetAccountabilityService::class)->release($asset, 'archived', AccountabilityContext::fromRequest(request(), 'archive'));
+        }
         $attributes['photo_submissions_snapshot'] = DB::table('asset_photo_submissions')
             ->where('asset_id', $asset->id)
             ->get()
@@ -1074,7 +1156,6 @@ public function update(Request $request, Asset $asset)
             ->all();
         $archivedAsset = ArchivedAsset::create($attributes);
 
-        DB::table('asset_user')->where('asset_id', $asset->id)->delete();
         DB::table('asset_photo_submissions')->where('asset_id', $asset->id)->delete();
         DB::table('asset_import_items')
             ->where('asset_id', $asset->id)

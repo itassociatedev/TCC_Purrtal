@@ -22,6 +22,7 @@ beforeEach(function () {
     Schema::dropIfExists('archived_assets');
     Schema::dropIfExists('asset_import_items');
     Schema::dropIfExists('asset_user');
+    Schema::dropIfExists('asset_assignments');
     Schema::dropIfExists('asset_photo_submissions');
     Schema::dropIfExists('assets');
     Schema::create('assets', function (Blueprint $table) {
@@ -74,6 +75,27 @@ beforeEach(function () {
         $table->boolean('is_team_leader')->default(false);
         $table->timestamps();
         $table->unique(['asset_id', 'user_id']);
+    });
+    // Accountability history (minimal columns the service writes).
+    Schema::create('asset_assignments', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('asset_id');
+        $table->string('asset_tag');
+        $table->unsignedBigInteger('user_id')->nullable();
+        $table->string('user_name');
+        $table->string('accountability_type');
+        $table->boolean('is_team_leader')->default(false);
+        $table->timestamp('assigned_at');
+        $table->unsignedBigInteger('assigned_by')->nullable();
+        $table->unsignedBigInteger('requested_by')->nullable();
+        $table->unsignedBigInteger('change_request_id')->nullable();
+        $table->string('source');
+        $table->timestamp('released_at')->nullable();
+        $table->unsignedBigInteger('released_by')->nullable();
+        $table->string('release_reason')->nullable();
+        $table->string('condition_on_return')->nullable();
+        $table->text('remarks')->nullable();
+        $table->timestamps();
     });
     Schema::create('asset_photo_submissions', function (Blueprint $table) {
         $table->id();

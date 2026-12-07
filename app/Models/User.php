@@ -145,6 +145,17 @@ class User extends Authenticatable
             ->withTimestamps();
     }
 
+    /** Accountability history rows for this person (open and closed). */
+    public function assignments()
+    {
+        return $this->hasMany(AssetAssignment::class);
+    }
+
+    public function openAssignments()
+    {
+        return $this->assignments()->whereNull('released_at');
+    }
+
     public function getAllowedModulesForUser(): array
     {
         if (!$this->role) {

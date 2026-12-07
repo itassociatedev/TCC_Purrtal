@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Asset;
+use App\Models\AssetAssignment;
 use App\Models\SystemLog;
 use App\Models\User;
 use App\Support\AccountabilityContext;
@@ -68,6 +69,7 @@ class AssetAccountabilityService
             ])->save();
             $asset->accountableUsers()->sync($pivot);
             $asset->unsetRelation('accountableUsers');
+            $this->syncLedger($asset, $before, $after, $users, $type, $ctx);
 
             $holders = $userIds
                 ? collect($userIds)->map(fn ($id) => $users[$id]->name.($type === 'shared' && $id === $leaderId ? ' (leader)' : ''))->implode(', ')
@@ -96,6 +98,12 @@ class AssetAccountabilityService
             ])->save();
             $asset->accountableUsers()->detach();
             $asset->unsetRelation('accountableUsers');
+            $this->closeRows(
+                AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->get(),
+                $reason,
+                $ctx,
+                $conditionOnReturn
+            );
 
             $condition = $conditionOnReturn ? " Condition on return: {$conditionOnReturn}." : '';
             $this->log(
@@ -129,6 +137,11 @@ class AssetAccountabilityService
             $wasLeader = (bool) ($before[$user->id][0] ?? false) || (int) $asset->user_id === $user->id;
             $asset->accountableUsers()->detach($user->id);
             $asset->unsetRelation('accountableUsers');
+            $this->closeRows(
+                AssetAssignment::where('asset_id', $asset->id)->where('user_id', $user->id)->whereNull('released_at')->get(),
+                $reason,
+                $ctx
+            );
             if ($wasLeader) {
                 $asset->forceFill(['user_id' => null, 'assigned_personnel' => null])->save();
             }
@@ -140,6 +153,65 @@ class AssetAccountabilityService
                 $ctx
             );
         });
+    }
+
+    /**
+     * Bring the history rows in line with the new holder set.
+     * Kept with the same type and leader flag: untouched (no re-acknowledgment).
+     * Kept but type or leader flag changed: updated in place.
+     * Removed: closed. Added: opened.
+     *
+     * @param  array<int, array{0: bool, 1: string}>  $before
+     * @param  array<int, array{0: bool, 1: string}>  $after
+     */
+    private function syncLedger(Asset $asset, array $before, array $after, Collection $users, string $type, AccountabilityContext $ctx): void
+    {
+        $open = AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->get()->keyBy('user_id');
+
+        $removed = array_diff_key($before, $after);
+        if ($removed) {
+            $someoneStays = array_intersect_key($before, $after) !== [];
+            $reason = $after === [] ? 'unassigned' : ($type === 'shared' && $someoneStays ? 'removed_from_group' : 'transferred');
+            // Filter on user_id: Eloquent's Collection::only() matches model ids, not array keys.
+            $this->closeRows($open->filter(fn ($row) => isset($removed[(int) $row->user_id]))->values(), $reason, $ctx);
+        }
+
+        foreach ($after as $userId => [$isLeader, $rowType]) {
+            $row = $open->get($userId);
+            if ($row) {
+                if ($row->is_team_leader !== $isLeader || $row->accountability_type !== $rowType) {
+                    $row->update(['is_team_leader' => $isLeader, 'accountability_type' => $rowType]);
+                }
+                continue;
+            }
+
+            AssetAssignment::create([
+                'asset_id' => $asset->id,
+                'asset_tag' => (string) $asset->asset_tag,
+                'user_id' => $userId,
+                'user_name' => $users[$userId]->name,
+                'accountability_type' => $rowType,
+                'is_team_leader' => $isLeader,
+                'assigned_at' => now(),
+                'assigned_by' => $ctx->actor?->id,
+                'requested_by' => $ctx->requestedBy?->id,
+                'change_request_id' => $ctx->changeRequestId,
+                'source' => $ctx->source,
+                'remarks' => $ctx->remarks,
+            ]);
+        }
+    }
+
+    private function closeRows(Collection $rows, string $reason, AccountabilityContext $ctx, ?string $conditionOnReturn = null): void
+    {
+        foreach ($rows as $row) {
+            $row->update([
+                'released_at' => now(),
+                'released_by' => $ctx->actor?->id,
+                'release_reason' => $reason,
+                'condition_on_return' => $conditionOnReturn,
+            ]);
+        }
     }
 
     /** @return array{0: string, 1: list<int>, 2: ?int} */

@@ -89,6 +89,17 @@ class Asset extends Model
             ->orderByPivot('is_team_leader', 'desc');
     }
 
+    /** Accountability history rows for this asset (open and closed). */
+    public function assignments()
+    {
+        return $this->hasMany(AssetAssignment::class);
+    }
+
+    public function openAssignments()
+    {
+        return $this->assignments()->whereNull('released_at');
+    }
+
     public function photoSubmissions()
     {
         return $this->hasMany(AssetPhotoSubmission::class);

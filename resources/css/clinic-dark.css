@@ -169,3 +169,7 @@
 html[data-clinic-theme=dark] [role=dialog] .asset-detail-assignment-panel { background-color:#252d45!important;border-color:#414c70!important; }
 html[data-clinic-theme=dark] [role=dialog] .asset-detail-financial-panel { background-color:#153b33!important;border-color:#387769!important; }
 html[data-clinic-theme=dark] [role=dialog] .asset-detail-current-value { background-color:#245348!important; }
+html[data-clinic-theme=dark] [role=dialog] .asset-history-panel { background-color:#1d2532!important;border-color:#46536a!important; }
+html[data-clinic-theme=dark] [role=dialog] .asset-history-row { background-color:#232c3b!important;border-color:#46536a!important;color:#e2e8f0; }
+html[data-clinic-theme=dark] [role=dialog] .asset-history-row-current { background-color:#252d45!important;border-color:#414c70!important; }
+html[data-clinic-theme=dark] [role=dialog] .asset-history-row .text-gray-900 { color:#f1f5f9!important; }

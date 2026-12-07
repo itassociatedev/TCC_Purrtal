@@ -14,6 +14,7 @@ import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
+import AssetAccountabilityHistory from '@/Pages/Admin/AssetAccountabilityHistory';
 
 const getArray = (val) => {
     if (Array.isArray(val)) return val;
@@ -1854,6 +1855,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 </div>
                             </div>
                         </div>
+
+                        <AssetAccountabilityHistory assetId={viewingAsset?.id} />
 
                         <div className="mt-8 flex justify-end gap-3">
                             {viewingAsset?.image_path && (
