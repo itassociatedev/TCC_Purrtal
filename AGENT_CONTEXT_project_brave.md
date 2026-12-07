@@ -9,6 +9,7 @@ Read this first if you are an AI agent picking up this work. Written 2026-11-25 
 **`project-brave-merge` is the shared team branch** (since 2026-12-07): it holds the ivan + miel merge plus the fixes
 below. Every developer works on their own `project-brave-<name>` branch cut from it, and work is merged back into it.
 How to clone, update and push: **`TEAM_GIT_WORKFLOW.md`**. Details of the merge: `MERGE_LOG_ivan_miel.md`.
+**Working for Ivan or Miel?** Start with `GUIDE_FOR_IVAN_AND_MIEL.md` (what happened to their code, how to update).
 Nico's machine is now Windows (PHP 8.4 via winget).
 
 - **Merge of ivan + miel** (`44cb707`): ivan's archive replaced delete; miel's approval workflow now queues archive and
