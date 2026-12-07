@@ -89,6 +89,8 @@ class AssetChangeApprovalService
         $request->setLaravelSession($session);
         $request->setUserResolver(fn () => $reviewer);
         $request->attributes->set('asset_change_approval_bypass', true);
+        // Lets AccountabilityContext::fromRequest() record the requester and request id.
+        $request->attributes->set('asset_change_request', $change);
 
         $application = app();
         $originalRequest = $application->make('request');

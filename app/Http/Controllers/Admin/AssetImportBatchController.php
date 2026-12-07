@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetImportBatch;
+use App\Services\AssetAccountabilityService;
 use App\Services\OneDriveAssetPhotoService;
+use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\RequestException;
@@ -50,7 +52,9 @@ class AssetImportBatchController extends Controller
             $mimeType = $this->mimeTypeForWorkbook((string) $batch->original_filename);
             $archiveFilename = $this->archiveFilename($batch);
 
-            DB::transaction(function () use ($batch, &$archiveItemId, $workbook, $mimeType, $archiveFilename) {
+            $accountability = app(AssetAccountabilityService::class);
+            $ctx = AccountabilityContext::fromRequest($request, 'import');
+            DB::transaction(function () use ($batch, &$archiveItemId, $workbook, $mimeType, $archiveFilename, $accountability, $ctx) {
                 $items = $batch->items()->with('asset')->lockForUpdate()->get();
                 foreach ($items as $item) {
                     $asset = $item->asset;
@@ -71,9 +75,25 @@ class AssetImportBatchController extends Controller
                 foreach ($items as $item) {
                     $asset = $item->asset;
                     if ($item->created_by_batch) {
+                        if ($asset->user_id || $asset->accountableUsers()->exists()) {
+                            $accountability->release($asset, 'import_reversed', $ctx);
+                        }
                         $asset->delete();
                     } elseif ($item->before_values) {
-                        $asset->fill($item->before_values);
+                        // Holders go back through the service; it only knows the previous linked user,
+                        // so a previously shared group comes back as personal to its leader.
+                        $before = $item->before_values;
+                        $beforeUserId = !empty($before['user_id']) ? (int) $before['user_id'] : null;
+                        $currentUserId = $asset->user_id ? (int) $asset->user_id : null;
+                        if ($beforeUserId !== $currentUserId) {
+                            if ($beforeUserId) {
+                                $accountability->assign($asset, 'personal', [$beforeUserId], $beforeUserId, $ctx);
+                            } else {
+                                $accountability->release($asset, 'import_reversed', $ctx);
+                            }
+                        }
+                        unset($before['user_id'], $before['accountability_type']);
+                        $asset->fill($before);
                         $asset->saveQuietly();
                     }
                 }

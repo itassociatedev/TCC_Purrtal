@@ -32,6 +32,8 @@ use App\Support\AssetImportWorksheetSelector;
 use App\Support\ImportedPersonnelMatcher;
 use Illuminate\Support\Str;
 use App\Services\AccountabilityPdfService;
+use App\Services\AssetAccountabilityService;
+use App\Support\AccountabilityContext;
 use App\Services\ImageOptimizer;
 use Illuminate\Validation\ValidationException;
 
@@ -313,12 +315,17 @@ class AssetController extends Controller
             'user_ids' => $userIds,
             'team_leader_id' => $type === 'shared' ? $leaderId : null,
         ];
-        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id'])->all();
-        $shared['accountability_type'] = $type;
-        $shared['user_id'] = $leaderId;
+        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'user_id', 'accountability_type'])->all();
         if ($leaderId) {
-            $shared['assigned_personnel'] = User::find($leaderId)?->name;
-            $shared['asset_status'] = 'Assigned';
+            // The holder columns are written by AssetAccountabilityService after the asset is saved.
+            unset($shared['assigned_personnel']);
+        }
+        // Staged (photo) submissions keep the holder in their payload so the review screen can show it;
+        // the service applies it when the photo is approved.
+        $stagedHolder = ['accountability_type' => $type, 'user_id' => $leaderId];
+        if ($leaderId) {
+            $stagedHolder['assigned_personnel'] = User::find($leaderId)?->name;
+            $stagedHolder['asset_status'] = 'Assigned';
         }
         $typedTag = trim((string) ($validated['asset_tag'] ?? ''));
 
@@ -343,7 +350,7 @@ class AssetController extends Controller
 
         $saved = [];
         $staged = [];
-        DB::transaction(function () use ($request, $count, $units, $shared, $tags, $deviation, $pendingTags, $accountability, &$saved, &$staged) {
+        DB::transaction(function () use ($request, $count, $units, $shared, $tags, $deviation, $pendingTags, $accountability, $stagedHolder, &$saved, &$staged) {
             foreach ($tags as $i => $tag) {
                 $asset = new Asset();
                 $asset->fill($shared);
@@ -366,7 +373,7 @@ class AssetController extends Controller
                     if (in_array(strtolower($tag), $pendingTags, true)) {
                         throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} is already waiting for IT approval."]);
                     }
-                    $assetData = $asset->getAttributes();
+                    $assetData = array_merge($asset->getAttributes(), $stagedHolder);
                     $assetData['_accountability'] = $accountability;
                     $this->stageAssetPhoto($request, null, 'new_asset', $assetData, $file);
                     $staged[] = $tag;
@@ -395,16 +402,14 @@ class AssetController extends Controller
         $leaderId = isset($accountability['team_leader_id']) ? (int) $accountability['team_leader_id'] : null;
         if ($type === 'personal') {
             $ids = array_slice($ids, 0, 1);
+            $leaderId = $ids[0] ?? null;
+        }
+        if (!$ids) {
+            // No employee: the asset keeps the status from the form, so there is nothing to assign.
+            return;
         }
 
-        $pivotData = array_fill_keys($ids, [
-            'is_team_leader' => false,
-            'accountability_type' => $type,
-        ]);
-        if ($type === 'shared' && $leaderId && in_array($leaderId, $ids, true)) {
-            $pivotData[$leaderId]['is_team_leader'] = true;
-        }
-        $asset->accountableUsers()->sync($pivotData);
+        app(AssetAccountabilityService::class)->assign($asset, $type, $ids, $leaderId, AccountabilityContext::fromRequest(request(), 'create'));
     }
 
 public function update(Request $request, Asset $asset)
@@ -435,6 +440,18 @@ public function update(Request $request, Asset $asset)
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
         ]);
 
+        // The edit form sends the asset's current user_id (for a shared asset, the leader). Only a
+        // different value is a change of holder, and that is refused on shared assets.
+        $changesHolder = false;
+        $newHolderId = null;
+        if ($request->has('user_id')) {
+            $newHolderId = $request->filled('user_id') ? (int) $request->input('user_id') : null;
+            $changesHolder = $newHolderId !== ($asset->user_id ? (int) $asset->user_id : null);
+        }
+        if ($changesHolder && $asset->accountability_type === 'shared') {
+            return back()->withErrors(['user_id' => 'This asset has shared accountability. Use the Accountability editor to change holders.']);
+        }
+
         if ($request->hasFile('image')) {
             if (AssetPhotoSubmission::where('asset_id', $asset->id)->where('status', 'pending')->exists()) {
                 return back()->withErrors(['image' => 'This asset already has a photo or asset update waiting for IT review.']);
@@ -451,10 +468,13 @@ public function update(Request $request, Asset $asset)
             return back()->with('success', 'Asset changes and photo were submitted for IT review. Current asset details remain unchanged until approval.');
         }
 
-        // Imported assets keep the employee only as text (assigned_personnel) with no linked user.
-        // Remember that, so saving an edit does not read the empty user_id as "unassign".
-        $previousUserId = $asset->user_id;
-        $asset->fill($request->except('image'));
+        // Holder columns are written only by AssetAccountabilityService. Free-text personnel (imported
+        // names with no linked user) can still be edited while the asset has no linked holder.
+        $except = ['image', 'user_id', 'accountability_type'];
+        if ($asset->user_id || $changesHolder) {
+            $except[] = 'assigned_personnel';
+        }
+        $asset->fill($request->except($except));
 
         //泙 HANDLE IMAGE UPDATE
         if (!empty($asset->purchase_date) && !empty($asset->warranty_expiration)) {
@@ -467,17 +487,14 @@ public function update(Request $request, Asset $asset)
         $asset->total_value = ($asset->unit_value * $asset->qty);
         $asset->save();
 
-        // Keep the legacy single-assignee transfer form in sync with the
-        // many-to-many accountability records. Shared assignments use the
-        // dedicated accountability editor.
-        if ($request->has('user_id') && ($request->input('user_id') || $previousUserId)) {
-            $assignedId = $request->input('user_id') ? (int) $request->input('user_id') : null;
-            $asset->accountability_type = 'personal';
-            $asset->user_id = $assignedId;
-            $asset->assigned_personnel = $assignedId ? User::find($assignedId)?->name : null;
-            $asset->asset_status = $assignedId ? 'Assigned' : 'In Storage';
-            $asset->save();
-            $asset->accountableUsers()->sync($assignedId ? [$assignedId => ['is_team_leader' => false, 'accountability_type' => 'personal']] : []);
+        if ($changesHolder) {
+            app(AssetAccountabilityService::class)->assign(
+                $asset,
+                'personal',
+                $newHolderId ? [$newHolderId] : [],
+                $newHolderId,
+                AccountabilityContext::fromRequest($request, 'edit')
+            );
         }
 
         return back()->with('success', 'Asset updated successfully.');
@@ -603,21 +620,23 @@ public function update(Request $request, Asset $asset)
         }
         if ($leader && !in_array($leader, $ids, true)) $ids[] = $leader;
 
-        foreach (Asset::whereIn('id', $data['ids'])->get() as $asset) {
-            $asset->update([
-                'user_id' => $leader,
-                'assigned_personnel' => $leader ? User::find($leader)?->name : null,
-                'branch' => $data['branch'] ?? null,
-                'department' => $data['department'] ?? null,
-                'accountability_type' => $type,
-                'asset_status' => $ids ? 'Assigned' : 'In Storage',
-            ]);
-            $pivotData = array_fill_keys($ids, ['is_team_leader' => false, 'accountability_type' => $type]);
-            $asset->accountableUsers()->sync($pivotData);
-            if ($leader && in_array($leader, $ids, true)) {
-                $asset->accountableUsers()->updateExistingPivot($leader, ['is_team_leader' => true, 'accountability_type' => $type]);
+        // The transfer form always sends branch and department, empty when the user picked none.
+        // Empty means "keep the asset's current value", not "clear it".
+        $location = array_filter([
+            'branch' => $data['branch'] ?? null,
+            'department' => $data['department'] ?? null,
+        ], fn ($value) => filled($value));
+        $service = app(AssetAccountabilityService::class);
+        $ctx = AccountabilityContext::fromRequest($request, 'bulk_transfer');
+
+        DB::transaction(function () use ($data, $location, $service, $ctx, $type, $ids, $leader) {
+            foreach (Asset::whereIn('id', $data['ids'])->get() as $asset) {
+                if ($location) {
+                    $asset->update($location);
+                }
+                $service->assign($asset, $type, $ids, $leader, $ctx);
             }
-        }
+        });
 
         // 🟢 RECORD ACTION TO SYSTEM LOGS
         try {
@@ -640,13 +659,13 @@ public function update(Request $request, Asset $asset)
     public function unassign(Request $request)
     {
         $data = $request->validate(['ids' => ['required', 'array', 'min:1'], 'ids.*' => ['integer', 'exists:assets,id']]);
-        Asset::whereIn('id', $data['ids'])->update([
-            'user_id' => null,
-            'assigned_personnel' => null,
-            'asset_status' => 'In Storage',
-        ]);
-
-        DB::table('asset_user')->whereIn('asset_id', $data['ids'])->delete();
+        $service = app(AssetAccountabilityService::class);
+        $ctx = AccountabilityContext::fromRequest($request, 'unassign');
+        DB::transaction(function () use ($data, $service, $ctx) {
+            foreach (Asset::whereIn('id', $data['ids'])->get() as $asset) {
+                $service->release($asset, 'unassigned', $ctx);
+            }
+        });
         return back()->with('success', 'Selected assets were unassigned and moved to In Storage.');
     }
 
@@ -672,23 +691,45 @@ public function update(Request $request, Asset $asset)
             if (!$leader) return back()->withErrors(['team_leader_id' => 'Select the team leader for shared accountability.']);
             if (!in_array($leader, $ids, true)) $ids[] = $leader;
         }
-        $asset->update([
-            'accountability_type' => $data['type'],
-            'user_id' => $leader,
-            'assigned_personnel' => $leader ? User::find($leader)?->name : null,
-            'branch' => $data['branch'] ?? $asset->branch,
-            'department' => $data['department'] ?? $asset->department,
-            'area' => $data['area'] ?? $asset->area,
-            'asset_status' => $ids ? 'Assigned' : 'In Storage',
-        ]);
-        // Sync pivot with accountability_type included
-        $pivotData = array_fill_keys($ids, ['is_team_leader' => false, 'accountability_type' => $data['type']]);
-        $asset->accountableUsers()->sync($pivotData);
-        if ($leader && in_array($leader, $ids, true)) {
-            $asset->accountableUsers()->updateExistingPivot($leader, ['is_team_leader' => true, 'accountability_type' => $data['type']]);
-        }
+        DB::transaction(function () use ($request, $asset, $data, $ids, $leader) {
+            $asset->update([
+                'branch' => $data['branch'] ?? $asset->branch,
+                'department' => $data['department'] ?? $asset->department,
+                'area' => $data['area'] ?? $asset->area,
+            ]);
+            app(AssetAccountabilityService::class)->assign(
+                $asset,
+                $data['type'],
+                $ids,
+                $leader,
+                AccountabilityContext::fromRequest($request, 'editor')
+            );
+        });
 
         return back()->with('success', 'Asset accountability updated.');
+    }
+
+    /**
+     * Imports: a row whose personnel matches an employee assigns that employee (personal) through the
+     * service, so the pivot row exists. An unmatched name stays as free text with no linked user.
+     * A row with no (or an unmatched) name releases any linked holder the asset had.
+     */
+    private function applyImportedPersonnel(Asset $asset, ?User $user, string $person, ?string $status, AccountabilityContext $ctx): void
+    {
+        $service = app(AssetAccountabilityService::class);
+        if ($user) {
+            $service->assign($asset, 'personal', [$user->id], $user->id, $ctx);
+
+            return;
+        }
+
+        if ($asset->user_id || $asset->accountableUsers()->exists()) {
+            $service->release($asset, 'unassigned', $ctx);
+        }
+        $asset->forceFill([
+            'assigned_personnel' => $person !== '' ? $person : null,
+            'asset_status' => $status,
+        ])->save();
     }
 
     public function importSpreadsheet(Request $request)
@@ -763,7 +804,8 @@ public function update(Request $request, Asset $asset)
             $fallbackBranch = trim((string) $request->input('fallback_branch')) ?: null;
             $employees = User::query()->get(['id', 'name']);
 
-            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, &$created, &$updated, &$unmatchedPersonnelCount) {
+            $importCtx = AccountabilityContext::fromRequest($request, 'import');
+            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, &$created, &$updated, &$unmatchedPersonnelCount) {
                 $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
                 foreach ($this->expandImportRows($assocRows, $workbookBranch ?: $fallbackBranch) as $row) {
                     $tag = trim((string) ($row['tag'] ?? $row['asset tag'] ?? $row['assettag'] ?? $row['asset_tag'] ?? ''));
@@ -801,7 +843,6 @@ public function update(Request $request, Asset $asset)
                         'color' => $row['color'] ?? null, 'category' => $row['category'] ?? null,
                         'classification' => $row['asset classification'] ?? $row['classification'] ?? $row['noncurrent/supplies'] ?? null, 'department' => $row['department'] ?? null,
                         'branch' => $branch, 'area' => $row['area'] ?? null, 'supplier_name' => $row['supplier'] ?? null,
-                        'assigned_personnel' => $person ?: null, 'user_id' => $user?->id,
                         'purchase_date' => self::parseImportDate($row['date'] ?? $row['purchased date'] ?? $row['purchase date'] ?? $row['purchase_date'] ?? null),
                         'warranty_expiration' => self::parseImportDate($row['warranty expiration'] ?? $row['warranty exp.'] ?? $row['warranty exp'] ?? $row['warranty date'] ?? null),
                         'condition' => $row['condition'] ?? 'Good', 'asset_status' => $person ? 'Assigned' : ($row['status'] ?? 'New'),
@@ -810,6 +851,7 @@ public function update(Request $request, Asset $asset)
                     ]);
                     $asset->total_value = $asset->qty * $asset->unit_value;
                     $asset->save();
+                    $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
                     $afterHash = hash('sha256', json_encode($asset->fresh()->getAttributes(), JSON_UNESCAPED_UNICODE));
                     $batch->items()->create(['asset_id' => $asset->id, 'created_by_batch' => $isNew, 'before_values' => $before, 'after_hash' => $afterHash]);
                     $isNew ? $created++ : $updated++;
@@ -1136,8 +1178,6 @@ public function update(Request $request, Asset $asset)
                 $asset->model_no = trim($row['model no.'] ?? $row['model no'] ?? '') ?: null;
                 $asset->color = trim($row['color'] ?? '') ?: null;
                 $asset->category = trim($row['category'] ?? '') ?: null;
-                $asset->assigned_personnel = $personnelName ?: null;
-                $asset->user_id = $user ? $user->id : null;
                 $asset->department = trim($row['department'] ?? '') ?: null;
                 $asset->branch = trim($row['branch'] ?? '') ?: null;
                 $asset->area = trim($row['area'] ?? '') ?: null;
@@ -1152,6 +1192,7 @@ public function update(Request $request, Asset $asset)
                 $asset->asset_status = !empty($personnelName) ? 'Assigned' : (trim($row['status'] ?? '') ?: 'New');
                 
                 $asset->save();
+                $this->applyImportedPersonnel($asset, $user, $personnelName, $asset->asset_status, AccountabilityContext::fromRequest($request, 'import'));
                 
                 $importedCount++;
             }
