@@ -176,7 +176,20 @@ class AssetApprovalController extends Controller
             'associates' => $associates,
             'canApprove' => AssetAccess::canReviewAssetActions($user),
             'canManageDelegations' => AssetAccess::canManageAssetDelegations($user),
-            'initialTab' => $request->query('tab') === 'photos' ? 'photos' : 'changes',
+            // Staff issue reports and return requests (sent from My Assets) are handled here too.
+            'canHandleStaffRequests' => $canHandleStaffRequests = AssetStaffRequestController::canHandle($user),
+            'openStaffRequestCount' => $canHandleStaffRequests
+                ? \App\Models\AssetStaffRequest::whereIn('status', AssetStaffRequestController::ACTIVE_STATUSES)->count()
+                : 0,
+            'canConfirmReturnsDirectly' => AssetAccess::canManageAssets($user),
+            'conditionOptions' => $canHandleStaffRequests
+                ? (app(\App\Services\AssetDropdownOptionService::class)->forForms()['conditions'] ?? [])
+                : [],
+            'initialTab' => match ($request->query('tab')) {
+                'photos' => 'photos',
+                'staff-requests' => $canHandleStaffRequests ? 'staffRequests' : 'changes',
+                default => 'changes',
+            },
             'initialRequestView' => in_array($request->query('view'), ['mine', 'history'], true)
                 ? $request->query('view')
                 : 'queue',

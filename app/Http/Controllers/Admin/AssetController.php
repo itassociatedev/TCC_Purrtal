@@ -91,10 +91,6 @@ class AssetController extends Controller
             'assets' => $assets,
             // Paper acknowledgments follow the server rule (canManageAssets); the page's own canManageAssets is wider.
             'canRecordPaperAcknowledgment' => AssetAccess::canManageAssets($user),
-            'canHandleStaffRequests' => \App\Http\Controllers\Admin\AssetStaffRequestController::canHandle($user),
-            'openStaffRequestCount' => \App\Http\Controllers\Admin\AssetStaffRequestController::canHandle($user)
-                ? \App\Models\AssetStaffRequest::whereIn('status', \App\Http\Controllers\Admin\AssetStaffRequestController::ACTIVE_STATUSES)->count()
-                : 0,
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'users' => $users,
             'leaderUserIds' => $leaderUserIds,

@@ -15,7 +15,6 @@ import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
 import AssetAccountabilityHistory from '@/Pages/Admin/AssetAccountabilityHistory';
-import AssetStaffRequests from '@/Pages/Admin/AssetStaffRequests';
 
 const getArray = (val) => {
     if (Array.isArray(val)) return val;
@@ -42,7 +41,7 @@ const leaderPriority = (user) => {
     return 3;
 };
 
-export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false, canHandleStaffRequests = false, openStaffRequestCount = 0 }) {
+export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -1228,19 +1227,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <div className="flex items-center gap-2 px-4 pt-3 border-b border-gray-200" role="tablist" aria-label="Asset views">
                                 <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { closeModal(); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'overview' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Overview</button>
                                 <button type="button" role="tab" aria-selected={activeTab === 'assetList'} onClick={() => { closeModal(); setActiveTab('assetList'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'assetList' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Asset List</button>
-                                {canHandleStaffRequests && (
-                                    <button type="button" role="tab" aria-selected={activeTab === 'staffRequests'} onClick={() => { closeModal(); setActiveTab('staffRequests'); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 inline-flex items-center gap-2 ${activeTab === 'staffRequests' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>
-                                        Staff Requests
-                                        {openStaffRequestCount > 0 && <span className="min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] leading-none">{openStaffRequestCount}</span>}
-                                    </button>
-                                )}
                             </div>
                             <div className="p-4">
                                 {activeTab === 'overview' && renderFilterPanel()}
                                 {activeTab === 'assetList' && renderFilterPanel()}
-                                {activeTab === 'staffRequests' && canHandleStaffRequests && (
-                                    <AssetStaffRequests conditionOptions={assetOptions?.conditions || []} canConfirmDirectly={canRecordPaperAcknowledgment} />
-                                )}
                             </div>
                         </div>
                     )}

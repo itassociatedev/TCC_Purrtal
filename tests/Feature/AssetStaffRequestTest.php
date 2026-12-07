@@ -261,14 +261,22 @@ class AssetStaffRequestTest extends TestCase
         $this->assertNotNull($asset->fresh()->user_id);
     }
 
-    public function test_assets_page_shows_the_open_request_count(): void
+    public function test_asset_approvals_page_shows_the_staff_requests_tab_and_open_count(): void
     {
         $employee = User::factory()->create();
         $asset = $this->personal($employee);
         $this->returnRequest($employee, $asset);
 
+        $this->actingAs($this->itUser('IT Supervisor'))->get(route('admin.assets.approvals.index', ['tab' => 'staff-requests']))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('canHandleStaffRequests', true)
+                ->where('openStaffRequestCount', 1)
+                ->where('initialTab', 'staffRequests')
+                ->etc());
+
         $this->actingAs($this->itUser('IT Supervisor'))->get(route('admin.assets.index'))
             ->assertOk()
-            ->assertInertia(fn ($page) => $page->where('canHandleStaffRequests', true)->where('openStaffRequestCount', 1)->etc());
+            ->assertInertia(fn ($page) => $page->missing('canHandleStaffRequests')->etc());
     }
 }
