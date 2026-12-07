@@ -1,0 +1,198 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Asset;
+use App\Models\Role;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+/**
+ * Accountability plan, Phase 0: pins today's behaviour that must not change while the
+ * accountability writes move into AssetAccountabilityService. Bugs A-E are tested separately
+ * in AssetAccountabilityTest.
+ */
+class AssetAccountabilityBaselineTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function admin(): User
+    {
+        return User::factory()->create(['role_id' => Role::create(['name' => 'Admin'])->id]);
+    }
+
+    private function holders(Asset $asset): array
+    {
+        return $asset->fresh()->accountableUsers
+            ->mapWithKeys(fn ($u) => [$u->id => [(bool) $u->pivot->is_team_leader, $u->pivot->accountability_type]])
+            ->all();
+    }
+
+    private function holderTypes(Asset $asset): array
+    {
+        return $asset->fresh()->accountableUsers->mapWithKeys(fn ($u) => [$u->id => $u->pivot->accountability_type])->all();
+    }
+
+    public function test_store_personal_sets_the_holder_and_pivot(): void
+    {
+        $admin = $this->admin();
+        $employee = User::factory()->create(['name' => 'Ana Cruz']);
+
+        $this->actingAs($admin)->post(route('admin.assets.store'), [
+            'name' => 'Laptop', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'New',
+            'accountability_type' => 'personal', 'user_id' => $employee->id,
+        ])->assertSessionHasNoErrors();
+
+        $asset = Asset::where('name', 'Laptop')->firstOrFail();
+        $this->assertSame($employee->id, $asset->user_id);
+        $this->assertSame('Ana Cruz', $asset->assigned_personnel);
+        $this->assertSame('Assigned', $asset->asset_status);
+        $this->assertSame([$employee->id => [false, 'personal']], $this->holders($asset));
+    }
+
+    public function test_store_without_an_employee_keeps_the_form_status(): void
+    {
+        $this->actingAs($this->admin())->post(route('admin.assets.store'), [
+            'name' => 'Spare Mouse', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'New',
+        ])->assertSessionHasNoErrors();
+
+        $asset = Asset::where('name', 'Spare Mouse')->firstOrFail();
+        $this->assertNull($asset->user_id);
+        $this->assertSame('New', $asset->asset_status);
+        $this->assertSame([], $this->holders($asset));
+    }
+
+    public function test_store_shared_puts_leader_and_members_in_the_pivot(): void
+    {
+        $admin = $this->admin();
+        $member = User::factory()->create();
+        $leader = User::factory()->create(['name' => 'Leader Person']);
+
+        $this->actingAs($admin)->post(route('admin.assets.store'), [
+            'name' => 'Printer', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'New',
+            'accountability_type' => 'shared', 'user_ids' => [$member->id], 'team_leader_id' => $leader->id,
+        ])->assertSessionHasNoErrors();
+
+        $asset = Asset::where('name', 'Printer')->firstOrFail();
+        $this->assertSame('shared', $asset->accountability_type);
+        $this->assertSame($leader->id, $asset->user_id);
+        $this->assertSame('Leader Person', $asset->assigned_personnel);
+        $this->assertEquals([$member->id => [false, 'shared'], $leader->id => [true, 'shared']], $this->holders($asset));
+    }
+
+    public function test_accountability_editor_sets_personal_and_shared(): void
+    {
+        $admin = $this->admin();
+        $a = User::factory()->create();
+        $b = User::factory()->create();
+        $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00001', 'branch' => 'Makati']);
+
+        $this->actingAs($admin)->post(route('admin.assets.accountability', $asset), [
+            'type' => 'personal', 'user_ids' => [$a->id], 'team_leader_id' => $a->id, 'department' => 'Finance',
+        ])->assertSessionHasNoErrors();
+        // Personal holders: only who and the type are pinned. The editor used to set is_team_leader
+        // on a personal holder while create did not; the service now always stores false for personal.
+        $this->assertSame([$a->id => 'personal'], $this->holderTypes($asset));
+        $this->assertSame('Finance', $asset->fresh()->department);
+        $this->assertSame('Assigned', $asset->fresh()->asset_status);
+
+        $this->actingAs($admin)->post(route('admin.assets.accountability', $asset), [
+            'type' => 'shared', 'user_ids' => [$a->id, $b->id], 'team_leader_id' => $b->id,
+        ])->assertSessionHasNoErrors();
+        $this->assertEquals([$a->id => [false, 'shared'], $b->id => [true, 'shared']], $this->holders($asset));
+        $this->assertSame($b->id, $asset->fresh()->user_id);
+        $this->assertSame('Finance', $asset->fresh()->department);
+    }
+
+    public function test_accountability_editor_rejects_shared_without_a_leader(): void
+    {
+        $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00001']);
+
+        $this->actingAs($this->admin())->post(route('admin.assets.accountability', $asset), [
+            'type' => 'shared', 'user_ids' => [User::factory()->create()->id],
+        ])->assertSessionHasErrors('team_leader_id');
+    }
+
+    public function test_bulk_transfer_moves_assets_to_the_new_holder(): void
+    {
+        $admin = $this->admin();
+        $old = User::factory()->create();
+        $new = User::factory()->create(['name' => 'New Holder']);
+        $assets = collect([1, 2])->map(fn ($i) => Asset::create(['name' => "Chair $i", 'asset_tag' => "MKT-0000$i", 'user_id' => $old->id]));
+
+        $this->actingAs($admin)->post(route('admin.assets.bulk-transfer'), [
+            'ids' => $assets->pluck('id')->all(), 'accountability_type' => 'personal',
+            'user_id' => $new->id, 'user_ids' => [$new->id], 'team_leader_id' => $new->id,
+            'branch' => 'Alabang', 'department' => 'Finance',
+        ])->assertSessionHasNoErrors();
+
+        foreach ($assets as $asset) {
+            $fresh = $asset->fresh();
+            $this->assertSame($new->id, $fresh->user_id);
+            $this->assertSame('New Holder', $fresh->assigned_personnel);
+            $this->assertSame('Alabang', $fresh->branch);
+            $this->assertSame('Finance', $fresh->department);
+            $this->assertSame([$new->id => 'personal'], $this->holderTypes($asset));
+        }
+    }
+
+    public function test_unassign_clears_holders_and_moves_to_storage(): void
+    {
+        $holder = User::factory()->create();
+        $asset = Asset::create(['name' => 'Monitor', 'asset_tag' => 'MKT-00001', 'user_id' => $holder->id, 'asset_status' => 'Assigned']);
+        $asset->accountableUsers()->sync([$holder->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+
+        $this->actingAs($this->admin())->post(route('admin.assets.unassign'), ['ids' => [$asset->id]])
+            ->assertSessionHasNoErrors();
+
+        $fresh = $asset->fresh();
+        $this->assertNull($fresh->user_id);
+        $this->assertNull($fresh->assigned_personnel);
+        $this->assertSame('In Storage', $fresh->asset_status);
+        $this->assertSame([], $this->holders($asset));
+    }
+
+    public function test_my_assets_lists_personal_and_shared_assets(): void
+    {
+        $employee = User::factory()->create();
+        $leader = User::factory()->create();
+        $personal = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001', 'user_id' => $employee->id, 'accountability_type' => 'personal']);
+        $personal->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+        $shared = Asset::create(['name' => 'Team Printer', 'asset_tag' => 'MKT-00002', 'user_id' => $leader->id, 'accountability_type' => 'shared']);
+        $shared->accountableUsers()->sync([
+            $employee->id => ['is_team_leader' => false, 'accountability_type' => 'shared'],
+            $leader->id => ['is_team_leader' => true, 'accountability_type' => 'shared'],
+        ]);
+
+        $this->actingAs($employee)->get(route('staff.assets.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/MyAsset')
+                ->has('personalAssets', 1)
+                ->where('personalAssets.0.name', 'My Laptop')
+                ->has('sharedAssets', 1)
+                ->where('sharedAssets.0.name', 'Team Printer'));
+    }
+
+    public function test_staff_accountability_pdf_downloads(): void
+    {
+        $employee = User::factory()->create(['name' => 'Ana Cruz']);
+        $asset = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001', 'user_id' => $employee->id]);
+        $asset->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+
+        $response = $this->actingAs($employee)->get(route('staff.assets.accountability-pdf'));
+
+        $response->assertOk();
+        $this->assertSame('application/pdf', $response->headers->get('Content-Type'));
+    }
+
+    public function test_profile_renders_with_assets(): void
+    {
+        $employee = User::factory()->create();
+        $asset = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001', 'user_id' => $employee->id]);
+        $asset->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+
+        $this->actingAs($employee)->get(route('profile.edit'))->assertOk();
+    }
+}
