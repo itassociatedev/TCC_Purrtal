@@ -6,6 +6,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import PhotoReview from '@/Pages/Assets/PhotoReview';
+import AssetStaffRequests from '@/Pages/Admin/AssetStaffRequests';
 
 const localDateTime = date => {
     const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -242,6 +243,10 @@ export default function AssetApprovals({
     canHandOff = false,
     changeHandoffs = {},
     photoHandoffs = {},
+    canHandleStaffRequests = false,
+    openStaffRequestCount = 0,
+    canConfirmReturnsDirectly = false,
+    conditionOptions = [],
     initialTab = 'changes',
     initialRequestView = 'queue',
     initialPhotoTab = 'pending',
@@ -312,6 +317,18 @@ export default function AssetApprovals({
                     >
                         Photo Submissions ({pendingCount})
                     </button>
+                    {canHandleStaffRequests && (
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={tab === 'staffRequests'}
+                            onClick={() => setTab('staffRequests')}
+                            className={`border-b-2 px-4 py-3 text-sm font-bold inline-flex items-center gap-2 ${tab === 'staffRequests' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500'}`}
+                        >
+                            Staff Requests
+                            {openStaffRequestCount > 0 && <span className="min-w-[1.25rem] rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] leading-none text-white">{openStaffRequestCount}</span>}
+                        </button>
+                    )}
                 </div>
 
                 {tab === 'changes' && canManageDelegations && (
@@ -582,6 +599,12 @@ export default function AssetApprovals({
                             ? submission => <HandoffControl type="photo" id={submission.id} holder={photoHandoffs[submission.id]} associates={associates} />
                             : null}
                     />
+                )}
+
+                {tab === 'staffRequests' && canHandleStaffRequests && (
+                    <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+                        <AssetStaffRequests conditionOptions={conditionOptions} canConfirmDirectly={canConfirmReturnsDirectly} />
+                    </section>
                 )}
             </div>
         </SidebarLayout>

@@ -1,6 +1,6 @@
 import { downloadCsv } from '@/Utils/csv.mjs';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Head, usePage, router } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import Modal from '@/Components/Modal';
 import TextInput from '@/Components/TextInput';
@@ -9,6 +9,16 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { getAssetLinks } from '@/Config/navigation'; 
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+import StaffAssetActionModal, { ISSUE_TYPE_LABELS } from '@/Components/Assets/StaffAssetActionModal';
+
+const REQUEST_STATUS = {
+    open: ['Open', 'bg-amber-50 text-amber-700 border-amber-200'],
+    in_progress: ['In progress', 'bg-sky-50 text-sky-700 border-sky-200'],
+    resolved: ['Resolved', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+    rejected: ['Rejected', 'bg-gray-100 text-gray-600 border-gray-200'],
+};
+
+const RELEASE_LABELS = { transferred: 'Transferred', returned: 'Returned', unassigned: 'Unassigned', archived: 'Archived', offboarded: 'Offboarded', import_reversed: 'Import reversed', removed_from_group: 'Removed from group' };
 
 const getArray = (val) => {
     if (Array.isArray(val)) return val;
@@ -21,10 +31,9 @@ const getSafeStr = (val) => {
     return String(val).toLowerCase().trim();
 };
 
-export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAssets = [] }) {
+export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAssets = [], issueTypes }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : []; 
     const departmentName = auth?.user?.department?.name || auth?.user?.department || 'Your Department';
-    const isSuperAdmin = ['admin', 'super admin', 'director of corporate services and operations'].includes(String(auth?.user?.role?.name || auth?.user?.role || '').toLowerCase().trim());
     
     // SAFE DATA ARRAYS
     const rawAssets = getArray(myAssets);
@@ -113,10 +122,20 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
     const [showOnlySelected, setShowOnlySelected] = useState(false);
 
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
-    const [viewingAsset, setViewingAsset] = useState(null);
+    // Kept as an id so the modal shows fresh data after an action reloads the page props.
+    const [viewingAssetId, setViewingAssetId] = useState(null);
+    const viewingAsset = rawAssets.find(asset => asset?.id === viewingAssetId) || null;
+    const mine = viewingAsset?.my_accountability || null;
+    const [action, setAction] = useState(null); // 'acknowledge' | 'issue' | 'return'
 
-    const openViewModal = (asset) => { setViewingAsset(asset); setIsViewModalOpen(true); };
-    const closeViewModal = () => { setIsViewModalOpen(false); setTimeout(() => setViewingAsset(null), 300); };
+    const openViewModal = (asset) => { setViewingAssetId(asset?.id ?? null); setIsViewModalOpen(true); };
+    const closeViewModal = () => { setIsViewModalOpen(false); setTimeout(() => setViewingAssetId(null), 300); };
+
+    // Profile links here with ?asset=ID: open that asset straight away.
+    useEffect(() => {
+        const requested = Number(new URLSearchParams(window.location.search).get('asset'));
+        if (requested && rawAssets.some(asset => asset?.id === requested)) openViewModal({ id: requested });
+    }, []);
 
     const safeFormatDate = (dateString) => {
         if (!dateString) return '-';
@@ -339,12 +358,6 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
             csvRows.push(row);
         });
         downloadCsv('Department_Assets_Export.xlsx', headers, csvRows);
-        
-        if (isSuperAdmin) {
-            try {
-                router.post(route('admin.assets.log-export'), {}, { preserveScroll: true, preserveState: true });
-            } catch (e) { console.log('Export logged locally'); }
-        }
     };
 
     return (
@@ -488,7 +501,7 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
                             <section key={title} className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
                                 <div className="flex justify-between items-center mb-3"><h3 className="font-black text-gray-900">{title}</h3><span className="text-xs font-bold text-indigo-600">{items.length} asset{items.length === 1 ? '' : 's'}</span></div>
                                 <div className="max-h-36 overflow-y-auto divide-y divide-gray-100">
-                                    {items.length ? items.map(asset => <button key={asset.id} type="button" onClick={() => openViewModal(asset)} className="w-full text-left py-2 text-sm hover:bg-indigo-50 px-2 rounded"><span className="font-bold text-indigo-700">{asset.name}</span><span className="ml-2 text-xs text-gray-500">{asset.asset_tag}</span></button>) : <p className="text-sm text-gray-500 py-2">No assets in this section.</p>}
+                                    {items.length ? items.map(asset => <button key={asset.id} type="button" onClick={() => openViewModal(asset)} className="w-full text-left py-2 text-sm hover:bg-indigo-50 px-2 rounded flex items-center justify-between gap-2"><span><span className="font-bold text-indigo-700">{asset.name}</span><span className="ml-2 text-xs text-gray-500">{asset.asset_tag}</span></span>{asset?.my_accountability?.pending && <span className="px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest bg-amber-50 text-amber-700 border-amber-200">Acknowledge</span>}</button>) : <p className="text-sm text-gray-500 py-2">No assets in this section.</p>}
                                 </div>
                             </section>
                         ))}
@@ -743,7 +756,7 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
                                 <div className="flex justify-between pb-1"><span className="text-gray-500 font-bold text-xs">Color:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.color || 'N/A'}</span></div>
                             </div>
 
-                            <div className="space-y-4 bg-indigo-50/50 p-5 rounded-lg border border-indigo-50">
+                            <div className="asset-detail-assignment-panel space-y-4 bg-indigo-50/50 p-5 rounded-lg border border-indigo-50">
                                 <h4 className="text-[11px] font-black text-indigo-400 uppercase tracking-wider mb-2">Assignment Details</h4>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2">
                                     <span className="text-gray-500 font-bold text-xs">Assigned To:</span> 
@@ -756,7 +769,7 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
                                 <div className="flex justify-between pb-1"><span className="text-gray-500 font-bold text-xs">Area:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.area || 'N/A'}</span></div>
                             </div>
 
-                            <div className="space-y-4 bg-emerald-50/50 p-5 rounded-lg border border-emerald-50 md:col-span-2">
+                            <div className="asset-detail-financial-panel space-y-4 bg-emerald-50/50 p-5 rounded-lg border border-emerald-50 md:col-span-2">
                                 <h4 className="text-[11px] font-black text-emerald-500 uppercase tracking-wider mb-2">Procurement & Financials</h4>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                                     <div className="flex justify-between border-b border-emerald-100 pb-2"><span className="text-gray-500 font-bold text-xs">Supplier:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.supplier_name || 'N/A'}</span></div>
@@ -780,13 +793,91 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
                                         <span className="text-gray-500 font-bold text-xs">Accumulated Depreciation:</span> 
                                         <span className="font-black text-red-500 text-xs">- ₱{getDepreciationData(viewingAsset).accumulated.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
                                     </div>
-                                    <div className="flex justify-between pb-1 pt-2 bg-emerald-100/50 px-2 rounded -mx-2">
+                                    <div className="asset-detail-current-value flex justify-between pb-1 pt-2 bg-emerald-100/50 px-2 rounded -mx-2">
                                         <span className="text-emerald-800 font-black text-xs uppercase">Current Book Value:</span> 
                                         <span className="font-black text-emerald-700 text-sm">₱{getDepreciationData(viewingAsset).current.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
                                     </div>
                                 </div>
                             </div>
                         </div>
+
+                        {mine && (
+                            <div className="my-accountability-panel mt-6 rounded-lg border border-indigo-100 bg-white p-5 space-y-4">
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                    <div>
+                                        <h4 className="text-[11px] font-black text-indigo-500 uppercase tracking-wider">Your accountability</h4>
+                                        <p className="mt-1 text-sm text-gray-800">
+                                            {mine.type === 'shared' ? (mine.is_team_leader ? 'Shared — you are the team leader' : `Shared — leader: ${mine.leader_name || 'none yet'}`) : 'Personal'}
+                                            {' · '}assigned {safeFormatDate(mine.assigned_at)}
+                                        </p>
+                                        <p className="text-sm text-gray-600">
+                                            {mine.pending
+                                                ? <span className="font-bold text-amber-700">Not acknowledged yet</span>
+                                                : mine.acknowledged_at
+                                                    ? `Acknowledged ${mine.acknowledgment_method === 'paper' ? 'on paper' : 'in the app'} on ${safeFormatDate(mine.acknowledged_at)}`
+                                                    : 'Existing record'}
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                        {mine.pending && (
+                                            <button type="button" onClick={() => setAction('acknowledge')} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-amber-700">Acknowledge</button>
+                                        )}
+                                        <button type="button" disabled={mine.has_open_issue} title={mine.has_open_issue ? 'You already have an open issue report for this asset.' : undefined} onClick={() => setAction('issue')} className="rounded-md border border-rose-200 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-rose-700 hover:bg-rose-50 disabled:opacity-50">Report an issue</button>
+                                        {mine.can_request_return && (
+                                            <button type="button" disabled={mine.has_open_return} title={mine.has_open_return ? 'You already asked to return this asset.' : undefined} onClick={() => setAction('return')} className="rounded-md border border-violet-200 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-violet-700 hover:bg-violet-50 disabled:opacity-50">Request return</button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {mine.type === 'shared' && mine.members?.length > 0 && (
+                                    <div>
+                                        <h5 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-1">Holders</h5>
+                                        <ul className="flex flex-wrap gap-2">
+                                            {mine.members.map(member => (
+                                                <li key={member.name + String(member.is_team_leader)} className="rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-700">
+                                                    {member.name}{member.is_you ? ' (you)' : ''}{member.is_team_leader ? ' · leader' : ''}
+                                                    <span className={`ml-1 font-bold ${member.acknowledged ? 'text-emerald-600' : 'text-amber-600'}`}>{member.acknowledged ? '✓' : '· pending'}</span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+
+                                {mine.requests?.length > 0 && (
+                                    <div>
+                                        <h5 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-1">Your requests</h5>
+                                        <ul className="space-y-1">
+                                            {mine.requests.map(request => {
+                                                const [label, classes] = REQUEST_STATUS[request.status] || [request.status, REQUEST_STATUS.rejected[1]];
+                                                return (
+                                                    <li key={request.id} className="text-xs text-gray-700 flex flex-wrap items-center gap-2">
+                                                        <span className={`px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest ${classes}`}>{label}</span>
+                                                        <span>{request.kind === 'return' ? 'Return request' : `Issue · ${ISSUE_TYPE_LABELS[request.issue_type] || request.issue_type || 'Other'}`} · {safeFormatDate(request.created_at)}</span>
+                                                        {request.resolution_note && <span className="text-gray-500">— {request.resolution_note}</span>}
+                                                    </li>
+                                                );
+                                            })}
+                                        </ul>
+                                    </div>
+                                )}
+
+                                {mine.history?.length > 0 && (
+                                    <div>
+                                        <h5 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-1">My history with this asset</h5>
+                                        <ul className="space-y-1 text-xs text-gray-700">
+                                            {mine.history.map(row => (
+                                                <li key={row.id}>
+                                                    {safeFormatDate(row.assigned_at)} – {row.released_at ? safeFormatDate(row.released_at) : 'now'}
+                                                    {' · '}{row.type}{row.is_team_leader ? ' (leader)' : ''}
+                                                    {row.released_at && row.release_reason ? ` · ${RELEASE_LABELS[row.release_reason] || row.release_reason}` : ''}
+                                                    {row.condition_on_return ? ` · returned ${row.condition_on_return}` : ''}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         {/* FIXED IMAGE LOADING LOGIC */}
                         {viewingAsset?.image_path && (
@@ -812,6 +903,14 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
                     </div>
                 )}
             </Modal>
+
+            <StaffAssetActionModal
+                show={Boolean(action && viewingAsset)}
+                mode={action || 'acknowledge'}
+                asset={viewingAsset ? { id: viewingAsset.id, name: viewingAsset.name, asset_tag: viewingAsset.asset_tag, assignment_id: mine?.assignment_id } : null}
+                issueTypes={issueTypes}
+                onClose={() => setAction(null)}
+            />
 
         </SidebarLayout>
     );

@@ -34,6 +34,7 @@ class AssetChangeApprovalService
         'admin.assets.import-workbook' => 'Import asset workbook',
         'admin.assets.import-batches.reverse' => 'Reverse saved import',
         'admin.assets.archived.restore' => 'Restore archived asset',
+        'admin.assets.confirm-return' => 'Confirm asset return',
     ];
 
     public function submit(Request $request, string $action, ?int $targetId = null): AssetChangeRequest
@@ -92,6 +93,8 @@ class AssetChangeApprovalService
         $request->attributes->set('asset_change_approval_bypass', true);
         // Lets the replayed action credit the requester (created_by, archive_requested_by).
         $request->attributes->set('asset_change_requested_by', $change->requested_by);
+        // Lets AccountabilityContext::fromRequest() record the requester and request id.
+        $request->attributes->set('asset_change_request', $change);
 
         $application = app();
         $originalRequest = $application->make('request');
@@ -135,6 +138,14 @@ class AssetChangeApprovalService
     private function summary(string $action, ?int $targetId, array $payload, Request $request): string
     {
         $label = self::ACTION_LABELS[$action];
+        if ($action === 'admin.assets.confirm-return') {
+            $staffRequest = $targetId ? \App\Models\AssetStaffRequest::with('user:id,name')->find($targetId) : null;
+            $returned = $staffRequest ? Asset::find($staffRequest->asset_id) : null;
+
+            return $label.': '.($returned ? $returned->asset_tag.' — '.$returned->name : 'asset')
+                .' from '.($staffRequest?->user?->name ?? 'employee')
+                .' · condition '.($payload['condition_on_return'] ?? 'not given');
+        }
         $asset = $targetId && str_starts_with($action, 'admin.assets.') && !str_contains($action, 'import-batches') && !str_contains($action, 'archived')
             ? Asset::find($targetId)
             : null;
@@ -233,6 +244,10 @@ class AssetChangeApprovalService
             'admin.assets.accountability' => $assets->syncAccountability($request, $targetAsset),
             'admin.assets.import' => $assets->import($request),
             'admin.assets.import-workbook' => $assets->importSpreadsheet($request),
+            'admin.assets.confirm-return' => app(\App\Http\Controllers\Admin\AssetStaffRequestController::class)->confirmReturn(
+                $request,
+                \App\Models\AssetStaffRequest::findOrFail($change->target_id)
+            ),
             'admin.assets.import-batches.reverse' => app(AssetImportBatchController::class)->reverse(
                 $request,
                 AssetImportBatch::findOrFail($change->target_id)

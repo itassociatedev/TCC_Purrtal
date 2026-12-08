@@ -182,6 +182,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/my-assets', [\App\Http\Controllers\Staff\MyAssetController::class, 'index'])->name('staff.assets.index');
     Route::get('/my-assets/accountability-pdf', [\App\Http\Controllers\Staff\MyAssetController::class, 'accountabilityPdf'])->name('staff.assets.accountability-pdf');
     Route::get('/my-assets/export-excel', [\App\Http\Controllers\Staff\MyAssetController::class, 'exportExcel'])->name('staff.assets.export-excel');
+    // Staff self-service: the employee's own record, never queued for approval.
+    Route::post('/my-assets/{asset}/issues', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeIssue'])->middleware('throttle:20,1')->name('staff.assets.issues.store');
+    Route::post('/my-assets/{asset}/return-requests', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeReturn'])->middleware('throttle:20,1')->name('staff.assets.return-requests.store');
+    Route::post('/my-assets/assignments/{assignment}/acknowledge', [\App\Http\Controllers\Staff\AssetAcknowledgmentController::class, 'store'])->name('staff.assets.acknowledge');
     // Asset Photo Routes - both unprefixed and admin-prefixed for compatibility
     Route::post('/asset-photos', [\App\Http\Controllers\AssetPhotoController::class, 'submit'])->name('asset-photos.submit');
     Route::get('/asset-photos/capture', [\App\Http\Controllers\AssetPhotoController::class, 'capture'])->name('asset-photos.capture');
@@ -489,6 +493,13 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::delete('/assets/settings/locations/{location}', [AssetSettingsController::class, 'destroyLocation'])->name('.assets.settings.locations.destroy');
 
     Route::get('/assets/{asset}/sticker', [\App\Http\Controllers\Admin\AssetController::class, 'sticker'])->name('.assets.sticker');
+    Route::get('/assets/{asset}/accountability-history', [\App\Http\Controllers\Admin\AssetController::class, 'accountabilityHistory'])->name('.assets.accountability-history');
+    // Paper acknowledgments record a fact without changing holders, so they are not queued for approval.
+    Route::post('/assets/assignments/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paperBulk'])->name('.assets.assignments.acknowledge-paper-bulk');
+    Route::get('/assets/staff-requests', [\App\Http\Controllers\Admin\AssetStaffRequestController::class, 'index'])->name('.assets.staff-requests.index');
+    Route::patch('/assets/staff-requests/{staffRequest}', [\App\Http\Controllers\Admin\AssetStaffRequestController::class, 'update'])->name('.assets.staff-requests.update');
+    Route::post('/assets/staff-requests/{staffRequest}/confirm-return', [\App\Http\Controllers\Admin\AssetStaffRequestController::class, 'confirmReturn'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.confirm-return');
+    Route::post('/assets/assignments/{assignment}/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paper'])->name('.assets.assignments.acknowledge-paper');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
     Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetController::class, 'archived'])->name('.assets.archived');
     Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetController::class, 'exportArchivedAssets'])->name('.assets.archived.export');

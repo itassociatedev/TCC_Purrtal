@@ -3,6 +3,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\Admin\AssetStaffRequestController;
 use App\Support\AssetAccess;
 use Closure;
 use Illuminate\Http\Request;
@@ -108,6 +109,10 @@ class AdminMiddleware
             // The controller lets the archiver and the requester see their own proof photo.
             'admin.assets.archived.proof' => true,
             'admin.assets.history' => AssetAccess::allows($user, AssetAccess::VIEW_HISTORY),
+            // Accountability (Miel): history of one asset, IT's staff-request queue, paper acknowledgments.
+            'admin.assets.accountability-history' => AssetAccess::allows($user, AssetAccess::VIEW_LIST),
+            'admin.assets.staff-requests.index', 'admin.assets.staff-requests.update' => AssetStaffRequestController::canHandle($user),
+            'admin.assets.assignments.acknowledge-paper', 'admin.assets.assignments.acknowledge-paper-bulk' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
             'admin.assets.approvals.index', 'admin.assets.approvals.files.download',
             'admin.assets.approvals.approve', 'admin.assets.approvals.reject' => AssetAccess::canViewAssetApprovals($user),
             'admin.assets.approvals.delegations.store', 'admin.assets.approvals.delegations.revoke',

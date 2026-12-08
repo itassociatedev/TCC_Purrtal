@@ -120,7 +120,7 @@ export default function SidebarLayout({
 
     // 🟢 NEW: Unified condition to toggle Accountability/Assets module visibility globally
     const hasAccountabilities = auth?.has_assets_schema !== false
-        && (auth?.has_department_assets || (auth?.user?.assets && auth.user.assets.length > 0) || canViewAssetList || canEnterAssets);
+        && (auth?.has_department_assets || auth?.user?.has_assigned_assets || canViewAssetList || canEnterAssets);
 
     const hasAnyAdminPermission = () => [
         'admin_overview',
@@ -471,6 +471,9 @@ export default function SidebarLayout({
         'Asset Approvals': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 4.5H7.5A2.5 2.5 0 0 0 5 7v11.5A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V7a2.5 2.5 0 0 0-2.5-2.5H15M9 4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5v0A1.5 1.5 0 0 1 13.5 6h-3A1.5 1.5 0 0 1 9 4.5Z" /><path strokeLinecap="round" strokeLinejoin="round" d="m9 13.5 2 2 4-4" /></svg>),
         'Print Asset Stickers': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z" /><path strokeLinecap="round" strokeLinejoin="round" d="M18 12h.01" /></svg>),
         'Photo History': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l2.5 2.5M20 12a8 8 0 1 1-2.34-5.66" /><path strokeLinecap="round" strokeLinejoin="round" d="M20 4v5h-5" /></svg>),
+        'Asset History': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>),
+        // Same box icon as "My Accountability": My Assets is that page.
+        'My Assets': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>),
         // Icons restored from the block that was commented out in the Oct 25 merge
         'Access Control': (
             <svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">

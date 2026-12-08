@@ -52,7 +52,6 @@ class HandleInertiaRequests extends Middleware
             }
 
             if ($assetsSchemaReady) {
-                $user->load('assets');
 
             try {
                 $deptName = is_object($user->department) ? ($user->department->name ?? '') : (is_string($user->department) ? $user->department : '');
@@ -93,11 +92,10 @@ class HandleInertiaRequests extends Middleware
                     'branch' => $user->branch,
                     'branches' => $user->branches,
 
-                    // 🟢 ADDED: Send the user's assigned assets to React!
-                    // Personal assets plus shared accountability; empty until the asset tables exist.
-                    'assets' => $assetsSchemaReady
-                        ? ($sharedAssetsReady ? $user->assets->merge($user->accountableAssets)->unique('id')->values() : $user->assets)
-                        : [],
+                    // Only cheap flags here; Profile and My Assets load the asset list themselves (MyAccountability).
+                    ...($assetsSchemaReady
+                        ? rescue(fn () => \App\Support\MyAccountability::flags($user), ['has_assigned_assets' => false, 'pending_acknowledgments' => 0], false)
+                        : ['has_assigned_assets' => false, 'pending_acknowledgments' => 0]),
 
                     'is_rotating' => $user->is_rotating,
                     'image_path' => $user->image_path,

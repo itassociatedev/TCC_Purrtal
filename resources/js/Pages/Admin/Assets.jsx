@@ -15,6 +15,7 @@ import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
 import AssetArchiveModal from '@/Pages/Admin/AssetArchiveModal';
+import AssetAccountabilityHistory from '@/Pages/Admin/AssetAccountabilityHistory';
 
 const getArray = (val) => {
     if (Array.isArray(val)) return val;
@@ -41,7 +42,7 @@ const leaderPriority = (user) => {
     return 3;
 };
 
-export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false }) {
+export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -128,7 +129,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         status: true, condition: true, assignedPersonnel: true, department: true,
         branch: true, area: true, supplier: true, purchasedDate: true, warrantyExp: true,
         depreciationMonths: true, qty: true, unitValue: true, totalValue: true, depreciation: true,  
-        currentValue: true,  
+        currentValue: true, acknowledgment: true,  
     });
     
     const [tempVisibleColumns, setTempVisibleColumns] = useState(visibleColumns);
@@ -139,7 +140,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         department: 'Department', branch: 'Branch', area: 'Area', supplier: 'Supplier',
         purchasedDate: 'Purchased Date', warrantyExp: 'Warranty Exp.', depreciationMonths: 'Depreciation (Months)', 
         qty: 'Qty', unitValue: 'Unit Value', totalValue: 'Total Value', depreciation: 'Acc. Depreciation', 
-        currentValue: 'Current Book Value', 
+        currentValue: 'Current Book Value', acknowledgment: 'Acknowledgment', 
     };
 
     const openColumnDropdown = () => {
@@ -173,6 +174,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
         filterWarranty: '', filterPersonnel: '', dateRangeType: 'All Time', customStartDate: '', customEndDate: '',
+        filterAcknowledgment: '', filterClearance: '',
     });
     const [activeTab, setActiveTab] = useState('overview');
     const [filters, setFilters] = useState(createFilterState);
@@ -182,7 +184,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
     const {
         search, filterCategory, filterDept, filterBranch, filterCondition, filterWarranty,
-        filterPersonnel, dateRangeType, customStartDate, customEndDate,
+        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance,
     } = activeFilters;
     
     const [selectedAssets, setSelectedAssets] = useState([]);
@@ -451,8 +453,20 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             matchesWarranty = isWarrantyExpired(asset.warranty_expiration);
         }
 
+        // "Pending acknowledgment" includes shared assets where only some holders have acknowledged.
+        const matchesAcknowledgment = !filters.filterAcknowledgment
+            || (filters.filterAcknowledgment === 'pending'
+                ? ['pending', 'mixed'].includes(asset?.acknowledgment_status)
+                : asset?.acknowledgment_status === filters.filterAcknowledgment);
+
+        // Clearance: assets still held by disabled employees, or shared assets left without an active leader.
+        const matchesClearance = !filters.filterClearance
+            || (filters.filterClearance === 'disabled'
+                ? (asset?.disabled_holders || []).length > 0
+                : Boolean(asset?.needs_new_leader));
+
         return matchesSearch && matchesBranch && matchesCategory && matchesDept
-            && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty;
+            && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
     };
 
     const stats = useMemo(() => {
@@ -519,7 +533,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, [filteredAssets, selectedAssets, showOnlySelected]);
 
     // 10 rows per page normally. While searching or filtering, the page grows to fit every match, so there is nothing to page through.
-    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
+    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
     const pageSize = isFiltering ? Math.max(10, displayedAssets.length) : 10;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
@@ -567,6 +581,23 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         ); 
     };
     
+    // Records that the selected assets' holders signed the paper accountability form (today's date).
+    const handleBulkPaperAcknowledgment = () => {
+        const assignmentIds = safeAssets
+            .filter(asset => selectedAssets.includes(asset?.id))
+            .flatMap(asset => asset?.pending_assignment_ids || []);
+        if (assignmentIds.length === 0) {
+            triggerConfirm('Nothing to mark', 'Every holder of the selected assets has already acknowledged them.', closeConfirm, 'info');
+            return;
+        }
+        triggerConfirm(
+            'Mark Paper Acknowledged',
+            `Record that ${assignmentIds.length} pending holder assignment(s) on the selected assets were acknowledged on a signed paper form today?`,
+            () => router.post(route('admin.assets.assignments.acknowledge-paper-bulk'), { assignment_ids: assignmentIds }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); } }),
+            'info'
+        );
+    };
+
     const handleBulkArchive = () => {
         setArchiveTargets(safeAssets.filter(asset => selectedAssets.includes(asset.id)));
     };
@@ -661,6 +692,20 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <option value="">All</option><option value="Valid">Valid Warranty</option><option value="Expired">Expired</option>
                         </select>
                     </div>
+                    <div className="w-44">
+                        <InputLabel htmlFor="filter-acknowledgment" value="Acknowledgment" className="font-black tracking-tighter text-xs" />
+                        <select id="filter-acknowledgment" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterAcknowledgment} onChange={e => { updateActiveFilter('filterAcknowledgment', e.target.value); setCurrentPage(1); }}>
+                            <option value="">All</option><option value="pending">Pending acknowledgment</option><option value="acknowledged">Acknowledged</option>
+                        </select>
+                    </div>
+                    {canRecordPaperAcknowledgment && (
+                        <div className="w-52">
+                            <InputLabel htmlFor="filter-clearance" value="Clearance" className="font-black tracking-tighter text-xs" />
+                            <select id="filter-clearance" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterClearance} onChange={e => { updateActiveFilter('filterClearance', e.target.value); setCurrentPage(1); }}>
+                                <option value="">All</option><option value="disabled">Held by disabled employees</option><option value="leader">Needs new leader</option>
+                            </select>
+                        </div>
+                    )}
                     {renderColumnSelector()}
                 </div>
             )}
@@ -1286,7 +1331,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                     {canSelectRows && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}</div></div>
+                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
                     )}
@@ -1309,6 +1354,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         {visibleColumns.status && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Status</th>}
                                         {visibleColumns.condition && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Condition</th>}
                                         {visibleColumns.assignedPersonnel && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Assigned Personnel</th>}
+                                        {visibleColumns.acknowledgment && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</th>}
                                         {visibleColumns.department && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</th>}
                                         {visibleColumns.branch && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</th>}
                                         {visibleColumns.area && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Area</th>}
@@ -1384,6 +1430,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                                 {leader?.name || '-'}{asset.accountability_type === 'shared' && others > 0 ? <span className="ml-1 text-[10px] text-gray-500">+{others} shared</span> : null}
                                                             </span>;
                                                         })() : (asset?.user?.name ? <span>{asset.user.name}</span> : (asset?.assigned_personnel ? <span>{asset.assigned_personnel}</span> : <span className="text-gray-400">-</span>))}
+                                                        <ClearanceBadges asset={asset} />
+                                                    </td>
+                                                )}
+                                                {visibleColumns.acknowledgment && (
+                                                    <td className="px-4 py-4 whitespace-nowrap">
+                                                        <AcknowledgmentBadge status={asset?.acknowledgment_status} />
                                                     </td>
                                                 )}
 
@@ -1827,6 +1879,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             </div>
                         </div>
 
+                        <AssetAccountabilityHistory assetId={viewingAsset?.id} canMarkPaper={canRecordPaperAcknowledgment} />
+
                         <div className="mt-8 flex justify-end gap-3">
                             {viewingAsset?.image_path && (
                                 <a
@@ -2261,5 +2315,36 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             />
 
         </SidebarLayout>
+    );
+}
+
+const ACKNOWLEDGMENT_BADGES = {
+    acknowledged: ['Acknowledged', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+    pending: ['Pending', 'bg-amber-50 text-amber-700 border-amber-200'],
+    mixed: ['Mixed', 'bg-orange-50 text-orange-700 border-orange-200'],
+};
+
+function AcknowledgmentBadge({ status }) {
+    if (!status) return <span className="text-gray-400">-</span>;
+    const [label, classes] = ACKNOWLEDGMENT_BADGES[status] || [status, 'bg-gray-50 text-gray-700 border-gray-200'];
+    const title = status === 'mixed' ? 'Shared asset: some holders have not acknowledged yet' : undefined;
+    return <span title={title} className={`px-2.5 py-1 inline-flex text-[10px] font-black uppercase tracking-widest rounded-full border ${classes}`}>{label}</span>;
+}
+
+/** Offboarding flags on the Assigned Personnel cell. */
+function ClearanceBadges({ asset }) {
+    const disabled = asset?.disabled_holders || [];
+    if (disabled.length === 0 && !asset?.needs_new_leader) return null;
+    return (
+        <div className="mt-1 flex flex-wrap gap-1">
+            {disabled.length > 0 && (
+                <span title={`Disabled: ${disabled.join(', ')}`} className="px-2 py-0.5 inline-flex text-[10px] font-black uppercase tracking-widest rounded-full border bg-red-50 text-red-700 border-red-200">
+                    {disabled.length === 1 ? 'Holder disabled' : `${disabled.length} holders disabled`}
+                </span>
+            )}
+            {asset?.needs_new_leader && (
+                <span className="px-2 py-0.5 inline-flex text-[10px] font-black uppercase tracking-widest rounded-full border bg-amber-50 text-amber-700 border-amber-200">Needs new leader</span>
+            )}
+        </div>
     );
 }

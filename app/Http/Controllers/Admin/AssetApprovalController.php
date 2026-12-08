@@ -22,6 +22,16 @@ use RuntimeException;
 
 class AssetApprovalController extends Controller
 {
+    /** The asset a change request is about. A confirm-return request targets a staff request, not an asset. */
+    private static function targetAssetId(AssetChangeRequest $change): ?int
+    {
+        if ($change->action === 'admin.assets.confirm-return') {
+            return $change->target_id ? \App\Models\AssetStaffRequest::whereKey($change->target_id)->value('asset_id') : null;
+        }
+
+        return $change->target_id;
+    }
+
     public function index(Request $request)
     {
         $user = $request->user();
@@ -52,7 +62,7 @@ class AssetApprovalController extends Controller
             $changes = $page->getCollection();
             $assetIds = $changes->flatMap(function (AssetChangeRequest $change) {
                 $payload = $change->payload ?? [];
-                return collect([$change->target_id, $payload['id'] ?? null])
+                return collect([self::targetAssetId($change), $payload['id'] ?? null])
                     ->merge(is_array($payload['ids'] ?? null) ? $payload['ids'] : [])
                     ->filter(fn ($id) => is_numeric($id))
                     ->map(fn ($id) => (int) $id);
@@ -73,7 +83,7 @@ class AssetApprovalController extends Controller
 
             return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById) {
                 $payload = $change->payload ?? [];
-                $relatedAssetIds = collect([$change->target_id, $payload['id'] ?? null])
+                $relatedAssetIds = collect([self::targetAssetId($change), $payload['id'] ?? null])
                     ->merge(is_array($payload['ids'] ?? null) ? $payload['ids'] : [])
                     ->filter(fn ($id) => is_numeric($id))
                     ->map(fn ($id) => (int) $id)
@@ -192,7 +202,20 @@ class AssetApprovalController extends Controller
             'canHandOff' => AssetAccess::canManageAssetDelegations($user),
             'changeHandoffs' => AssetAccess::canManageAssetDelegations($user) ? $handoffFor('asset_change_request_id') : [],
             'photoHandoffs' => AssetAccess::canManageAssetDelegations($user) ? $handoffFor('asset_photo_submission_id') : [],
-            'initialTab' => $request->query('tab') === 'photos' ? 'photos' : 'changes',
+            // Staff issue reports and return requests (sent from My Assets) are handled here too.
+            'canHandleStaffRequests' => $canHandleStaffRequests = AssetStaffRequestController::canHandle($user),
+            'openStaffRequestCount' => $canHandleStaffRequests
+                ? \App\Models\AssetStaffRequest::whereIn('status', AssetStaffRequestController::ACTIVE_STATUSES)->count()
+                : 0,
+            'canConfirmReturnsDirectly' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
+            'conditionOptions' => $canHandleStaffRequests
+                ? (app(\App\Services\AssetDropdownOptionService::class)->forForms()['conditions'] ?? [])
+                : [],
+            'initialTab' => match ($request->query('tab')) {
+                'photos' => 'photos',
+                'staff-requests' => $canHandleStaffRequests ? 'staffRequests' : 'changes',
+                default => 'changes',
+            },
             'initialRequestView' => in_array($request->query('view'), ['mine', 'history'], true)
                 ? $request->query('view')
                 : 'queue',

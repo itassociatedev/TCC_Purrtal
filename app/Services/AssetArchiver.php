@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
+use App\Support\AccountabilityContext;
 use App\Support\AssetAudit;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +55,16 @@ class AssetArchiver
             ->get()
             ->map(fn ($row) => (array) $row)
             ->all();
+        // Taken after the snapshot, so restore can rebuild the holders. Closes the assignment history
+        // rows; the archived row keeps the holder columns as they were.
+        if ($asset->user_id || $attributes['accountability_snapshot'] !== []) {
+            $importReversal = $reason === self::REASON_IMPORT_REVERSAL;
+            app(AssetAccountabilityService::class)->release(
+                $asset,
+                $importReversal ? 'import_reversed' : 'archived',
+                AccountabilityContext::fromRequest(request(), $importReversal ? 'import_reversal' : 'archive')
+            );
+        }
         $attributes['photo_submissions_snapshot'] = DB::table('asset_photo_submissions')
             ->where('asset_id', $asset->id)
             ->get()

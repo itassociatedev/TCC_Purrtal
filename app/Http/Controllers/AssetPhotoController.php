@@ -8,7 +8,9 @@ use App\Models\AssetPhotoSubmission;
 use App\Support\AssetAudit;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
+use App\Services\AssetAccountabilityService;
 use App\Services\ImageOptimizer;
+use App\Support\AccountabilityContext;
 use App\Services\OneDriveAssetPhotoService;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
@@ -116,6 +118,14 @@ class AssetPhotoController extends Controller
         return back()->with('success', "{$processed} photo(s) {$data['decision']} successfully.");
     }
 
+    private function photoAccountabilityContext(AssetPhotoSubmission $submission): AccountabilityContext
+    {
+        $source = $submission->submission_type === 'new_asset' ? 'create' : 'edit';
+
+        return AccountabilityContext::fromRequest(request(), $source)
+            ->withRequester(User::find($submission->submitted_by));
+    }
+
     private function applyDecision(AssetPhotoSubmission $submission, string $decision, ?string $reason, int $reviewerId, ?int $reviewedOnBehalfOfId = null): ?string
     {
         if ($decision === 'rejected') {
@@ -172,33 +182,39 @@ class AssetPhotoController extends Controller
                     $asset = new Asset;
                     $assetData = $locked->asset_data ?? [];
                     $accountability = $assetData['_accountability'] ?? null;
-                    unset($assetData['_accountability']);
-                    $asset->fill($assetData);
-                    $this->applyDerivedAssetFields($asset);
-                    $asset->save();
-
-                    $accountabilityType = $accountability['type'] ?? $asset->accountability_type ?? 'personal';
+                    $accountabilityType = $accountability['type'] ?? $assetData['accountability_type'] ?? 'personal';
                     $accountableIds = array_values(array_unique(array_map(
                         'intval',
-                        $accountability['user_ids'] ?? array_filter([$asset->user_id])
+                        $accountability['user_ids'] ?? array_filter([$assetData['user_id'] ?? null])
                     )));
                     if ($accountabilityType === 'personal') {
                         $accountableIds = array_slice($accountableIds, 0, 1);
                     }
-                    $teamLeaderId = isset($accountability['team_leader_id'])
-                        ? (int) $accountability['team_leader_id']
-                        : null;
-                    $pivotData = array_fill_keys($accountableIds, [
-                        'is_team_leader' => false,
-                        'accountability_type' => $accountabilityType,
-                    ]);
-                    if ($accountabilityType === 'shared') {
-                        if (!$teamLeaderId || !in_array($teamLeaderId, $accountableIds, true)) {
-                            throw new \RuntimeException('The pending asset is missing a valid shared-accountability team leader.');
-                        }
-                        $pivotData[$teamLeaderId]['is_team_leader'] = true;
+                    $teamLeaderId = $accountabilityType === 'shared'
+                        ? (isset($accountability['team_leader_id']) ? (int) $accountability['team_leader_id'] : null)
+                        : ($accountableIds[0] ?? null);
+                    if ($accountabilityType === 'shared' && (!$teamLeaderId || !in_array($teamLeaderId, $accountableIds, true))) {
+                        throw new \RuntimeException('The pending asset is missing a valid shared-accountability team leader.');
                     }
-                    $asset->accountableUsers()->sync($pivotData);
+
+                    // Holder columns are written by AssetAccountabilityService once the asset exists.
+                    unset($assetData['_accountability'], $assetData['user_id'], $assetData['accountability_type']);
+                    if ($accountableIds) {
+                        unset($assetData['assigned_personnel']);
+                    }
+                    $asset->fill($assetData);
+                    $this->applyDerivedAssetFields($asset);
+                    $asset->save();
+
+                    if ($accountableIds) {
+                        app(AssetAccountabilityService::class)->assign(
+                            $asset,
+                            $accountabilityType,
+                            $accountableIds,
+                            $teamLeaderId,
+                            $this->photoAccountabilityContext($locked)
+                        );
+                    }
                 } else {
                     $asset = Asset::lockForUpdate()->find($locked->asset_id);
                     if (! $asset) {
@@ -208,17 +224,32 @@ class AssetPhotoController extends Controller
                     if ($locked->submission_type === 'asset_update') {
                         $assetData = $locked->asset_data ?? [];
                         unset($assetData['image_path'], $assetData['photo_path'], $assetData['id'], $assetData['created_at'], $assetData['updated_at']);
-                        // An empty user_id only means "unassign" if the asset had a linked user before.
-                        // Imported assets keep the employee as text only and must stay assigned.
-                        $previousUserId = $asset->user_id;
+                        // Same rule as AssetController::update(): only a different user_id changes the holder,
+                        // and that is refused on shared assets. Imported free-text names stay as they are.
+                        $changesHolder = false;
+                        $newHolderId = null;
+                        if (array_key_exists('user_id', $assetData)) {
+                            $newHolderId = $assetData['user_id'] ? (int) $assetData['user_id'] : null;
+                            $changesHolder = $newHolderId !== ($asset->user_id ? (int) $asset->user_id : null);
+                        }
+                        if ($changesHolder && $asset->accountability_type === 'shared') {
+                            throw new \RuntimeException('This asset now has shared accountability. Change its holders in the Accountability editor.');
+                        }
+                        unset($assetData['user_id'], $assetData['accountability_type']);
+                        if ($asset->user_id || $changesHolder) {
+                            unset($assetData['assigned_personnel']);
+                        }
                         $asset->fill($assetData);
                         $this->applyDerivedAssetFields($asset);
-                        if (array_key_exists('user_id', $assetData) && ($assetData['user_id'] || $previousUserId)) {
-                            $assignedId = $assetData['user_id'] ? (int) $assetData['user_id'] : null;
-                            $asset->accountability_type = 'personal';
-                            $asset->user_id = $assignedId;
-                            $asset->assigned_personnel = $assignedId ? User::find($assignedId)?->name : null;
-                            $asset->asset_status = $assignedId ? 'Assigned' : 'In Storage';
+                        $asset->save();
+                        if ($changesHolder) {
+                            app(AssetAccountabilityService::class)->assign(
+                                $asset,
+                                'personal',
+                                $newHolderId ? [$newHolderId] : [],
+                                $newHolderId,
+                                $this->photoAccountabilityContext($locked)
+                            );
                         }
                     }
                 }
@@ -226,10 +257,6 @@ class AssetPhotoController extends Controller
                 $uploaded = app(OneDriveAssetPhotoService::class)->upload($asset, $contents, $mimeType, $extension, $locked->id);
                 $photoEndpoint = route('assets.photo.show', $asset->id, false);
                 $asset->update(['image_path' => $photoEndpoint, 'photo_path' => $photoEndpoint]);
-                if ($locked->submission_type === 'asset_update' && array_key_exists('user_id', $locked->asset_data ?? [])) {
-                    $assignedId = $asset->user_id ? (int) $asset->user_id : null;
-                    $asset->accountableUsers()->sync($assignedId ? [$assignedId => ['is_team_leader' => false, 'accountability_type' => 'personal']] : []);
-                }
                 $locked->update([
                     'asset_id' => $asset->id,
                     'status' => 'approved',

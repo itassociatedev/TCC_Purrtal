@@ -32,6 +32,8 @@ class QueueAssetChangesForApproval
         'admin.assets.import-workbook' => AssetAccess::IMPORT,
         'admin.assets.import-batches.reverse' => AssetAccess::REVERSE_IMPORT,
         'admin.assets.archived.restore' => AssetAccess::RESTORE,
+        // IT confirms an asset an employee returned (Staff Requests); releases the holder like unassign.
+        'admin.assets.confirm-return' => AssetAccess::ASSIGN,
     ];
 
     public function handle(Request $request, \Closure $next): Response
@@ -53,7 +55,7 @@ class QueueAssetChangesForApproval
             return $next($request);
         }
 
-        $target = $route?->parameter('asset') ?? $route?->parameter('batch') ?? $route?->parameter('archivedAsset');
+        $target = $route?->parameter('asset') ?? $route?->parameter('batch') ?? $route?->parameter('archivedAsset') ?? $route?->parameter('staffRequest');
         $targetId = $target instanceof Model ? (int) $target->getKey() : ($target ? (int) $target : null);
 
         $change = app(AssetChangeApprovalService::class)->submit($request, $routeName, $targetId);

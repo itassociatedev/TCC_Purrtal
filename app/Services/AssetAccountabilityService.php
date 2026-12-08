@@ -1,0 +1,339 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Asset;
+use App\Models\AssetAssignment;
+use App\Models\SystemLog;
+use App\Models\User;
+use App\Notifications\AssetAssignedNotification;
+use App\Support\AccountabilityContext;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * The only writer of an asset's accountability: assets.user_id, assets.assigned_personnel,
+ * assets.accountability_type, assets.asset_status (Assigned / In Storage) and the asset_user pivot.
+ *
+ * It never touches branch, department or area; callers that move an asset do that themselves.
+ */
+class AssetAccountabilityService
+{
+    public const LOG_MODULE = 'Accountability Management Module';
+
+    /**
+     * Replace the asset's current holders.
+     * Personal: 0 or 1 user. Shared: at least 1 user and a leader (added to the users if missing).
+     *
+     * @param  array<int|string>  $userIds
+     */
+    public function assign(Asset $asset, string $type, array $userIds, ?int $leaderId, AccountabilityContext $ctx): void
+    {
+        [$type, $userIds, $leaderId] = $this->normalise($type, $userIds, $leaderId);
+
+        DB::transaction(function () use ($asset, $type, $userIds, $leaderId, $ctx) {
+            $users = $userIds ? User::whereIn('id', $userIds)->get(['id', 'name', 'status'])->keyBy('id') : collect();
+            if ($users->count() !== count($userIds)) {
+                throw ValidationException::withMessages(['user_ids' => 'One of the selected employees no longer exists.']);
+            }
+
+            $before = $this->currentHolders($asset);
+            // Disabled employees can keep what they hold until IT clears it, but can't be given more.
+            // Restoring an archived asset brings back its holders as they were; it then shows in the clearance view.
+            if ($ctx->source !== 'restore') {
+                $disabledNew = $users->filter(fn (User $user) => $user->status === 'Disabled' && !array_key_exists($user->id, $before));
+                if ($disabledNew->isNotEmpty()) {
+                    throw ValidationException::withMessages([
+                        'user_ids' => 'Disabled employees cannot be given assets: '.$disabledNew->pluck('name')->implode(', ').'.',
+                    ]);
+                }
+            }
+
+            $beforeType = $asset->accountability_type ?: 'personal';
+            $beforeUserId = $asset->user_id ? (int) $asset->user_id : null;
+
+            $pivot = [];
+            foreach ($userIds as $id) {
+                $pivot[$id] = [
+                    'is_team_leader' => $type === 'shared' && $id === $leaderId,
+                    'accountability_type' => $type,
+                ];
+            }
+
+            $after = collect($pivot)->map(fn ($row) => [(bool) $row['is_team_leader'], $row['accountability_type']])->all();
+            $unchanged = $this->sameHolders($before, $after)
+                && $beforeType === $type
+                && $beforeUserId === $leaderId
+                && ($leaderId === null || $asset->assigned_personnel === $users[$leaderId]->name);
+            if ($unchanged) {
+                return;
+            }
+
+            $previousNames = $this->describeHolders($before, $beforeType, $asset);
+
+            $asset->forceFill([
+                'accountability_type' => $type,
+                'user_id' => $leaderId,
+                'assigned_personnel' => $leaderId ? $users[$leaderId]->name : null,
+                'asset_status' => $userIds ? 'Assigned' : 'In Storage',
+            ])->save();
+            $asset->accountableUsers()->sync($pivot);
+            $asset->unsetRelation('accountableUsers');
+            $this->syncLedger($asset, $before, $after, $users, $type, $ctx);
+
+            $holders = $userIds
+                ? collect($userIds)->map(fn ($id) => $users[$id]->name.($type === 'shared' && $id === $leaderId ? ' (leader)' : ''))->implode(', ')
+                : 'none';
+            $typeText = $beforeType === $type ? $type : "{$beforeType} → {$type}";
+
+            $this->log(
+                $userIds ? 'Assign Accountability' : 'Release Accountability',
+                "{$asset->asset_tag}: {$typeText}. Holders: {$holders}. Previously: {$previousNames}.",
+                $ctx
+            );
+        });
+    }
+
+    /** Remove all current holders (unassign, return, archive, offboard, import reversal). */
+    public function release(Asset $asset, string $reason, AccountabilityContext $ctx, ?string $conditionOnReturn = null): void
+    {
+        DB::transaction(function () use ($asset, $reason, $ctx, $conditionOnReturn) {
+            $before = $this->currentHolders($asset);
+            $previousNames = $this->describeHolders($before, $asset->accountability_type ?: 'personal', $asset);
+
+            $asset->forceFill([
+                'user_id' => null,
+                'assigned_personnel' => null,
+                'asset_status' => 'In Storage',
+            ])->save();
+            $asset->accountableUsers()->detach();
+            $asset->unsetRelation('accountableUsers');
+            $this->closeRows(
+                AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->get(),
+                $reason,
+                $ctx,
+                $conditionOnReturn
+            );
+
+            $condition = $conditionOnReturn ? " Condition on return: {$conditionOnReturn}." : '';
+            $this->log(
+                'Release Accountability',
+                "{$asset->asset_tag}: released ({$reason}). Previously: {$previousNames}.{$condition}",
+                $ctx
+            );
+        });
+    }
+
+    /**
+     * Remove one person. A personal holder (or the last member of a shared asset) releases the asset.
+     * If a shared leader leaves, the asset stays with the other members and no new leader is picked.
+     */
+    public function releaseUser(Asset $asset, User $user, string $reason, AccountabilityContext $ctx): void
+    {
+        DB::transaction(function () use ($asset, $user, $reason, $ctx) {
+            $before = $this->currentHolders($asset);
+            $held = array_key_exists($user->id, $before) || (int) $asset->user_id === $user->id;
+            if (!$held) {
+                return;
+            }
+
+            $remaining = array_diff_key($before, [$user->id => true]);
+            if (($asset->accountability_type ?? 'personal') !== 'shared' || $remaining === []) {
+                $this->release($asset, $reason, $ctx);
+
+                return;
+            }
+
+            $wasLeader = (bool) ($before[$user->id][0] ?? false) || (int) $asset->user_id === $user->id;
+            $asset->accountableUsers()->detach($user->id);
+            $asset->unsetRelation('accountableUsers');
+            $this->closeRows(
+                AssetAssignment::where('asset_id', $asset->id)->where('user_id', $user->id)->whereNull('released_at')->get(),
+                $reason,
+                $ctx
+            );
+            if ($wasLeader) {
+                $asset->forceFill(['user_id' => null, 'assigned_personnel' => null])->save();
+            }
+
+            $this->log(
+                'Release Accountability',
+                "{$asset->asset_tag}: {$user->name} removed from shared accountability ({$reason})."
+                    .($wasLeader ? ' They were the team leader; the asset needs a new leader.' : ''),
+                $ctx
+            );
+        });
+    }
+
+    /**
+     * Bring the history rows in line with the new holder set.
+     * Kept with the same type and leader flag: untouched (no re-acknowledgment).
+     * Kept but type or leader flag changed: updated in place.
+     * Removed: closed. Added: opened.
+     *
+     * @param  array<int, array{0: bool, 1: string}>  $before
+     * @param  array<int, array{0: bool, 1: string}>  $after
+     */
+    private function syncLedger(Asset $asset, array $before, array $after, Collection $users, string $type, AccountabilityContext $ctx): void
+    {
+        $open = AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->get()->keyBy('user_id');
+
+        $removed = array_diff_key($before, $after);
+        if ($removed) {
+            $someoneStays = array_intersect_key($before, $after) !== [];
+            $reason = $after === [] ? 'unassigned' : ($type === 'shared' && $someoneStays ? 'removed_from_group' : 'transferred');
+            // Filter on user_id: Eloquent's Collection::only() matches model ids, not array keys.
+            $this->closeRows($open->filter(fn ($row) => isset($removed[(int) $row->user_id]))->values(), $reason, $ctx);
+        }
+
+        foreach ($after as $userId => [$isLeader, $rowType]) {
+            $row = $open->get($userId);
+            if ($row) {
+                if ($row->is_team_leader !== $isLeader || $row->accountability_type !== $rowType) {
+                    $row->update(['is_team_leader' => $isLeader, 'accountability_type' => $rowType]);
+                }
+                continue;
+            }
+
+            $created = AssetAssignment::create([
+                'asset_id' => $asset->id,
+                'asset_tag' => (string) $asset->asset_tag,
+                'user_id' => $userId,
+                'user_name' => $users[$userId]->name,
+                'accountability_type' => $rowType,
+                'is_team_leader' => $isLeader,
+                'assigned_at' => now(),
+                'assigned_by' => $ctx->actor?->id,
+                'requested_by' => $ctx->requestedBy?->id,
+                'change_request_id' => $ctx->changeRequestId,
+                'source' => $ctx->source,
+                'remarks' => $ctx->remarks,
+            ]);
+            $this->notifyHolder($created, $users[$userId], $ctx);
+        }
+    }
+
+    private function notifyHolder(AssetAssignment $row, User $user, AccountabilityContext $ctx): void
+    {
+        if ($ctx->actor && $ctx->actor->id === $user->id) {
+            return; // Assigned it to themselves.
+        }
+
+        try {
+            $user->notify(new AssetAssignedNotification($row));
+        } catch (\Throwable $e) {
+            Log::warning('Asset assignment notification could not be sent.', ['assignment_id' => $row->id, 'exception' => $e->getMessage()]);
+        }
+    }
+
+    private function closeRows(Collection $rows, string $reason, AccountabilityContext $ctx, ?string $conditionOnReturn = null): void
+    {
+        foreach ($rows as $row) {
+            $row->update([
+                'released_at' => now(),
+                'released_by' => $ctx->actor?->id,
+                'release_reason' => $reason,
+                'condition_on_return' => $conditionOnReturn,
+            ]);
+        }
+    }
+
+    /** @return array{0: string, 1: list<int>, 2: ?int} */
+    private function normalise(string $type, array $userIds, ?int $leaderId): array
+    {
+        if (!in_array($type, ['personal', 'shared'], true)) {
+            throw ValidationException::withMessages(['type' => 'Accountability must be personal or shared.']);
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), fn ($id) => $id > 0)));
+        $leaderId = $leaderId ?: null;
+
+        if ($type === 'personal') {
+            if ($ids === [] && $leaderId) {
+                $ids = [$leaderId];
+            }
+            if (count($ids) > 1) {
+                throw ValidationException::withMessages(['user_ids' => 'Personal accountability can have only one employee.']);
+            }
+
+            return ['personal', $ids, $ids[0] ?? null];
+        }
+
+        if ($ids === [] && !$leaderId) {
+            throw ValidationException::withMessages(['user_ids' => 'Select at least one employee for shared accountability.']);
+        }
+        if (!$leaderId) {
+            throw ValidationException::withMessages(['team_leader_id' => 'Select the team leader for shared accountability.']);
+        }
+        if (!in_array($leaderId, $ids, true)) {
+            $ids[] = $leaderId;
+        }
+
+        return ['shared', $ids, $leaderId];
+    }
+
+    /** @return array<int, array{0: bool, 1: string}> user id => [is_team_leader, accountability_type] */
+    private function currentHolders(Asset $asset): array
+    {
+        if (!$asset->exists) {
+            return [];
+        }
+
+        return DB::table('asset_user')
+            ->where('asset_id', $asset->id)
+            ->get(['user_id', 'is_team_leader', 'accountability_type'])
+            ->mapWithKeys(fn ($row) => [(int) $row->user_id => [(bool) $row->is_team_leader, (string) ($row->accountability_type ?: 'personal')]])
+            ->all();
+    }
+
+    private function sameHolders(array $before, array $after): bool
+    {
+        ksort($before);
+        ksort($after);
+
+        return $before === $after;
+    }
+
+    private function describeHolders(array $holders, string $type, Asset $asset): string
+    {
+        if ($holders === []) {
+            // Legacy rows: a linked user without a pivot row, or free text from an import.
+            return $asset->user_id
+                ? (User::find($asset->user_id)?->name ?? $asset->assigned_personnel ?? 'none')
+                : ($asset->assigned_personnel ? $asset->assigned_personnel.' (not linked)' : 'none');
+        }
+
+        $names = User::whereIn('id', array_keys($holders))->pluck('name', 'id');
+
+        return collect($holders)
+            ->map(fn ($row, $id) => ($names[$id] ?? "User #{$id}").($type === 'shared' && $row[0] ? ' (leader)' : ''))
+            ->implode(', ');
+    }
+
+    private function log(string $action, string $description, AccountabilityContext $ctx): void
+    {
+        if ($ctx->requestedBy && $ctx->requestedBy->id !== $ctx->actor?->id) {
+            $description .= " Requested by {$ctx->requestedBy->name}";
+            $description .= $ctx->actor ? ", approved by {$ctx->actor->name}." : '.';
+        }
+        if ($ctx->remarks) {
+            $description .= " Remarks: {$ctx->remarks}";
+        }
+        $description .= " [source: {$ctx->source}".($ctx->changeRequestId ? ", request #{$ctx->changeRequestId}" : '').']';
+
+        try {
+            SystemLog::create([
+                'user_id' => $ctx->actor?->id,
+                'action' => $action,
+                'module' => self::LOG_MODULE,
+                'description' => $description,
+                'ip_address' => request()?->ip(),
+                'user_agent' => request()?->userAgent(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::info('Accountability change could not be written to system logs: '.$description, ['exception' => $e->getMessage()]);
+        }
+    }
+}

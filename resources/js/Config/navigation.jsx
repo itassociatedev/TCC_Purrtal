@@ -786,42 +786,12 @@ export const getAssetLinks = (auth) => {
         });
     }
 
-    links.push({
-        label: 'My Assets',
-        href: route('staff.assets.index'),
-        active: route().current('staff.assets.index'),
-    });
-
-    if (access.canViewHistory) {
-        links.push({
-            label: 'Asset History',
-            href: route('admin.assets.history'),
-            active: route().current('admin.assets.history'),
-        });
-    }
-
-    if (canArchiveAssets) {
-        links.push({
-            label: 'Archived Assets',
-            href: route('admin.assets.archived'),
-            active: route().current('admin.assets.archived'),
-        });
-    }
-
     // Asset Entry is how everyone who can enter assets adds them, admins included.
     if (canEnterAssets) {
         links.push({
             label: 'Asset Entry',
             href: route('admin.assets.entry'),
             active: route().current('admin.assets.entry'),
-        });
-    }
-
-    if (canManageAssetSettings) {
-        links.push({
-            label: 'Settings',
-            href: route('admin.assets.settings'),
-            active: route().current('admin.assets.settings*'),
         });
     }
 
@@ -833,6 +803,14 @@ export const getAssetLinks = (auth) => {
         });
     }
 
+    if (access.canViewHistory) {
+        links.push({
+            label: 'Asset History',
+            href: route('admin.assets.history'),
+            active: route().current('admin.assets.history'),
+        });
+    }
+
     if (canPrintAssetStickers) {
         links.push({
             label: 'Print Asset Stickers',
@@ -840,6 +818,28 @@ export const getAssetLinks = (auth) => {
             active: route().current('admin.assets.stickers*'),
         });
     }
+
+    if (canArchiveAssets) {
+        links.push({
+            label: 'Archived Assets',
+            href: route('admin.assets.archived'),
+            active: route().current('admin.assets.archived'),
+        });
+    }
+
+    if (canManageAssetSettings) {
+        links.push({
+            label: 'Settings',
+            href: route('admin.assets.settings'),
+            active: route().current('admin.assets.settings*'),
+        });
+    }
+
+    links.push({
+        label: 'My Assets',
+        href: route('staff.assets.index'),
+        active: route().current('staff.assets.index'),
+    });
 
     return links;
 };
