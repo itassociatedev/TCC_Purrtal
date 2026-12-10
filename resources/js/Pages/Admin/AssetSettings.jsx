@@ -6,6 +6,7 @@ import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
 
 const sections = [
+    { key: 'branchPrefix', label: 'Branch Tag Prefixes' },
     { key: 'location', label: 'Additional Locations' },
     { key: 'status', label: 'Asset Status' },
     { key: 'area', label: 'Areas per Branch' },
@@ -13,6 +14,7 @@ const sections = [
     { key: 'condition', label: 'Conditions' },
 ];
 const singularLabels = {
+    branchPrefix: 'Branch Tag Prefix',
     location: 'Location',
     status: 'Status',
     area: 'Area',
@@ -24,7 +26,7 @@ const protectedOption = option =>
     (option.type === 'status' && ['new', 'assigned', 'in storage'].includes(option.value?.toLowerCase()))
     || (option.type === 'condition' && option.value?.toLowerCase() === 'good');
 
-export default function AssetSettings({ auth, branches = [], parentBranches = [], locations = [], options = [] }) {
+export default function AssetSettings({ auth, branches = [], branchPrefixes = [], parentBranches = [], locations = [], options = [] }) {
     const assetLinks = getAssetLinks(auth);
     const { flash = {}, errors = {} } = usePage().props;
     const [activeSection, setActiveSection] = useState('category');
@@ -37,6 +39,7 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
 
     const currentSection = sections.find(section => section.key === activeSection) || sections[0];
     const items = useMemo(() => {
+        if (activeSection === 'branchPrefix') return branchPrefixes;
         if (activeSection === 'location') return locations;
         return options.filter(option => {
             if (option.type !== activeSection) return false;
@@ -45,7 +48,7 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
             const optionBranch = option.branch_name || option.branch?.name;
             return Boolean(newBranch) && optionBranch === newBranch;
         });
-    }, [activeSection, locations, newBranch, options]);
+    }, [activeSection, branchPrefixes, locations, newBranch, options]);
     const pageSize = 10;
     const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
     const paginatedItems = useMemo(() => {
@@ -87,6 +90,11 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
     };
 
     const startEditing = item => {
+        if (activeSection === 'branchPrefix') {
+            setEditing({ id: item.id, code: item.code || '' });
+            return;
+        }
+
         if (activeSection === 'location') {
             setEditing({
                 id: item.id,
@@ -105,12 +113,17 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
 
     const saveEdit = event => {
         event.preventDefault();
+        const isBranchPrefix = activeSection === 'branchPrefix';
         const isLocation = activeSection === 'location';
-        router.put(route(isLocation ? 'admin.assets.settings.locations.update' : 'admin.assets.settings.options.update', editing.id), isLocation ? {
+        const endpoint = isBranchPrefix
+            ? route('admin.assets.settings.branch-prefixes.update', editing.id)
+            : route(isLocation ? 'admin.assets.settings.locations.update' : 'admin.assets.settings.options.update', editing.id);
+        const payload = isBranchPrefix ? { code: editing.code } : isLocation ? {
             name: editing.value,
             code: editing.code,
             branch_id: editing.branch_id,
-        } : { value: editing.value }, {
+        } : { value: editing.value };
+        router.put(endpoint, payload, {
             preserveScroll: true,
             onSuccess: () => setEditing(null),
         });
@@ -133,7 +146,7 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
             header={
                 <div className="flex w-full flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                     <h2 className="shrink-0 text-xl font-semibold leading-tight text-gray-800">Asset Settings</h2>
-                    <nav aria-label="Asset settings sections" className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:max-w-[64rem]">
+                    <nav aria-label="Asset settings sections" className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 lg:max-w-[64rem]">
                         {sections.map(section => (
                             <button
                                 key={section.key}
@@ -161,7 +174,7 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
                             {flash.success && <div role="status" className="mb-3 shrink-0 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{flash.success}</div>}
                             {flash.error && <div role="alert" className="mb-3 shrink-0 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{flash.error}</div>}
 
-                            <form onSubmit={addItem} className="mb-4 shrink-0 rounded-lg border border-gray-200 bg-gray-50 p-4">
+                            {activeSection !== 'branchPrefix' && <form onSubmit={addItem} className="mb-4 shrink-0 rounded-lg border border-gray-200 bg-gray-50 p-4">
                                 <h3 className="mb-3 text-sm font-black text-gray-900">Add {singularLabels[activeSection]}</h3>
                                 {activeSection === 'location' && (
                                     <div className="mb-3">
@@ -203,7 +216,7 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
                                         Add {singularLabels[activeSection]}
                                     </button>
                                 </div>
-                            </form>
+                            </form>}
 
                             <div className="mb-3 flex shrink-0 items-start justify-between gap-4">
                                 <h2 className="text-lg font-black text-gray-900">{currentSection.label}</h2>
@@ -211,12 +224,14 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
                                     {items.length} items
                                 </span>
                             </div>
+                            {activeSection === 'branchPrefix' && <p className="mb-3 shrink-0 text-sm text-gray-600">Set a unique 2–6 letter prefix for each branch. New asset tags will use the updated prefix; existing tags will stay unchanged.</p>}
 
                             <div className="h-[32rem] shrink-0 overflow-auto rounded-lg border border-gray-200">
                                 <table className="relative min-w-full table-auto divide-y divide-gray-200">
                                     <thead className="sticky top-0 z-20 border-b border-gray-200 bg-gray-100 shadow-sm">
                                         <tr>
-                                            <th scope="col" className="whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase tracking-tighter text-gray-500">{activeSection === 'location' ? 'Location' : 'Option'}</th>
+                                            <th scope="col" className="whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase tracking-tighter text-gray-500">{activeSection === 'location' ? 'Location' : activeSection === 'branchPrefix' ? 'Branch' : 'Option'}</th>
+                                            {activeSection === 'branchPrefix' && <th scope="col" className="whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Tag Prefix</th>}
                                             {activeSection === 'area' && <th scope="col" className="whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Branch</th>}
                                             {activeSection === 'location' && <>
                                                 <th scope="col" className="whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Parent Branch</th>
@@ -228,9 +243,11 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
                                     <tbody className="divide-y divide-gray-200 bg-white">
                                         {paginatedItems.length === 0 ? (
                                             <tr>
-                                                <td colSpan={activeSection === 'location' ? 4 : activeSection === 'area' ? 3 : 2} className="px-4 py-10 text-center text-sm font-medium text-gray-500">
+                                                <td colSpan={activeSection === 'location' ? 4 : activeSection === 'branchPrefix' || activeSection === 'area' ? 3 : 2} className="px-4 py-10 text-center text-sm font-medium text-gray-500">
                                                     {activeSection === 'area' && !newBranch
                                                         ? 'Select a branch to view its areas.'
+                                                        : activeSection === 'branchPrefix'
+                                                            ? 'No branches are available.'
                                                         : activeSection === 'location'
                                                             ? 'No additional asset locations have been added.'
                                                             : `No ${currentSection.label.toLowerCase()} have been added.`}
@@ -238,12 +255,19 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
                                             </tr>
                                         ) : paginatedItems.map(item => {
                                             const isEditing = editing?.id === item.id;
-                                            const label = activeSection === 'location' ? item.name : item.value;
+                                            const label = activeSection === 'location' || activeSection === 'branchPrefix' ? item.name : item.value;
 
                                             return isEditing ? (
                                                 <tr key={item.id} className="text-sm text-gray-700">
-                                                    <td colSpan={activeSection === 'location' ? 4 : activeSection === 'area' ? 3 : 2} className="px-4 py-2">
-                                                        <form onSubmit={saveEdit} className={`flex flex-col gap-2 ${activeSection === 'location' ? 'lg:flex-row' : 'sm:flex-row'}`}>
+                                                    <td colSpan={activeSection === 'location' ? 4 : activeSection === 'branchPrefix' || activeSection === 'area' ? 3 : 2} className="px-4 py-2">
+                                                        <form onSubmit={saveEdit} className={`flex flex-col gap-2 ${activeSection === 'location' || activeSection === 'branchPrefix' ? 'lg:flex-row' : 'sm:flex-row'}`}>
+                                                            {activeSection === 'branchPrefix' ? (
+                                                                <div className="flex min-w-0 flex-1 flex-col gap-1 lg:flex-row lg:items-center lg:gap-3">
+                                                                    <span className="font-bold text-gray-900">{label}</span>
+                                                                    <input required maxLength={6} pattern="[A-Za-z]{2,6}" autoFocus value={editing.code} onChange={event => setEditing(current => ({ ...current, code: event.target.value.toUpperCase() }))} aria-label={`Tag prefix for ${label}`} className="w-28 rounded-md border-gray-300 text-sm uppercase shadow-sm" />
+                                                                    <InputError message={errors.code} />
+                                                                </div>
+                                                            ) : <>
                                                             <input
                                                                 autoFocus
                                                                 required
@@ -258,6 +282,7 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
                                                                     {parentBranches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                                                                 </select>
                                                                 <input required maxLength={6} pattern="[A-Za-z]{2,6}" value={editing.code} onChange={event => setEditing(current => ({ ...current, code: event.target.value.toUpperCase() }))} aria-label={`Tag prefix for ${label}`} className="w-28 rounded-md border-gray-300 text-sm uppercase shadow-sm" />
+                                                            </>}
                                                             </>}
                                                             <div className="flex gap-2">
                                                                 <button type="submit" className="rounded-md bg-emerald-600 px-3 py-2 text-xs font-black text-white hover:bg-emerald-700">Save</button>
@@ -277,6 +302,9 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
                                                             {item.branch_name || item.branch?.name || 'No branch assigned'}
                                                         </td>
                                                     )}
+                                                    {activeSection === 'branchPrefix' && (
+                                                        <td className="whitespace-nowrap px-4 py-2 font-mono font-bold text-gray-700">{item.code || <span className="font-sans font-medium text-amber-700">Not set</span>}</td>
+                                                    )}
                                                     {activeSection === 'location' && <>
                                                         <td className="whitespace-nowrap px-4 py-2 text-gray-600">{item.parent?.name || '—'}</td>
                                                         <td className="whitespace-nowrap px-4 py-2 font-mono font-bold text-gray-700">{item.code}</td>
@@ -284,7 +312,7 @@ export default function AssetSettings({ auth, branches = [], parentBranches = []
                                                     <td className="whitespace-nowrap px-4 py-2 text-right">
                                                         <div className="flex justify-end gap-3">
                                                             <button type="button" onClick={() => startEditing(item)} disabled={protectedOption(item)} className="text-xs font-bold text-indigo-700 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Edit</button>
-                                                            <button type="button" onClick={() => removeItem(item)} disabled={protectedOption(item)} className="text-xs font-bold text-red-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Remove</button>
+                                                            {activeSection !== 'branchPrefix' && <button type="button" onClick={() => removeItem(item)} disabled={protectedOption(item)} className="text-xs font-bold text-red-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Remove</button>}
                                                         </div>
                                                     </td>
                                                 </tr>

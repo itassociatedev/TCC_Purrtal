@@ -28,6 +28,7 @@ class AssetSettingsController extends Controller
 
         return Inertia::render('Admin/AssetSettings', [
             'branches' => app(AssetBranchLocationService::class)->all(),
+            'branchPrefixes' => Branch::orderBy('name')->get(['id', 'name', 'code']),
             'parentBranches' => Branch::orderBy('name')->get(['id', 'name']),
             'locations' => AssetBranchLocation::with('parent:id,name')->orderBy('name')->get(),
             'options' => AssetDropdownOption::with('branch:id,name')
@@ -166,6 +167,22 @@ class AssetSettingsController extends Controller
         return back()->with('success', 'Asset sub-location removed.');
     }
 
+    public function updateBranchPrefix(Request $request, Branch $branch)
+    {
+        $this->authorizeSettings();
+        $data = $request->validate([
+            'code' => ['required', 'string', 'regex:/^[A-Za-z]{2,6}$/'],
+        ], [
+            'code.regex' => 'Use a tag prefix of 2 to 6 letters.',
+        ]);
+
+        $code = mb_strtoupper(trim($data['code']));
+        $this->ensureBranchPrefixIsUnique($branch, $code);
+        $branch->update(['code' => $code]);
+
+        return back()->with('success', "The {$branch->name} tag prefix is now {$code}. New asset tags will use this prefix; existing tags stay unchanged.");
+    }
+
     private function authorizeSettings(): void
     {
         abort_unless(AssetAccess::canManageAssetSettings(Auth::user()), 403);
@@ -199,6 +216,19 @@ class AssetSettingsController extends Controller
                 ->when($exceptId, fn ($query) => $query->where('id', '!=', $exceptId))
                 ->exists()) {
             throw ValidationException::withMessages(['code' => 'That tag prefix is already in use.']);
+        }
+    }
+
+    private function ensureBranchPrefixIsUnique(Branch $branch, string $code): void
+    {
+        $normalizedCode = mb_strtolower($code);
+        if (Branch::whereRaw('LOWER(code) = ?', [$normalizedCode])
+            ->where('id', '!=', $branch->id)
+            ->exists()
+            || AssetBranchLocation::whereRaw('LOWER(code) = ?', [$normalizedCode])->exists()) {
+            throw ValidationException::withMessages([
+                'code' => 'That tag prefix is already assigned to another branch or location.',
+            ]);
         }
     }
 

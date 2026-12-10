@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
+use App\Models\Branch;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AssetBranchLocationService;
@@ -13,6 +14,7 @@ use App\Services\AssetStickerPdfService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage; // 泙 CRITICAL: Required for saving images
 use Illuminate\Support\Facades\URL;
 use App\Models\Department; // Make sure this is imported
@@ -1194,10 +1196,19 @@ public function update(Request $request, Asset $asset)
 
     private static function branchCodeMap(): array
     {
+        $branchCodes = Schema::hasTable('branches') && Schema::hasColumn('branches', 'code')
+            ? Branch::query()
+                ->whereNotNull('code')
+                ->get(['name', 'code'])
+                ->mapWithKeys(fn (Branch $branch) => [strtolower($branch->code) => $branch->name])
+                ->all()
+            : [];
+
         return [
             'gh' => 'Greenhills',
             'mkt' => 'Makati',
             'alb' => 'Alabang',
+            ...$branchCodes,
             ...AssetBranchLocationService::tagCodeNames(),
         ];
     }

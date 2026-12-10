@@ -1,4 +1,3 @@
-import { downloadCsv } from '@/Utils/csv.mjs';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Head, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
@@ -329,37 +328,6 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
 
     const handleSelectOne = (e, id) => setSelectedAssets(prev => e.target.checked ? [...prev, id] : prev.filter(item => item !== id));
 
-    const handleExport = () => {
-        if (displayedAssets.length === 0) {
-            setAlertDialog({ isOpen: true, title: 'Export Failed', message: 'No assets found for the current view configuration.', type: 'error' });
-            return;
-        }
-
-        const headers = [
-            'Asset Name', 'Asset Tag', 'Serial No.', 'Model No.', 'Color', 'Category', 'Status', 'Condition', 'Assigned Personnel', 
-            'Department', 'Branch', 'Area', 'Supplier', 'Purchased Date', 'Warranty Exp.', 'Depreciation (Months)', 'Qty', 'Unit Value', 'Total Value',
-            'Acc. Depreciation', 'Current Book Value'
-        ];
-        const csvRows = [];
-        displayedAssets.forEach(asset => {
-            if (!asset) return;
-            const personnel = asset?.user?.name ? asset.user.name : (asset?.assigned_personnel || '-');
-            const branch = getBranchValue(asset?.branch) || '-';
-            const depData = getDepreciationData(asset);
-            const escapeCSV = (val) => String(val ?? '');
-            const row = [
-                escapeCSV(asset?.name), escapeCSV(asset?.asset_tag), escapeCSV(asset?.serial_no), escapeCSV(asset?.model_no),
-                escapeCSV(asset?.color), escapeCSV(asset?.category), escapeCSV(asset?.asset_status || 'New'), escapeCSV(asset?.condition || 'Good'),
-                escapeCSV(personnel), escapeCSV(asset?.department), escapeCSV(branch), escapeCSV(asset?.area),
-                escapeCSV(asset?.supplier_name), escapeCSV(safeFormatDate(asset?.purchase_date)), escapeCSV(safeFormatDate(asset?.warranty_expiration)),
-                escapeCSV(calculateDepreciationMonths(asset?.purchase_date)), asset?.qty || 1, asset?.unit_value || 0, asset?.total_value || (asset?.unit_value * (asset?.qty || 1)) || 0,
-                depData.accumulated.toFixed(2), depData.current.toFixed(2)      
-            ];
-            csvRows.push(row);
-        });
-        downloadCsv('Department_Assets_Export.xlsx', headers, csvRows);
-    };
-
     return (
         <SidebarLayout 
             activeModule="Assets" 
@@ -424,10 +392,8 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
                                 )}
                             </div>
 
-                            <SecondaryButton onClick={handleExport} className="clinic-file-action">
-                                <svg className="w-4 h-4 text-indigo-500" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
-                                Export
-                            </SecondaryButton>
+                            <a href={route('staff.assets.export-excel')} className="inline-flex min-h-10 items-center justify-center whitespace-nowrap rounded-md border border-emerald-700 bg-emerald-600 px-3 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-emerald-700">Download Excel</a>
+                            <a href={route('staff.assets.accountability-pdf')} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center justify-center whitespace-nowrap rounded-md bg-indigo-600 px-3 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-indigo-700">View / Print Accountability PDF</a>
                         </div>
                     </div>
                 </div>
@@ -496,7 +462,6 @@ export default function MyAssets({ auth, myAssets, personalAssets = [], sharedAs
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-                        <div className="flex justify-end gap-2 mb-3"><a href={route('staff.assets.export-excel')} className="inline-flex items-center rounded-md border border-emerald-700 bg-emerald-600 px-3 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-emerald-700">Download Excel</a><a href={route('staff.assets.accountability-pdf')} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-indigo-700">View / Print Accountability PDF</a></div>
                         {[['Personal Accountability', personalAssetList], ['Shared Accountability', sharedAssetList]].map(([title, items]) => (
                             <section key={title} className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
                                 <div className="flex justify-between items-center mb-3"><h3 className="font-black text-gray-900">{title}</h3><span className="text-xs font-bold text-indigo-600">{items.length} asset{items.length === 1 ? '' : 's'}</span></div>

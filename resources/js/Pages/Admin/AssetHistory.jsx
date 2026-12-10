@@ -52,12 +52,45 @@ const th = 'whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase t
 const td = 'whitespace-nowrap px-4 py-3';
 
 /** Asset History: what a user added, archived or asked to restore. Executives and the IT Supervisor see everyone's. */
-export default function AssetHistory({ added, archived, requests, seesEverything = false }) {
+export default function AssetHistory({ added, archived, requests, seesEverything = false, filters = {} }) {
     const { auth } = usePage().props;
-    const [tab, setTab] = useState('archived');
+    const [tab, setTab] = useState(filters.tab || 'archived');
+    const [search, setSearch] = useState(filters.search || '');
+    const [from, setFrom] = useState(filters.from || '');
+    const [to, setTo] = useState(filters.to || '');
+    const [status, setStatus] = useState(filters.status || '');
+    const [action, setAction] = useState(filters.action || '');
     const addedRows = added?.data || [];
     const archivedRows = archived?.data || [];
     const requestRows = requests?.data || [];
+    const hasActiveFilters = Boolean(search.trim() || from || to || (tab === 'requests' && (status || action)));
+
+    const applyFilters = event => {
+        event.preventDefault();
+        const params = { tab, search: search.trim(), from, to };
+        if (tab === 'requests') {
+            params.status = status;
+            params.action = action;
+        }
+        router.get(route('admin.assets.history'), params, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+        });
+    };
+
+    const clearFilters = () => {
+        setSearch('');
+        setFrom('');
+        setTo('');
+        setStatus('');
+        setAction('');
+        router.get(route('admin.assets.history'), { tab }, {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+        });
+    };
 
     const restore = (asset, asRequest) => {
         const message = asRequest
@@ -72,6 +105,14 @@ export default function AssetHistory({ added, archived, requests, seesEverything
         ['added', `Added (${added?.total ?? addedRows.length})`],
         ['requests', `Requests (${requests?.total ?? requestRows.length})`],
     ];
+
+    const changeTab = nextTab => {
+        setTab(nextTab);
+        if (nextTab !== 'requests') {
+            setStatus('');
+            setAction('');
+        }
+    };
 
     return (
         <SidebarLayout
@@ -96,13 +137,50 @@ export default function AssetHistory({ added, archived, requests, seesEverything
                             type="button"
                             role="tab"
                             aria-selected={tab === key}
-                            onClick={() => setTab(key)}
+                            onClick={() => changeTab(key)}
                             className={`border-b-2 px-4 py-3 text-sm font-bold ${tab === key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500'}`}
                         >
                             {label}
                         </button>
                     ))}
                 </div>
+
+                <form onSubmit={applyFilters} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
+                        <label className="xl:col-span-2">
+                            <span className="block text-xs font-bold text-gray-700">Search history</span>
+                            <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Asset, tag, branch, person, or details" className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" />
+                        </label>
+                        <label>
+                            <span className="block text-xs font-bold text-gray-700">From</span>
+                            <input type="date" value={from} onChange={event => setFrom(event.target.value)} className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" />
+                        </label>
+                        <label>
+                            <span className="block text-xs font-bold text-gray-700">To</span>
+                            <input type="date" value={to} onChange={event => setTo(event.target.value)} className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" />
+                        </label>
+                        {tab === 'requests' && <>
+                            <label>
+                                <span className="block text-xs font-bold text-gray-700">Request type</span>
+                                <select value={action} onChange={event => setAction(event.target.value)} className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm">
+                                    <option value="">All request types</option>
+                                    {Object.entries(actionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                </select>
+                            </label>
+                            <label>
+                                <span className="block text-xs font-bold text-gray-700">Status</span>
+                                <select value={status} onChange={event => setStatus(event.target.value)} className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm">
+                                    <option value="">All statuses</option>
+                                    {['pending', 'approved', 'rejected'].map(value => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+                                </select>
+                            </label>
+                        </>}
+                    </div>
+                    <div className="mt-3 flex flex-wrap justify-end gap-2">
+                        <button type="button" onClick={clearFilters} disabled={!hasActiveFilters} className="rounded-md border border-gray-300 px-4 py-2 text-sm font-bold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50">Clear filters</button>
+                        <button type="submit" className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700">Apply filters</button>
+                    </div>
+                </form>
 
                 <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
                     <div className="overflow-x-auto">
@@ -114,7 +192,7 @@ export default function AssetHistory({ added, archived, requests, seesEverything
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
-                                    {archivedRows.length === 0 ? <Empty colSpan={8}>No archived assets yet.</Empty> : archivedRows.map(asset => (
+                                    {archivedRows.length === 0 ? <Empty colSpan={8}>{hasActiveFilters ? 'No archived assets match these filters.' : 'No archived assets yet.'}</Empty> : archivedRows.map(asset => (
                                         <tr key={asset.id}>
                                             <td className={`${td} font-bold text-gray-900`}>{asset.name}</td>
                                             <td className={`${td} font-mono`}>{asset.asset_tag}</td>
@@ -157,7 +235,7 @@ export default function AssetHistory({ added, archived, requests, seesEverything
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
-                                    {addedRows.length === 0 ? <Empty colSpan={6}>No added assets recorded yet.</Empty> : addedRows.map(asset => (
+                                    {addedRows.length === 0 ? <Empty colSpan={6}>{hasActiveFilters ? 'No added assets match these filters.' : 'No added assets recorded yet.'}</Empty> : addedRows.map(asset => (
                                         <tr key={asset.id}>
                                             <td className={`${td} font-bold text-gray-900`}>{asset.name}</td>
                                             <td className={`${td} font-mono`}>{asset.asset_tag}</td>
@@ -179,7 +257,7 @@ export default function AssetHistory({ added, archived, requests, seesEverything
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
-                                    {requestRows.length === 0 ? <Empty colSpan={7}>No requests yet.</Empty> : requestRows.map(change => (
+                                    {requestRows.length === 0 ? <Empty colSpan={7}>{hasActiveFilters ? 'No requests match these filters.' : 'No requests yet.'}</Empty> : requestRows.map(change => (
                                         <tr key={change.id}>
                                             <td className={`${td} font-bold text-gray-900`}>{actionLabels[change.action] || change.action}</td>
                                             <td className="px-4 py-3">{change.summary}</td>
