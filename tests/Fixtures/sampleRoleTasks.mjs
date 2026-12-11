@@ -1,4 +1,4 @@
-import { assignmentDirectory } from './assignmentDirectory.mjs';
+import { assignmentDirectory } from '../../resources/js/Pages/Tasks/assignmentDirectory.mjs';
 const work = {
  IT:['Check clinic workstation readiness','Check assigned workstations, printers and network access. Submit a short checklist with any issues found.'],
  Inventory:['Verify the inventory count sheet','Compare the latest count sheet against the recorded quantities. List discrepancies and attach the checked sheet.'],

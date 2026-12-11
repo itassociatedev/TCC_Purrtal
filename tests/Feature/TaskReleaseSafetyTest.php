@@ -161,4 +161,16 @@ class TaskReleaseSafetyTest extends TestCase
         foreach($result['records'] as $task) { $this->assertSame('pending',$task['handover']['status']); $this->assertSame($this->employee->name,$task['assignee']); }
     }
 
+    public function test_preview_identity_is_rejected_even_in_local_with_legacy_flag_enabled(): void
+    {
+        $this->app->instance('env','local');
+        config(['task_module.preview_enabled'=>true]);
+        $request=Request::create('/notifications/ticketing-feed','GET',['preview_person'=>$this->employee->name]);
+        $request->setUserResolver(fn()=>$this->lead);
+        try { NotificationController::ticketRecipient($request); $this->fail('Preview impersonation accepted'); }
+        catch (HttpException $error) { $this->assertSame(403,$error->getStatusCode()); }
+        $own=Request::create('/notifications/ticketing-feed');$own->setUserResolver(fn()=>$this->lead);
+        $this->assertSame($this->lead,NotificationController::ticketRecipient($own));
+        $this->assertNull(app('router')->getRoutes()->getByName('tasks.preview-activity'));
+    }
 }

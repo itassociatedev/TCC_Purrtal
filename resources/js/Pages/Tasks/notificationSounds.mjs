@@ -78,8 +78,8 @@ export function notificationPlayback(events, settings, random = Math.random) {
     if (!normal) return null;
     const special = settings.specialMode;
     const pool = special?.enabled ? specialSoundList(special).map(specialSoundUrl).filter(Boolean) : [];
-    // Test mode changes only the trigger rate; pool selection and mute rules stay the same.
-    const chance = special?.testMode === true ? 0.5 : 1 / 1000;
+    // Ignore legacy browser test flags; live playback always uses the approved rate.
+    const chance = 1 / 1000;
     if (pool.length && random() < chance) {
         const index = Math.min(pool.length - 1, Math.max(0, Math.floor(random() * pool.length)));
         return {url: pool[index], volume: special.volume ?? settings.volume};

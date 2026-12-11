@@ -597,3 +597,14 @@ The dedicated IT notification feed plays the shared notification sound profile f
 
 ### Rating notification recipients
 New requester rating/feedback notifications go only to active IT Supervisors (position-based leader access). Assigned IT members and recorded resolvers receive no rating notification and therefore no associated notification audio. Ratings remain recorded against the resolver. Requester replies/confirmations retain their existing assigned-member and supervisor recipients; existing historical notifications are unchanged. Regression coverage is in TicketFeedbackRecoveryTest.
+
+## Live-preparation cleanup — 11 December 2026
+User-approved code cleanup applies to Task and Ticketing. Task role impersonation UI, preview activity endpoint and shared preview header/notification identity are removed. The authenticated account supplies navigation and workflow identity. Legacy `preview_person` requests are rejected in every environment, even if an old TASK_PREVIEW_ENABLED setting remains. Simulated leaderboard controls/completions, browser sample generation and sample reset UI are removed. Genuine approvals, reviews, reports, handovers, filters, scoring, audio previews and FAQ answer previews remain.
+
+Best Interns Special Mode and bundled audio remain enabled by default, with a fixed 1/1000 trigger probability. The 50/50 test control is removed, and previously saved `testMode=true` values cannot change live playback probability. Existing mute/volume/enable controls remain.
+
+Developer email-preview/test and demo-reset Artisan commands and dummy-account/ticket seeders are removed. Default DatabaseSeeder no longer creates Test User or hard-coded demonstration accounts. Fixtures needed by automated tests live under tests/Fixtures with development-only autoloading. Automated regression tests remain.
+
+No database, account, ticket, task, migration history or existing test records were deleted or changed by this cleanup. Before live use, the owner must choose an approved production dataset, verify account access and credentials, set production environment/secrets and TASK_SERVER_ENABLED=true, run reviewed migrations, build assets and configure the scheduler/queues/mail. The beta push is code publication, not a production deployment.
+
+Validation note: 33 focused PHP tests (144 assertions) and 41 JavaScript checks passed during cleanup. The legacy TicketWorkflowTest integration suite is blocked before assertions by the unrelated SQLite purchase_request_items/products migration (`no such column: products.name`). Its former preview scenarios now assert that legacy routes are unavailable. Resolve that existing test schema issue before treating the full portal regression suite as green.

@@ -2,9 +2,9 @@ import TaskScoreBreakdown from './TaskScoreBreakdown.jsx';
 import LeaderboardTv from './LeaderboardTv.jsx';
 import useDisplayPreferences from '../../Components/useDisplayPreferences.js';
 import CompletedTaskPie from './CompletedTaskPie.jsx';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import PagedList from './PagedList.jsx';
-import {buildLeaderboard,leaderboardDemoTasks,leaderboardPeriod,leaderboardBranches,leaderboardTeams,leaderboardScope,leaderboardPeople} from './leaderboard.mjs';
+import {buildLeaderboard,leaderboardPeriod,leaderboardBranches,leaderboardTeams,leaderboardScope} from './leaderboard.mjs';
 import {downloadCsv} from '../../Utils/csv.mjs';
 
 export default function TaskLeaderboard({tasks,today,employees=[],fixedBranch='',fixedDepartment='',compact=false,serverEnabled=false}) {
@@ -15,7 +15,7 @@ export default function TaskLeaderboard({tasks,today,employees=[],fixedBranch=''
  const [scoreSelection,setScoreSelection]=useState(null);
  const [selectedTeam,setSelectedTeam]=useState('');
  const [tvMode,setTvMode]=useState(false);
- const [demo,setDemo]=useState(false);
+ const demo = false;
  const [serverRecords,setServerRecords]=useState(null);
  useEffect(()=>{
   if(!serverEnabled){setServerRecords(null);return;}
@@ -27,21 +27,7 @@ export default function TaskLeaderboard({tasks,today,employees=[],fixedBranch=''
  const {fixedBranch:scopeBranch,fixedDepartment:scopeDepartment}=leaderboardScope({demo,fixedBranch,fixedDepartment});
  const teams=useMemo(()=>leaderboardTeams(employees,{fixedBranch:scopeBranch,fixedDepartment:scopeDepartment}),[employees,scopeBranch,scopeDepartment]);
  const team=teams.find(([key])=>key===selectedTeam)?.[1]||teams[0]?.[1];
- const demoTasks=useMemo(()=>demo?leaderboardDemoTasks(employees,today):[],[demo,employees,today]);
- const [demoCompletions,setDemoCompletions]=useState([]);
  const [overdueSelection,setOverdueSelection]=useState(null),[completedSelection,setCompletedSelection]=useState(null);
- const demoSequence=useRef(0);
- useEffect(()=>{
-  setDemoCompletions([]);demoSequence.current=0;
-  if(!demo)return;
-  const people=leaderboardPeople(employees);if(!people.length)return;
-  const timer=setInterval(()=>{
-   const sequence=++demoSequence.current,person=people[(sequence*7)%people.length],amount=1+sequence%3;
-   const additions=Array.from({length:amount},(_,index)=>({id:'leaderboard-live-demo-'+sequence+'-'+index,assignee:person.name,department:person.department,branch:person.branch,title:'Demo completed task',template:'standard',status:'Completed',completedAt:today,submittedAt:today,due:today}));
-   setDemoCompletions(previous=>[...previous,...additions]);
-  },5000);
-  return()=>clearInterval(timer);
- },[demo,employees,today]);
  useEffect(()=>{
   if(!overdueSelection&&!completedSelection)return;
   const closeOnEscape=event=>{if(event.key==='Escape'){setOverdueSelection(null);setCompletedSelection(null);}};
@@ -63,7 +49,7 @@ export default function TaskLeaderboard({tasks,today,employees=[],fixedBranch=''
   }
   return [...merged.values()];
  },[serverEnabled,serverRecords,tasks]);
- const board=useMemo(()=>buildLeaderboard(demo?[...demoTasks,...demoCompletions]:sourceTasks,options),[sourceTasks,demo,demoTasks,demoCompletions,employees,team,group,department,branch,from,to,search,sort,fixedBranch,fixedDepartment,today,attentionOnly]);
+ const board=useMemo(()=>buildLeaderboard(sourceTasks,options),[sourceTasks,employees,team,group,department,branch,from,to,search,sort,fixedBranch,fixedDepartment,today,attentionOnly]);
  const departments=[...new Set([...employees,...tasks].filter(task=>!scopeBranch||leaderboardBranches(task).includes(scopeBranch)).map(task=>task.department).filter(Boolean))].sort();
  const branches=[...new Set([...employees,...tasks].filter(task=>!scopeDepartment||task.department===scopeDepartment).flatMap(task=>leaderboardBranches(task)).filter(Boolean))].sort();
  const label=group==='people'?'All employees':group==='departments'?'Departments':group==='teams'?'Teams':'Branches';
@@ -76,8 +62,7 @@ export default function TaskLeaderboard({tasks,today,employees=[],fixedBranch=''
   <div className="tm-leaderboard-top"><div><h2>{attentionOnly?'Overdue task rankings':'Task points rankings'} {demo&&<span className="tm-demo-tag">Demo</span>}</h2><p>{scopeBranch?`${scopeBranch} branch`:scopeDepartment?`${scopeDepartment} team`:'Across the organization'} · {attentionOnly?board.rows.reduce((sum,row)=>sum+row.overdue,0):board.totalPoints.toFixed(2)} {attentionOnly?'overdue tasks':'leaderboard points'}</p></div><button type="button" className="tm-secondary" onClick={()=>setTvMode(true)}>Presenter view</button><button type="button" className="tm-secondary" onClick={()=>downloadCsv(demo?'DEMO-task-leaderboard.xlsx':'task-leaderboard.xlsx',['rank',group==='people'?'person':group==='departments'?'department':group==='teams'?'person':'branch','leaderboard_points','tasks_completed','share_percent','on_time_completions','overdue_unfinished','ranking_basis','attention'],board.rows.map(row=>[row.rank||'',row.name,row.points.toFixed(2),row.completed,row.share,row.onTime,row.overdue,row.tieBreak,row.overdue?'Needs attention':'']))}>Export rankings</button></div>
   <div className="tm-leaderboard-toolbar"><div className="tm-leaderboard-controls"><label className="tm-navigation-select">Compare<select value={group} onChange={event=>{clear();setGroup(event.target.value);}}>{[['people','All employees'],['departments','Departments'],['teams','Teams'],['branches','Branches']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><input type="search" aria-label="Search rankings" value={search} onChange={event=>setSearch(event.target.value)} placeholder={group==='teams'?'Find a person in this team…':`Search ${label.toLowerCase()}…`}/>{search&&<button type="button" className="tm-secondary" onClick={()=>setSearch('')}>Clear search</button>}</div>
   {group==='teams'&&<label className="tm-ranking-team-select">Team<select value={teams.find(([,value])=>value===team)?.[0]||''} onChange={event=>setSelectedTeam(event.target.value)}>{teams.map(([key,value])=><option key={key} value={key}>{value.department}{value.branch==='All'?' · All branches':` · ${value.branch}`}</option>)}</select></label>}
-  <div className="tm-ranking-periods"><label className="tm-navigation-select">Period<select value={period} onChange={event=>{if(event.target.value==='custom')return;const range=leaderboardPeriod(today,event.target.value);setFrom(range.from);setTo(range.to);}}><option value="week">This week</option><option value="month">This month</option><option value="all">All time</option>{period==='custom'&&<option value="custom">Custom range</option>}</select></label><label><input type="checkbox" checked={demo} onChange={event=>{clear();setDemo(event.target.checked);}}/>Preview demo results</label></div>
-  {demo&&<p className="tm-demo-notice" role="status">Company-wide demo · All active directory employees, departments and branches with invented completion counts. Simulated completions increase every 5 seconds. Real tasks are unchanged. Exports are labeled DEMO.</p>}
+  <div className="tm-ranking-periods"><label className="tm-navigation-select">Period<select value={period} onChange={event=>{if(event.target.value==='custom')return;const range=leaderboardPeriod(today,event.target.value);setFrom(range.from);setTo(range.to);}}><option value="week">This week</option><option value="month">This month</option><option value="all">All time</option>{period==='custom'&&<option value="custom">Custom range</option>}</select></label></div>
   <details className="tm-leaderboard-filters"><summary>Filters & sort{(from||to||department!=='All'||branch!=='All'||attentionOnly)&&<span>Active</span>}</summary><div>{!attentionOnly&&<label>Sort<select value={sort} onChange={event=>setSort(event.target.value)}><option value="completed">Most points</option><option value="fewest">Fewest points</option><option value="overdue">Most overdue</option><option value="name">Name A–Z</option></select></label>}{group!=='teams'&&!scopeDepartment&&<label>Department<select value={department} onChange={event=>setDepartment(event.target.value)}><option value="All">All departments</option>{departments.map(name=><option key={name}>{name}</option>)}</select></label>}{group!=='teams'&&!scopeBranch&&<label>Branch<select value={branch} onChange={event=>setBranch(event.target.value)}><option value="All">All branches</option>{branches.map(name=><option key={name}>{name}</option>)}</select></label>}<label>From<input type="date" value={from} max={to||today} onChange={event=>setFrom(event.target.value)}/></label><label>To<input type="date" value={to} min={from} max={today} onChange={event=>setTo(event.target.value)}/></label><label className="tm-attention-checkbox"><input type="checkbox" checked={attentionOnly} onChange={event=>setAttentionOnly(event.target.checked)}/>Needs attention only</label><button type="button" className="tm-text-button" onClick={clear}>Reset filters</button></div></details></div>
   <p className="tm-leaderboard-note" role="status">{board.rows.length} {group==='people'||group==='teams'?'employees':label.toLowerCase()} in this view</p>{!attentionOnly&&<div className="tm-ranking-highlights"><section className="tm-top-cats"><h3>Top Performers</h3>{(displayPreferences.compatibility||reducedMotion)&&<small className="tm-motion-note">Animation is off: {displayPreferences.compatibility?'Compatibility mode is enabled in Settings → Accessibility.':'your device has reduced motion enabled.'}</small>}<div className="tm-top-cats-grid">{[...board.rows].sort((a,b)=>a.rank-b.rank).filter(row=>rankingCount(row)>0).slice(0,3).map(row=><article key={row.name} className={'tm-podium tm-podium-'+row.rank}><span className="tm-podium-place">{row.rank===1?'First place':row.rank===2?'Second place':'Third place'}</span><span className="tm-podium-medal" aria-label={'Rank '+row.rank}><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M8 25V10l9 6h6l9-6v15c0 8-24 8-24 0Z" fill="currentColor" opacity=".18"/><path d="M8 25V10l9 6h6l9-6v15c0 8-24 8-24 0Z" fill="none" stroke="currentColor" strokeWidth="2"/><circle cx="15" cy="23" r="1.5" fill="currentColor"/><circle cx="25" cy="23" r="1.5" fill="currentColor"/></svg><span>{row.rank}</span></span><strong>{row.name}</strong><button type="button" className="tm-podium-count" aria-label={`View score breakdown for ${row.name}`} onClick={()=>setScoreSelection(row)}>{row.points.toFixed(2)} points</button><small>{row.completed} completed tasks · View score breakdown</small></article>)}</div>{!board.rows.some(row=>rankingCount(row)>0)&&<p className="tm-pie-empty">Completed work will appear here.</p>}</section><CompletedTaskPie rows={board.rows} attentionOnly={false}/></div>}
   <details className="tm-ranking-help"><summary>How rankings work</summary><p>Ranked by earned Leaderboard Points, then name. Completed Tasks is a separate count. The current policy awards up to 10 points: Time 2 (on time), 1 (up to 48 elapsed hours late), or 0 (later); Priority Critical 7, High 4, Medium 2, Low 0; Returns 1 (none), 0.5 (one or two formal returns), or 0 (three or more). Low can earn up to 3 points. The final successful submission determines lateness, not approval time. All earned points go to the final completing assignee, including after handover. Ownership adds no separate score. Reports, samples and collaborative parent coordination earn no points. Reopened work loses its points until approved again. Policy versions and allocations are audited. Displayed points use two decimals; exact totals use micro-points. Period filters use completion/approval dates.</p></details>

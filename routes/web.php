@@ -65,12 +65,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/spreadsheet-import/read', [\App\Http\Controllers\SpreadsheetImportController::class, 'read'])->middleware('throttle:20,1');
     Route::post('/spreadsheet-import/template', [\App\Http\Controllers\SpreadsheetImportController::class, 'template'])->middleware('throttle:20,1');
 
-    Route::post('/task-module/preview-activity', function (Request $request) {
-        abort_unless(app()->environment(['local','testing']) && config('task_module.preview_enabled') && strtolower(trim($request->user()->role?->name ?? ''))==='admin',403);
-        $data=$request->validate(['person'=>'required|string|max:255','events'=>'required|array|max:30','events.*.action'=>'required|string|max:255','events.*.title'=>'required|string|max:255']);
-        foreach($data['events'] as $event) \App\Services\LoggerService::log('Task Module','Preview: '.$event['action'],'[Admin preview as '.$data['person'].'] '.$event['title']);
-        return response()->noContent();
-    })->middleware('throttle:60,1')->name('tasks.preview-activity');
     Route::get('/task-module/settings/task-ids', [\App\Http\Controllers\TaskIdSettingsController::class,'show'])->name('tasks.ids.show');
     Route::post('/task-module/settings/task-ids', [\App\Http\Controllers\TaskIdSettingsController::class,'update'])->name('tasks.ids.update');
     Route::get('/task-module/records', [\App\Http\Controllers\TaskModuleController::class, 'index'])->name('tasks.records.index');

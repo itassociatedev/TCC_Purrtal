@@ -27,32 +27,15 @@ function sampleTicket(User $creator, array $extra = []): Ticket
         'category' => 'Network'], $extra));
 }
 
-test('preview is restricted to IT leaders and registered test users', function () {
-    $this->seed(\Database\Seeders\TicketPreviewSeeder::class);
-    $employee = ticketUser('Employee');
-    $this->actingAs($employee)->get(route('tickets.preview.index'))->assertForbidden();
-    $this->actingAs(ticketUser('IT Member'))->get(route('tickets.preview.index'))->assertForbidden();
-    $this->actingAs(ticketUser('IT TL'))->get(route('tickets.preview.index', ['preview_user' => $employee->id]))
-        ->assertSessionHasErrors('preview_user');
+test('legacy ticket preview routes are not registered', function () {
+    expect(app('router')->getRoutes()->getByName('tickets.preview.index'))->toBeNull();
+    expect(app('router')->getRoutes()->getByName('tickets.preview.store'))->toBeNull();
+    expect(app('router')->getRoutes()->getByName('tickets.preview.update'))->toBeNull();
 });
 
-// Check both server-derived test identity and rejection of cross-environment writes.
-test('preview submissions and updates stay separate from live tickets', function () {
-    Notification::fake();
-    $this->seed(\Database\Seeders\TicketPreviewSeeder::class);
-    $testEmployee = User::whereIn('id', \Illuminate\Support\Facades\DB::table('ticket_preview_users')->select('user_id'))
-        ->get()->first(fn ($user) => \App\Services\TicketAccess::role($user) === 'employee');
-    $leader = ticketUser('IT TL');
-    $this->actingAs($leader)->post(route('tickets.preview.store', ['preview_user' => $testEmployee->id]), [
-        'subject' => 'Preview submission', 'description' => 'A test', 'category' => 'Hardware', ...ticketIntakeFields(), 'branch_id' => $testEmployee->branch_id,
-    ])->assertSessionHasNoErrors();
-    $ticket = Ticket::where('subject', 'Preview submission')->firstOrFail();
-    expect($ticket->is_preview)->toBeTrue();
-    expect($ticket->creator_id)->toBe($testEmployee->id);
-    Notification::assertNothingSent();
-    $this->patch(route('tickets.update', $ticket), ['status' => 'closed'])->assertNotFound();
-    $live = sampleTicket(ticketUser('Employee'));
-    $this->patch(route('tickets.preview.update', ['ticket' => $live->id, 'preview_user' => $testEmployee->id]), ['status' => 'closed'])->assertNotFound();
+test('legacy ticket preview URLs do not provide role simulation', function () {
+    $this->actingAs(ticketUser('IT TL'))->get('/tickets/preview/dashboard')->assertNotFound();
+    $this->actingAs(ticketUser('Employee'))->get('/tickets/preview/dashboard')->assertNotFound();
 });
 
 test('employees submit authenticated identity and notify only IT staff', function () {

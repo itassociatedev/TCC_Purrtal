@@ -2,7 +2,7 @@ import {bundledSpecialSounds} from './bundledSpecialSounds.mjs';
 import {useEffect,useRef,useState} from 'react';
 import {readSoundSettings,saveSoundSettings,specialSoundList,specialSoundUrl} from './notificationSounds.mjs';
 export default function SpecialSoundSetup({canEdit}) {
-    const [settings,setSettings]=useState(()=>{const saved=readSoundSettings().specialMode||{};return {enabled:true,volume:65,testMode:false,...saved,sounds:specialSoundList(saved)};});
+    const [settings,setSettings]=useState(()=>{const saved=readSoundSettings().specialMode||{};return {enabled:true,volume:65,...saved,sounds:specialSoundList(saved)};});
     const [message,setMessage]=useState('');
     const audio=useRef(null);
     useEffect(()=>()=>audio.current?.pause(),[]);
@@ -23,18 +23,13 @@ export default function SpecialSoundSetup({canEdit}) {
     const save=e=>{
         e.preventDefault();
         if(settings.sounds.some(row=>!specialSoundUrl({...row,enabled:true}))){setMessage('Complete or remove each sound before saving.');return;}
-        try{const {events,...poolSettings}=settings;saveSoundSettings({...readSoundSettings(),specialMode:poolSettings});setMessage('Special Mode settings saved.');}catch{setMessage('Could not save. Browser storage may be full.');}
+        try{const {events,testMode,...poolSettings}=settings;saveSoundSettings({...readSoundSettings(),specialMode:poolSettings});setMessage('Special Mode settings saved.');}catch{setMessage('Could not save. Browser storage may be full.');}
     };
     return <form onSubmit={save}><h3>Best Interns Special Mode</h3>
-        <p>Add any special sounds below. Each notification playback has a {settings.testMode?'50/50 chance (50%)':'1 in 1,000 chance (0.1%)'} to use one enabled sound chosen randomly from this list, regardless of its notification type.</p>
+        <p>Add any special sounds below. Each notification playback has a 1 in 1,000 chance (0.1%) to use one enabled sound chosen randomly from this list, regardless of its notification type.</p>
         <p className="tm-form-note">Bundled sounds are included with the project. Additional uploads and settings apply to Task Module and IT ticketing alerts in this browser. Muted notifications remain silent. Each enabled sound has an equal chance after Special Mode triggers.</p>
         <fieldset disabled={!canEdit} style={{border:0,padding:0,margin:0}}>
             <div className="tm-setup-toolbar"><label><input type="checkbox" checked={settings.enabled} onChange={e=>edit({...settings,enabled:e.target.checked})}/> Enable Best Interns Special Mode</label><label>Volume: {settings.volume}%<input type="range" min="0" max="100" value={settings.volume} onChange={e=>edit({...settings,volume:Number(e.target.value)})}/></label></div>
-            <div className="tm-special-test-mode">
-                <label><input type="checkbox" checked={settings.testMode===true} onChange={e=>edit({...settings,testMode:e.target.checked})}/> Test Mode — 50/50 Chance</label>
-                <p role="status">{settings.testMode?'Testing: 50% chance of a special sound. Turn this off to restore the original 0.1% chance.':'Original rate: 1 in 1,000 (0.1%). Enable Test Mode to try a 50/50 chance.'} Save Special Sounds to apply changes.</p>
-                <p>Special Mode must also be enabled, with at least one enabled sound. This affects notification playback in this browser.</p>
-            </div>
             <div className="tm-table-scroll"><table className="tm-table"><thead><tr><th>Sound Name</th><th>Enabled</th><th>Sound Source</th><th>Actions</th></tr></thead><tbody>{settings.sounds.map((row,index)=><tr key={row.id}>
                 <td><input aria-label={`Sound ${index+1} name`} maxLength={100} value={row.name||''} onChange={e=>update(row.id,{name:e.target.value})}/></td>
                 <td><input type="checkbox" aria-label={`Enable sound ${index+1}`} checked={row.enabled!==false} onChange={e=>update(row.id,{enabled:e.target.checked})}/></td>

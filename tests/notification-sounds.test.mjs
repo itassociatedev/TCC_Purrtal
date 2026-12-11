@@ -50,17 +50,11 @@ test('special pool can replace any event and chooses equally from enabled valid 
  assert.equal(notificationPlayback([{action:'Ping'}],{...settings,specialMode:{enabled:true,sounds:[]}},()=>0).url,'/sounds/tasks/ping.wav');
 });
 
-test('test mode changes the hit threshold to 50 percent and can restore the original rate',()=>{
- const normal={enabled:true,volume:65,events:{},specialMode:{enabled:true,testMode:false,sounds:[{source:'link',url:'https://example.com/special.mp3'}]}};
- const testing={...normal,specialMode:{...normal.specialMode,testMode:true}};
- const play=(settings,roll)=>notificationPlayback([{action:'Ping'}],settings,()=>roll).url;
- assert.equal(play(testing,0.499999),'https://example.com/special.mp3');
- assert.equal(play(testing,0.5),'/sounds/tasks/ping.wav');
- assert.equal(play(normal,0.499999),'/sounds/tasks/ping.wav');
- assert.equal(play(normal,0.000999),'https://example.com/special.mp3');
- assert.equal(play(normal,0.001),'/sounds/tasks/ping.wav');
- assert.equal(notificationPlayback([{action:'Ping'}],{...testing,enabled:false},()=>0),null);
- assert.equal(play({...testing,specialMode:{...testing.specialMode,enabled:false}},0),'/sounds/tasks/ping.wav');
+test('legacy test flags cannot raise the live special sound probability',()=>{
+ const settings={enabled:true,volume:65,events:{},specialMode:{enabled:true,testMode:true,sounds:[{source:'link',url:'https://example.com/special.mp3'}]}};
+ assert.equal(notificationPlayback([{action:'Ping'}],settings,()=>0.49).url,'/sounds/tasks/ping.wav');
+ assert.equal(notificationPlayback([{action:'Ping'}],settings,()=>0.001).url,'/sounds/tasks/ping.wav');
+ assert.equal(notificationPlayback([{action:'Ping'}],settings,()=>0.000999).url,'https://example.com/special.mp3');
 });
 
 import {bundledSpecialSounds} from '../resources/js/Pages/Tasks/bundledSpecialSounds.mjs';

@@ -27,8 +27,7 @@ import TaskDetailLayout from './TaskDetailLayout.jsx';
 import TaskHistory from './TaskHistory.jsx';
 import { corporatePositions } from './organizationStructure.mjs';
 import { companySettings, reconcileRosterTasks, rememberTaskDirectoryChanges } from './companyDirectory.mjs';
-import { sortPreviewRoles, sortPreviewPeople, groupPreviewPeople, previewMember, leadershipRoleLabel } from './previewDirectory.mjs';
-import { addRoleSampleTasks } from './sampleRoleTasks.mjs';
+import { sortPreviewRoles, leadershipRoleLabel } from './previewDirectory.mjs';
 import {routeTaskApproval,canApproveTaskRequest,approvalBlocksWork,backfillRequestApprovals} from './taskApproval.mjs';
 import TaskCollection,{isCreativeTaskPage,TaskCollectionControls} from './TaskCollection.jsx';
 import TaskTemplates from './TaskTemplates.jsx';
@@ -50,12 +49,10 @@ import TaskPings from './TaskPings.jsx';
 import { sendTaskPing, acknowledgeTaskPing, validPingChange } from './taskPings.mjs';
 import TaskNotifications from './TaskNotifications.jsx';
 import ITWorkspaceSwitcher from '@/Components/ITWorkspaceSwitcher';
-import { publishRolePreview, readRolePreview } from '@/Components/rolePreview.mjs';
 import { taskNotificationChanges, publishTaskNotifications, overdueNotifications, notificationForTask } from './taskNotifications.mjs';
 import CalendarHelp from './CalendarHelp.jsx';
 import CalendarTaskList from './CalendarTaskList.jsx';
 import OverdueBadge from './OverdueBadge.jsx';
-import { previewView } from './previewNavigation.mjs';
 import CalendarEmployeeList from './CalendarEmployeeList.jsx';
 import { employeeTaskGroups, calendarDayPreview, employeeOverdueCounts } from './calendarEmployees.mjs';
 import EmployeeSchedule from './EmployeeSchedule.jsx';
@@ -74,7 +71,7 @@ import '../../../css/task-collections.css';
 import '../../../css/task-toolbars.css';
 import '../../../css/task-workspace.css';
 import { filterTasks, taskMatchesDateRange, isOverdue } from './taskFilters.mjs';
-import { branches, departments, employees, employeeByName, sampleTaskOwner, ensureOpeningRounds, operationsManagers, teamLeaders, managerForBranch, leaderForDepartment, tasksForPreview, employeesForPreview } from './taskDirectory.mjs';
+import { branches, departments, employees, employeeByName, operationsManagers, teamLeaders, managerForBranch, leaderForDepartment, tasksForPreview, employeesForPreview } from './taskDirectory.mjs';
 import OpeningRounds from './OpeningRounds.jsx';
 import NarrativeReport from './NarrativeReport.jsx';
 import OperationsReport from './OperationsReport.jsx';
@@ -100,20 +97,6 @@ const prettyDate = value => new Date(`${value}T12:00:00`).toLocaleDateString('en
   month: 'short',
   day: 'numeric'
 });
-// Seed a mix of workflow states with deadlines relative to today for a useful preview.
-const seed = ensureOpeningRounds([['Prepare daily clinic summary', 0, 'High', 0, 'In Progress', 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'], ['Update inventory tracker', 1, 'Medium', 1, 'Not Started', 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'], ['Submit monthly inventory report', 2, 'High', -1, 'In Progress', 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'], ['Review client follow-ups', 3, 'Low', 2, 'Pending Review', 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'], ['Clean and sanitize treatment area', 4, 'Medium', 3, 'Completed', 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'], ['Log operational output', 0, 'Medium', 0, 'Not Started', 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'], ['Prepare staff meeting agenda', 1, 'Low', 5, 'Revision Needed', 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'], ['Check medical supplies', 3, 'High', 4, 'Completed', 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.']].map(([title, person, priority, offset, status, description], i) => ({
-  id: i + 1,
-  title,
-  assignee: sampleTaskOwner(i)?.name || people[person],
-  priority,
-  due: dayOffset(offset),
-  status,
-  description,
-  submission: status === 'Pending Review' ? 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.' : '',
-  link: '',
-  remarks: status === 'Revision Needed' ? 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.' : '',
-  kind: 'Assigned task'
-})), today);
 // Shared SVG paths keep navigation and action icons consistent without another library.
 const icons = {
   dashboard: 'M3 10l9-7 9 7v10H3z M9 20v-7h6v7',
@@ -148,7 +131,7 @@ function Badge({
   if (isReviewStatus(value)) return <ReviewStatus status={value} />;
   return <span className={`tm-badge tm-${value.toLowerCase().replaceAll(' ', '-')}`}>{value}</span>;
 }
-// Show initials for sample assignees without requiring profile images.
+// Show initials for assignees without requiring profile images.
 function Avatar({
   name
 }) {
@@ -165,7 +148,7 @@ function Panel({
   return <section className={`tm-panel ${className}`}><div className="tm-panel-heading"><h2>{title}</h2>{action && <button className="tm-text-button" onClick={onAction}>{action} <span aria-hidden="true">↗</span></button>}</div>{children}</section>;
 }
 
-// Browser previews remain isolated; enabled real-user writes use the Task Module server.
+// The workspace uses the authenticated account and shared Task Module storage.
 export default function TaskModule() {
   const { taskDirectory } = usePage().props;
   if (taskDirectory && !companySettings(loadSettings(),taskDirectory).employees.length) {
@@ -175,16 +158,16 @@ export default function TaskModule() {
 }
 function TaskWorkspace() {
   const {
-    auth, taskDirectory, taskAdmin, taskServerEnabled, taskLeaderboardAllowed, taskPreviewEnabled = false, taskViewer, taskIdFormat
+    auth, taskDirectory, taskAdmin, taskServerEnabled, taskLeaderboardAllowed, taskViewer, taskIdFormat
   } = usePage().props;
-  const [showAdminControls, setShowAdminControls] = useState(() => readRolePreview(auth.user?.id)?.showAdminAccess === true);
-  const canManageSetup = taskAdmin === true && (!taskPreviewEnabled || showAdminControls);
+  // Always use the authenticated identity; role simulation is no longer available.
+  const canManageSetup = taskAdmin === true;
   const {
     url
   } = usePage();
-  // Separate sample task storage by the signed-in portal user.
-  const storageKey = `purrtal-task-ui-v2-${auth.user.id}${taskDirectory ? '-company-v1' : ''}${taskPreviewEnabled ? '' : '-server-account-v1'}`;
-  const initialTasks = taskDirectory ? [] : seed;
+  // Separate cached task storage by the signed-in portal user.
+  const storageKey = `purrtal-task-ui-v2-${auth.user.id}${taskDirectory ? '-company-v1' : ''}-server-account-v1`;
+  const initialTasks = [];
   const settingsForDirectory = raw => companySettings({ ...loadSettings(raw), taskIdFormat: taskIdFormat || raw?.taskIdFormat || { prefixSource: 'department', dateFormat: 'my', digits: 5, separator: '-' } }, taskDirectory);
   const [today, setToday] = useState(() => clinicDate());
   // Refresh at midnight in Asia/Manila, and when returning to a suspended browser tab.
@@ -253,11 +236,7 @@ function TaskWorkspace() {
       if (!Array.isArray(data) || !data.every(t => t.id && t.title && t.due && t.status)) return ensureDailyTasks(cleanIncorrectCollaborations(initialTasks), config, today);
       // Update old placeholder titles without resetting saved task progress or custom tasks.
       return ensureDailyTasks(cleanIncorrectCollaborations((taskDirectory ? reconcileRosterTasks(data, config) : data).map(task => {
-        const sample = seed.find(item => item.id === task.id);
-        const restored = sample && task.title === `Lorem ipsum task ${task.id}` ? {
-          ...task,
-          title: sample.title
-        } : task;
+        const restored = task;
         const person = employeeByName(restored.assignee);
         // Work location is independent from home location; never overwrite a saved work branch.
         return {
@@ -286,13 +265,6 @@ function TaskWorkspace() {
     return () => window.removeEventListener('storage', receiveTasks);
   }, [storageKey]);
   const previousNotificationTasks = useRef(tasks);
-  useEffect(() => {
-    if (!taskPreviewEnabled) return;
-    const key=`${storageKey}-role-samples-v1`;
-    if(localStorage.getItem(key))return;
-    setTasks(previous=>addRoleSampleTasks(previous,config,today));
-    localStorage.setItem(key,'added');
-  }, [storageKey]);
   const previousDirectory = useRef(taskDirectory);
   useEffect(() => {
     if (!taskDirectory || previousDirectory.current === taskDirectory) return;
@@ -316,10 +288,7 @@ function TaskWorkspace() {
     const events = taskNotificationChanges(previousNotificationTasks.current, tasks, { name: actor?.name, role: roleLabel });
     previousNotificationTasks.current = tasks;
     try { publishTaskNotifications(storageKey, events); } catch { /* Tasks remain usable when browser storage is full. */ }
-    if (taskPreviewEnabled && taskAdmin && events.length) {
-      const previewEvents = events.filter(event => !tasks.find(task => task.id === event.taskId)?._serverKey).map(event => ({ action: event.action, title: event.title }));
-      for (let offset=0;offset<previewEvents.length;offset+=30) window.axios.post(route('tasks.preview-activity'), { person: actor?.name || auth.user.name, events: previewEvents.slice(offset,offset+30) }).catch(() => setNotice('Task saved locally, but its Admin preview activity could not be added to system logs.'));
-    }
+
   }, [tasks, storageKey]);
   useEffect(() => {
     try { publishTaskNotifications(storageKey, overdueNotifications(tasks, today)); } catch {}
@@ -328,45 +297,10 @@ function TaskWorkspace() {
   useEffect(() => {
     setTasks(previous => ensureDailyTasks(backfillRequestApprovals(previous,config), config, today));
   }, [config, today]);
-  // Preview role changes presentation only; it does not grant server permissions.
-  const [selectedRoleLabel, setRole] = useState(() => {
-    try {
-      const saved = sessionStorage.getItem(storageKey + '-role');
-      if (saved === 'Supervisor') return 'Employee';
-      if (Object.values(corporatePositions).includes(saved)) return 'Corporate Services';
-      return roles.includes(saved) ? saved : roles.includes('Team Leader') ? 'Team Leader' : roles[0];
-    } catch {
-      return roles.includes('Team Leader') ? 'Team Leader' : roles[0];
-    }
-  });
-  const roleLabel = taskPreviewEnabled ? selectedRoleLabel : signedInPerson.role;
+  const roleLabel = signedInPerson.role;
   const role = config.roles.find(item => item.name === roleLabel)?.baseRole || (roleLabel === 'Corporate Services' ? 'EVP' : roleLabel === 'Admin' ? 'Team Leader' : roleLabel) || 'Employee';
-  // Preserve the selected preview role across shared sidebar navigation.
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(storageKey + '-role', roleLabel);
-    } catch {}
-  }, [roleLabel, storageKey]);
-  const [selectedPreviewEmployee, setPreviewEmployee] = useState(() => {
-    try {
-      if (sessionStorage.getItem(storageKey + '-role') === 'Supervisor') {
-        const department = sessionStorage.getItem(storageKey + '-tl-department');
-        const supervisor = employees.find(person => person.department === department && person.employeeType === 'Supervisor');
-        if (supervisor) return supervisor.name;
-      }
-      const name = sessionStorage.getItem(storageKey + '-employee');
-      return employeeByName(name) ? name : people[0];
-    } catch {
-      return people[0];
-    }
-  });
-  const previewEmployee = taskPreviewEnabled ? selectedPreviewEmployee : signedInPerson.name;
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(storageKey + '-employee', previewEmployee);
-    } catch {}
-  }, [previewEmployee, storageKey]);
-  const currentEmployee = employeeByName(previewEmployee) || employees[0];
+  const previewEmployee = signedInPerson.name;
+  const currentEmployee = employeeByName(previewEmployee) || signedInPerson;
   const [workBranch, setWorkBranch] = useState(() => {
     try {
       return sessionStorage.getItem(storageKey + '-work-branch') || currentEmployee.branch;
@@ -379,70 +313,12 @@ function TaskWorkspace() {
       sessionStorage.setItem(storageKey + '-work-branch', workBranch);
     } catch {}
   }, [workBranch, storageKey]);
-  // Leadership identities are unique to a branch (OM) or department (TL), and survive sidebar navigation.
-  const [selectedOmBranch, setOmBranch] = useState(() => {
-    try {
-      const branch = sessionStorage.getItem(storageKey + '-om-branch');
-      return branches.includes(branch) ? branch : 'Makati';
-    } catch {
-      return 'Makati';
-    }
-  });
-  const [selectedTlDepartment, setTlDepartment] = useState(() => {
-    try {
-      const department = sessionStorage.getItem(storageKey + '-tl-department');
-      return departments.includes(department) ? department : 'IT';
-    } catch {
-      return 'IT';
-    }
-  });
-  const omBranch = taskPreviewEnabled ? selectedOmBranch : signedInPerson.branch;
-  const tlDepartment = taskPreviewEnabled ? selectedTlDepartment : signedInPerson.department;
-  const [previewLeaderName, setPreviewLeaderName] = useState(() => {
-    try { return sessionStorage.getItem(storageKey + '-tl-person') || ''; } catch { return ''; }
-  });
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(storageKey + '-om-branch', omBranch);
-      sessionStorage.setItem(storageKey + '-tl-department', tlDepartment);
-      sessionStorage.setItem(storageKey + '-tl-person', previewLeaderName);
-    } catch {}
-  }, [omBranch, tlDepartment, previewLeaderName, storageKey]);
-  const [selectedVetBranch, setVetBranch] = useState(() => {
-    try {
-      const saved = sessionStorage.getItem(storageKey + '-vet-branch');
-      return branches.includes(saved) ? saved : branches[0];
-    } catch {
-      return branches[0];
-    }
-  });
-  const vetBranch = taskPreviewEnabled ? selectedVetBranch : signedInPerson.branch;
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(storageKey + '-vet-branch', vetBranch);
-    } catch {}
-  }, [vetBranch, storageKey]);
-  const [previewRoleMember, setPreviewRoleMember] = useState(() => {
-    try {
-      const previousRole = sessionStorage.getItem(storageKey + '-role');
-      return sessionStorage.getItem(storageKey + '-role-member') || config.roleHolders.find(person => person.role === 'Corporate Services' && person.position === previousRole)?.name || '';
-    } catch { return ''; }
-  });
-  useEffect(() => { try { sessionStorage.setItem(storageKey + '-role-member',previewRoleMember); } catch {} }, [previewRoleMember,storageKey]);
-  const availableDepartmentLeaders = sortPreviewPeople(teamLeaders.filter(person => (person.role || 'Team Leader') === roleLabel));
-  const selectedDepartmentLeader = availableDepartmentLeaders.find(person => person.name === previewLeaderName) || availableDepartmentLeaders.find(person => person.department === tlDepartment) || availableDepartmentLeaders[0];
-  const roleMembers = sortPreviewPeople(allAssignees.filter(person => person.role === roleLabel));
-  const actor = !taskPreviewEnabled ? signedInPerson : role === 'Employee' ? currentEmployee : role === 'Team Leader' ? allAssignees.find(person => person.name === selectedDepartmentLeader?.name) : role === 'Operations Manager' ? allAssignees.find(person => person.name === managerForBranch(omBranch).name) : previewMember(roleMembers,previewRoleMember,role === 'Chief Vet' ? vetBranch : undefined);
+  const omBranch = signedInPerson.branch;
+  const tlDepartment = signedInPerson.department;
+  const vetBranch = signedInPerson.branch;
+  const actor = signedInPerson;
   const canViewLeaderboard = canUseTaskLeaderboard(taskLeaderboardAllowed, role, actor?.position);
-
   const leadershipBranch = role === 'Chief Vet' ? actor?.branch || vetBranch : omBranch;
-  useEffect(() => { if (role === 'Chief Vet' && actor?.branch && vetBranch !== actor.branch) setVetBranch(actor.branch); }, [role,actor?.branch,vetBranch]);
-  useEffect(() => {
-    if (role === 'Team Leader' && selectedDepartmentLeader) {
-      if (selectedDepartmentLeader.department !== tlDepartment) setTlDepartment(selectedDepartmentLeader.department);
-      if (selectedDepartmentLeader.name !== previewLeaderName) setPreviewLeaderName(selectedDepartmentLeader.name);
-    }
-  }, [role, roleLabel, tlDepartment, previewLeaderName, config]);
   const previewScope = useMemo(() => ({
     actor: actor?.name,
     corporateAssigneeNames: actor?.role === 'Corporate Services'
@@ -452,11 +328,11 @@ function TaskWorkspace() {
     roleName: roleLabel,
     itDepartment: config.itDepartment,
     branch: leadershipBranch,
-    department: role === 'Team Leader' ? selectedDepartmentLeader?.department || tlDepartment : tlDepartment,
+    department: role === 'Team Leader' ? tlDepartment : tlDepartment,
     employee: previewEmployee,
     employeeDepartment: currentEmployee.department,
     employeeType: currentEmployee.employeeType
-  }), [allAssignees,actor?.name, role, roleLabel, config.itDepartment, leadershipBranch, selectedDepartmentLeader?.department, tlDepartment, previewEmployee, currentEmployee.employeeType, currentEmployee.department]);
+  }), [allAssignees,actor?.name, role, roleLabel, config.itDepartment, leadershipBranch, tlDepartment, previewEmployee, currentEmployee.employeeType, currentEmployee.department]);
   const weeklyReportsAllowed = canAccessWeeklyReports(previewScope);
   const weeklyReviewAllowed = canReviewWeeklyReports(previewScope);
   const assignableEmployees = eligibleAssignees(config, previewScope);
@@ -464,11 +340,6 @@ function TaskWorkspace() {
   const allowedBranches = canAssignAcrossRoles(role) ? branches : branchScopedRole(role) ? [leadershipBranch] : [...new Set(assignableEmployees.flatMap(employee => employee.availableBranches || [employee.branch]))];
   // Reconcile selectors after setup renames or removes an unused configuration value.
   useEffect(() => {
-    if (!roles.includes(roleLabel)) setRole(roles[0]);
-    if (!employeeByName(previewEmployee)) setPreviewEmployee(people[0]);
-    if (!branches.includes(omBranch)) setOmBranch(branches[0]);
-    if (!branches.includes(vetBranch)) setVetBranch(branches[0]);
-    if (!departments.includes(tlDepartment)) setTlDepartment(departments[0]);
     if (!canWorkAt(currentEmployee, workBranch)) setWorkBranch(currentEmployee.branch);
   }, [config, previewEmployee, workBranch, roleLabel, omBranch, vetBranch, tlDepartment]);
   // Assignment controls stay synchronized: a task belongs to its assignee's department and branch.
@@ -609,25 +480,7 @@ function TaskWorkspace() {
       const saved = JSON.parse(localStorage.getItem(storageKey + '-activity'));
       if (Array.isArray(saved) && saved.every(event => typeof event.text === 'string' && typeof event.time === 'string')) return saved;
     } catch {}
-    return taskDirectory ? [] : [{
-      text: 'John Doe 4 submitted “Review client follow-ups” for review.',
-      branch: 'Makati',
-      department: 'Reception',
-      assignee: 'John Doe 4',
-      time: 'Sample activity'
-    }, {
-      text: 'Clean and sanitize treatment area was approved.',
-      branch: 'Alabang',
-      department: 'Clinic Assistant',
-      assignee: 'John Doe 5',
-      time: 'Sample activity'
-    }, {
-      text: 'Prepare staff meeting agenda returned for revision.',
-      branch: 'Makati',
-      department: 'HR',
-      assignee: 'John Doe 44',
-      time: 'Sample activity'
-    }];
+    return [];
   });
   useEffect(() => {
     try {
@@ -637,7 +490,7 @@ function TaskWorkspace() {
   const activityTime = value => value === 'Sample activity' ? value : new Date(value).toLocaleString('en-US', {
     timeZone: 'Asia/Manila'
   });
-  // Derive dashboard totals from the currently visible sample tasks.
+  // Derive dashboard totals from the currently visible tasks.
   const isEmployee = role === 'Employee';
   const isUtility = isEmployee && /utility|housekeeping/i.test(currentEmployee.position || '');
   const canCreateTask = !isEmployee || isUtility;
@@ -704,16 +557,6 @@ function TaskWorkspace() {
   const pending = visible.filter(t => t.assignee !== actor?.name && ['Pending Review', 'Pending Approval'].includes(t.status));
   const scopeLabel = role === 'Team Leader' ? tlDepartment : role === 'Operations Manager' ? omBranch : role === 'Employee' ? currentEmployee.department : role === 'Chief Vet' ? vetBranch : 'All departments & branches';
   const displayRoleLabel = role === 'Team Leader' ? leadershipRoleLabel(actor, roleLabel) : internEmployee ? 'Intern' : isEmployee ? leadershipRoleLabel(currentEmployee, roleLabel) : roleLabel;
-  useEffect(() => {
-    publishRolePreview(auth.user?.id, {
-      active: taskPreviewEnabled,
-      role: displayRoleLabel,
-      name: actor?.name || currentEmployee?.name || auth.user?.name,
-      department: actor?.department || currentEmployee?.department || '',
-      branch: actor?.branch || currentEmployee?.branch || '',
-      showAdminAccess: showAdminControls,
-    });
-  }, [taskPreviewEnabled, auth.user?.id, displayRoleLabel, actor?.name, actor?.department, actor?.branch, currentEmployee?.name, currentEmployee?.department, currentEmployee?.branch, showAdminControls]);
   const reportsPage = ['Daily Reports', 'Daily Tasks', 'Weekly Reports'].includes(view);
   const title = pageTitle({
     view: reportsPage ? 'Reports' : view === 'Team Progress' ? 'Leaderboard' : view,
@@ -772,13 +615,8 @@ function TaskWorkspace() {
     if (action.action === 'edit') {
       const renamed = String(action.value.name).trim();
       if (action.entity === 'branches') {
-        if (omBranch === action.original) setOmBranch(renamed);
-        if (vetBranch === action.original) setVetBranch(renamed);
         if (workBranch === action.original) setWorkBranch(renamed);
       }
-      if (action.entity === 'departments' && tlDepartment === action.original) setTlDepartment(renamed);
-      if (action.entity === 'employees' && previewEmployee === action.original) setPreviewEmployee(renamed);
-      if (action.entity === 'roles' && roleLabel === action.original) setRole(renamed);
       const key = {
         branches: 'branch',
         departments: 'department',
@@ -875,18 +713,6 @@ function TaskWorkspace() {
     setDailyTemplate('All');
     setSelectedDay(null);
   }
-  const changePreviewScope = (nextRole = role, person = currentEmployee) => {
-    setDetailVisits([]);detailPositions.current={};
-    // Scope changes keep calendar month/date and the current page while clearing stale person/department filters.
-    setModal(null);
-    setSelected(null);
-    setCalendarEmployee(null);
-    setDepartmentFilter('All');
-    setBranchFilter('All');
-    setAssigneeFilter('All');
-    setCalendarSearch('');
-    setView(previous => previewView(previous, nextRole, isIntern(person, config)));
-  };
   const go = next => {
     if (next === 'Team Progress' && !canViewLeaderboard) { setView('Dashboard'); return; }
     if (next === 'Weekly Reports' && !weeklyReportsAllowed) { setNotice('Weekly report review is available to EVP and the IT Supervisor only.'); return; }
@@ -916,23 +742,7 @@ function TaskWorkspace() {
   const serverWrites=useRef(0);
   const canSyncTasks=Boolean(taskServerEnabled && Number(actor?.id)===Number(auth.user.id));
   const persistTaskChanges=async documents=>{
-    if (!canSyncTasks) {
-      if (!taskPreviewEnabled) throw new Error('Shared task storage is unavailable. No changes were saved. Contact your administrator.');
-      const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
-      const saved = documents.map(document => {
-        const current = stored.find(task => task.id === document.id);
-        if (current && (current._previewVersion || 0) !== (document._previewVersion || 0)) {
-          throw new Error('This task changed in another tab. Reopen it before saving.');
-        }
-        return { ...document, taskCode: document.taskCode || current?.taskCode || createLocalTaskCode({ department: document.department, role: document.assigneeRole, format: config.taskIdFormat }), _previewVersion: (current?._previewVersion || 0) + 1 };
-      });
-      const changed = new Map(saved.map(task => [task.id, task]));
-      localStorage.setItem(storageKey, JSON.stringify([
-        ...stored.map(task => changed.get(task.id) || task),
-        ...saved.filter(task => !stored.some(current => current.id === task.id))
-      ]));
-      return saved;
-    }
+    if (!canSyncTasks) throw new Error('Shared task storage is unavailable. No changes were saved. Contact your administrator.');
     const actual=documents.filter(task=>!isEmailSample(task));
     if(!actual.length)return documents;
     serverWrites.current++;
@@ -1046,7 +856,7 @@ function TaskWorkspace() {
       try { const response=await window.axios.post(route('tasks.turnover',{},false),{key:task._serverKey,version:task._serverVersion,action,...values});saved=response.data.record; }
       catch(error){throw new Error(error.response?.data?.message||'Unable to save the handover. Try again.');}
     }else{
-      if (!taskPreviewEnabled) throw new Error('Save this task to shared storage before handing it over.');
+      throw new Error('Save this task to shared storage before handing it over.');
       if(task.template!=='standard'||!['Not Started','In Progress','Revision Needed'].includes(task.status)||tasks.some(t=>t.parentId===task.id))throw new Error('Only open individual standard tasks can be handed over. Coordinators must keep their child assignments.');
       const pending=task.handover?.status==='pending';
       const manager=task.requestedBy===name||task.approvalReviewer===name||auth.user.role?.name==='Admin';
@@ -1086,7 +896,7 @@ function TaskWorkspace() {
       try { const response=await window.axios.post(route('tasks.turnover.batch'),{tasks:items.map(task=>({key:task._serverKey,version:task._serverVersion})),...values});saved=response.data.records; }
       catch(error){throw new Error(error.response?.data?.message||'No requests were sent. Refresh the tasks and try again.');}
     } else {
-      if(!taskPreviewEnabled||items.some(task=>task._serverKey))throw new Error('Choose either preview tasks or shared tasks in one request.');
+      throw new Error('Shared task storage is required for handover.');
       const person=allAssignees.find(person=>person.name===values.recipient);
       if(!values.notes?.trim()||!person||!allowedDepartments.includes(person.department)||items.some(task=>task.handover?.status==='pending'||task.template!=='standard'||!['Not Started','In Progress','Revision Needed'].includes(task.status)||tasks.some(child=>child.parentId===task.id)||person.name===task.assignee||person.name===task.approvalReviewer||person.name===task.requestedBy||!(person.availableBranches||[person.branch]).includes(task.branch)))throw new Error('Check the selected tasks, recipient and instructions. No requests were sent.');
       saved=[]; for(const task of items)saved.push(await handoverAction('request',values,task,true));
@@ -1099,7 +909,7 @@ function TaskWorkspace() {
   const handoverEligibleTasks=tasks.filter(task=>task.assignee===(actor?.name||currentEmployee.name)&&task.template==='standard'&&['Not Started','In Progress','Revision Needed'].includes(task.status)&&task.handover?.status!=='pending'&&!tasks.some(child=>child.parentId===task.id));
   const handoverPanel=selected&&<TaskHandover key={selected.id+'-'+(selected.handover?.status||'none')} tasks={tasks} task={tasks.find(t=>t.id===selected.id)||selected} people={allAssignees.filter(person=>allowedDepartments.includes(person.department))} actor={actor?.name||currentEmployee.name} canManage={selected.requestedBy===(actor?.name||currentEmployee.name)||selected.approvalReviewer===(actor?.name||currentEmployee.name)} onAction={handoverAction} onBatch={handoverBatch}/>;
   const deleteSelectedTask = async () => {
-    if (!canSyncTasks && !taskPreviewEnabled) { setNotice('Shared task storage is unavailable. No task was deleted.'); return; }
+    if (!canSyncTasks) { setNotice('Shared task storage is unavailable. No task was deleted.'); return; }
     const result = deleteTaskTree(selected, tasks, previewScope);
     if(canSyncTasks){const keys=tasks.filter(task=>result.removedIds.has(task.id)&&task._serverKey).map(task=>task._serverKey);if(keys.length){try{await window.axios.delete(route('tasks.records.destroy',{},false),{data:{keys}});}catch(error){setNotice(error.response?.data?.message||'Task could not be deleted on the server.');return;}}}
     setTasks(result.tasks);
@@ -1213,7 +1023,7 @@ function TaskWorkspace() {
   const table = (items, short = false) => short ? <DashboardTaskList tasks={items} onOpen={openTask} prettyDate={prettyDate} badge={value => <Badge value={value} />} showAssignee={!isEmployee} /> : <PagedList scroll={scrollHistory} items={items} initialSize={10} label={reportsPage ? 'reports' : 'tasks'} resetKey={JSON.stringify([view, roleLabel, scopeLabel, search, filter, priorityFilter, assigneeFilter, departmentFilter, branchFilter, dueFilter,dateFrom,dateTo, sort, selectedDay, dailyDate, dailyTemplate])}>{pageItems => <div className="tm-table-scroll tm-record-table-scroll">{items.length > 0 && <table className={`tm-table tm-record-table${showListAssignee ? ' tm-record-table-with-assignee' : ''}${view === 'Calendar' ? ' tm-calendar-results' : ''}`}><colgroup><col className="tm-record-title-col" />{showListAssignee && <col className="tm-record-assignee-col" />}<col className="tm-record-priority-col" /><col className="tm-record-due-col" /><col className="tm-record-status-col" /></colgroup><thead><tr><th>{openingReportList?'Branch':reportsPage ? 'Report' : 'Task title'}</th>{showListAssignee && <th>Assignee</th>}<th className="tm-record-center">Priority</th><th className="tm-record-center">Due date</th><th className="tm-record-center">Status</th></tr></thead><tbody>{pageItems.map(t => <tr key={t.id} className="tm-clickable-record" onClick={event => { if (!event.target.closest('button, a')) openTask(t); }}><td><button type="button" className="tm-task-title" onClick={() => openTask(t)}>{openingReportList?t.branch:t.title}</button>{t.taskCode&&<small className="tm-task-code">ID · {t.taskCode}</small>}<OpeningWarning task={t}/><SubmissionStamp task={t}/><small>{t.recurrence === 'daily' ? `Daily · ${t.scheduledDate}` : isWeeklyReport(t) ? `Weekly · ${t.weekStart} – ${t.weekEnd}` : `${t.kind} · ${taskFrequencyLabel(t.frequency)}`} · {t.department}{!openingReportList&&` · ${t.branch}`}</small>{t.pings?.some(ping => !ping.acknowledgedAt && ping.assignee === t.assignee) && <small className="tm-ping-label">{t.pings.filter(ping => !ping.acknowledgedAt && ping.assignee === t.assignee).length} pending acknowledgement</small>}</td>{showListAssignee && <td data-label="Assignee"><span className="tm-person"><Avatar name={t.assignee} />{t.assignee}</span><small>{isIntern(employeeByName(t.assignee), config) ? 'Intern' : employeeByName(t.assignee)?.position}</small></td>}<td data-label="Priority" className="tm-record-center"><Badge value={t.priority} /></td><td data-label="Due date" className={`tm-record-center${overdue(t) ? ' tm-late-text' : ''}`}>{prettyDate(t.due)}</td><td data-label="Status" className="tm-record-center"><div className="tm-record-status"><div>{<ReviewStatus status={t.status} />}{overdue(t) && <small className="tm-late-text">Overdue</small>}</div>{openingDismissAction(t)}</div></td></tr>)}</tbody></table>}{!items.length && <div className="tm-empty"><Icon name="tasks" size={30} /><h3>{reportsPage ? 'No reports here yet' : 'No tasks here yet'}</h3><p>{filtersActive ? 'No tasks match these filters. Clear them to see more.' : view === 'Review Queue' ? 'You’re all caught up. New requests and submissions will appear here.' : view === 'Task Archive' ? 'Completed and denied tasks appear here.' : reportsPage ? 'Reports will appear here when they are assigned or submitted.' : 'New tasks will appear here when they are created.'}</p>{filtersActive && <button className="tm-secondary" onClick={resetFilters}>Clear filters</button>}</div>}</div>}</PagedList>;
   const collectionFilterControls = filterControls;
   const creativeList = () => <TaskCollection layout={taskListLayout} filters={collectionFilterControls} renderActions={openingDismissAction} tasks={entries} view={view} today={today} onOpen={openTask} prettyDate={prettyDate} renderStatus={task=>task.sharedBranchReport && task.status === 'Completed' ? 'Completed' : isReportTask(task)?reportStatus(task.status).label:task.status} renderTable={items=>table(items)} resetKey={JSON.stringify([view,roleLabel,scopeLabel,search,filter,priorityFilter,assigneeFilter,departmentFilter,branchFilter,dueFilter,frequencyFilter,dateFrom,dateTo,taskListType,taskListSection,sort,reportDate,dailyDate,dailyTemplate,reportSection,activeDailyReportGroup,narrativeFrequency])} onClear={resetFilters} filtersActive={filtersActive} activeFilterCount={activeFilterCount} scrollHistory={scrollHistory} />;
-  // Calculate each sample member’s completion rate directly from their assigned tasks.
+  // Calculate each member’s completion rate directly from their assigned tasks.
   const teamPanel = <div className="tm-team-list">{!participants.length && <p className="tm-daily-caption">Team progress will appear when tasks are assigned.</p>}{participants.map(name => {
       const all = visibleIndex.byAssignee.get(name) || [];
       const done = all.filter(t => t.status === 'Completed').length;
@@ -1260,7 +1070,7 @@ function TaskWorkspace() {
     imported=await persistTaskChanges(imported);
     setTasks(previous=>[...imported,...previous]);setActivity(previous=>[...imported.map(task=>({text:`${task.title} imported from XLSX.`,taskId:task.id,branch:task.branch,department:task.department,assignee:task.assignee,time:new Date().toISOString()})),...previous]);setNotice(`${imported.length} tasks imported. Approval rules still apply.`);
   };
-  // Export visible sample tasks as CSV; escape quotes and neutralize spreadsheet formula prefixes.
+  // Export visible tasks as a workbook; escape quotes and neutralize spreadsheet formula prefixes.
   const exportReport = (items = visible) => {
     const rows = [['Task', 'Assignee', 'Department', 'Branch', 'Priority', 'Due date', 'Status'], ...items.map(t => [t.title, t.assignee, t.department, t.branch, t.priority, t.due, t.status])];
     downloadCsv('task-module-preview.xlsx', rows[0], rows.slice(1));
@@ -1275,31 +1085,8 @@ function TaskWorkspace() {
     active: view === label || label === 'Reports' && reportsPage,
     icon: () => <Icon name={icon} size={16} />
   }));
-  return <SidebarLayout previewProfile={actor ? { name: actor.name, department: actor.department } : null} notificationSlot={<TaskNotifications storageKey={storageKey} scope={previewScope} taskLookup={taskIndex.byId} onOpen={id => { const task = workspaceIndex.byId.get(id); if (task) {if(task.handover){setSelected(task);setModal('start-task');}else openTask(task);} else setNotice('This task is no longer available in your current view.'); }} />} activeModule="Tasks" sidebarLinks={sidebarLinks} header={<div className="it-module-title-row"><h2 className="text-xl font-semibold leading-tight text-gray-800">Task Module{internEmployee ? ' · Intern' : ''}{role !== 'EVP' && view !== 'Workspace Setup' ? ` · ${scopeLabel}` : ''}</h2>{(['leader', 'member'].includes(auth.user?.ticketing_role) || (taskPreviewEnabled && String(actor?.department || '').trim().toLowerCase() === String(config.itDepartment || 'it').trim().toLowerCase())) && <ITWorkspaceSwitcher current="tasks" />}</div>}><Head title={title} /><div className="tm-app">
-        <main className="tm-main">{taskPreviewEnabled && <details className="tm-preview-panel"><summary>View as role <span>{displayRoleLabel} · {actor?.name || 'No person selected'}</span></summary><div className="tm-preview"><span><b>VIEW AS ROLE</b> Preview the portal header and module menu as this person. Your signed-in account still controls actual access.</span>{taskAdmin === true && <label><input type="checkbox" checked={showAdminControls} onChange={event => setShowAdminControls(event.target.checked)} /> Show Admin setup controls</label>}<label>View as <select aria-label="Preview role" value={roleLabel} onChange={e => {
-              setPreviewRoleMember('');
-              const selectedRole = config.roles.find(item => item.name === e.target.value);
-              if (selectedRole?.baseRole === 'Employee') {
-                const person = employees.find(employee => employee.role === selectedRole.name);
-                if (person) { setPreviewEmployee(person.name); setWorkBranch(person.branch); }
-              }
-              setRole(e.target.value);
-              changePreviewScope(selectedRole?.baseRole || 'Employee', employees.find(employee => employee.role === selectedRole?.name) || currentEmployee);
-            }}>{roles.map(r => <option key={r} value={r}>{r === 'Team Leader' ? role === 'Team Leader' ? displayRoleLabel : 'Team Leader / Supervisor' : r}</option>)}</select></label>{['EVP', 'Chief Vet'].includes(role) && roleMembers.length > 0 && <label>{roleLabel === 'Corporate Services' ? 'Corporate position / person' : 'Role member'}<select value={actor?.name || ''} onChange={event => { setPreviewRoleMember(event.target.value); changePreviewScope(); }}>{roleMembers.map(person => <option value={person.name} key={person.name}>{roleLabel === 'Corporate Services' ? `${person.position} · ${person.name}` : role === 'Chief Vet' ? `${person.branch} · ${person.name}` : person.name}</option>)}</select></label>}{role === 'Operations Manager' && <label>Operations Manager<select aria-label="Operations Manager branch" value={omBranch} onChange={event => {
-              setOmBranch(event.target.value);
-              changePreviewScope();
-            }}>{operationsManagers.map(manager => <option key={manager.branch} value={manager.branch}>{manager.branch} · {manager.name}</option>)}</select></label>}
-{role === 'Team Leader' && <label>{displayRoleLabel}<select aria-label={displayRoleLabel + ' position'} value={actor?.name || ''} onChange={event => {
-              const leader = availableDepartmentLeaders.find(person => person.name === event.target.value);
-              if (leader) { setPreviewLeaderName(leader.name); setTlDepartment(leader.department); }
-              changePreviewScope();
-            }}>{groupPreviewPeople(availableDepartmentLeaders).map(group => <optgroup key={group.department} label={group.department}>{group.people.map(leader => <option key={leader.name} value={leader.name}>{leader.position} · {leader.branch || 'All branches'} · {leader.name}</option>)}</optgroup>)}</select></label>}
-{isEmployee && <label>{internEmployee ? 'Intern' : 'Employee'}<select aria-label={internEmployee ? 'Intern' : 'Employee'} value={previewEmployee} onChange={event => {
-              setPreviewEmployee(event.target.value);
-              setRole(employeeByName(event.target.value).role);
-              setWorkBranch(employeeByName(event.target.value).branch);
-              changePreviewScope('Employee', employeeByName(event.target.value));
-            }}>{groupPreviewPeople(employees).map(({department,people}) => <optgroup key={department} label={department}>{people.map(employee => <option key={employee.name} value={employee.name}>{employee.name} · {employee.position} · {employee.branch}{isIntern(employee, config) ? ' · Intern' : ''}</option>)}</optgroup>)}</select></label>}{isEmployee && <label>Today’s work branch<select aria-label="Today’s work branch" value={workBranch} onChange={event => { if (currentEmployee.department === config.itDepartment) saveWorkAssignment(today, event.target.value); else setWorkBranch(event.target.value); }}>{(currentEmployee.availableBranches || [currentEmployee.branch]).map(branch => <option key={branch}>{branch}</option>)}</select></label>}<span className="tm-employee-context">{isEmployee ? `${internEmployee ? 'Intern' : currentEmployee.position} · ${currentEmployee.department} · Home: ${currentEmployee.branch} · Working at: ${workBranch}` : role === 'Operations Manager' ? `${managerForBranch(omBranch).name} · Operations Manager · ${omBranch} branch · all departments` : role === 'Team Leader' ? `${actor?.name} · ${actor?.position || roleLabel} · ${branches.join(', ')}` : role === 'Chief Vet' ? `Chief Vet · ${vetBranch} branch` : `${operationsManagers.length} Operations Managers · ${teamLeaders.length} department leaders · ${employees.length} sample employees`}</span>{isEmployee && <span className="tm-employee-context">Department lead: {leaderForDepartment(currentEmployee.department).name === 'Not assigned' ? `Branch OM · ${managerForBranch(workBranch).name}` : `${leaderForDepartment(currentEmployee.department).position} · ${leaderForDepartment(currentEmployee.department).name}`} · Work branch OM: {managerForBranch(workBranch).name}</span>}</div></details>}<HandoverInbox tasks={tasks} name={actor?.name} onOpen={task=>{setSelected(task);setModal('start-task');}}/><div className="tm-page-heading"><div><h1>{title}</h1></div><div className="tm-heading-actions">{!['Workspace Setup','Team Progress'].includes(view) && <label className="tm-search"><Icon name="search" size={18} /><input aria-label={reportsPage ? 'Search reports' : 'Search tasks'} placeholder={reportsPage ? 'Search reports...' : 'Search tasks...'} value={search} onChange={e => {
+  return <SidebarLayout notificationSlot={<TaskNotifications storageKey={storageKey} scope={previewScope} taskLookup={taskIndex.byId} onOpen={id => { const task = workspaceIndex.byId.get(id); if (task) {if(task.handover){setSelected(task);setModal('start-task');}else openTask(task);} else setNotice('This task is no longer available in your current view.'); }} />} activeModule="Tasks" sidebarLinks={sidebarLinks} header={<div className="it-module-title-row"><h2 className="text-xl font-semibold leading-tight text-gray-800">Task Module{internEmployee ? ' · Intern' : ''}{role !== 'EVP' && view !== 'Workspace Setup' ? ` · ${scopeLabel}` : ''}</h2>{(['leader', 'member'].includes(auth.user?.ticketing_role)) && <ITWorkspaceSwitcher current="tasks" />}</div>}><Head title={title} /><div className="tm-app">
+        <main className="tm-main"><HandoverInbox tasks={tasks} name={actor?.name} onOpen={task=>{setSelected(task);setModal('start-task');}}/><div className="tm-page-heading"><div><h1>{title}</h1></div><div className="tm-heading-actions">{!['Workspace Setup','Team Progress'].includes(view) && <label className="tm-search"><Icon name="search" size={18} /><input aria-label={reportsPage ? 'Search reports' : 'Search tasks'} placeholder={reportsPage ? 'Search reports...' : 'Search tasks...'} value={search} onChange={e => {
                 setSearch(e.target.value);
                 if (e.target.value && !listViews.includes(view) && view !== 'Calendar') setView(isEmployee ? 'My Tasks' : 'Team Tasks');
               }} /></label>}{view !== 'Workspace Setup' && !reportsPage && canCreateTask && <button className="tm-primary tm-heading-task-action" onClick={create}><Icon name="plus" size={17} />{'Create task'}</button>}{['Dashboard','My Tasks','Team Tasks'].includes(view) && !reportsPage && <button type="button" className="tm-secondary tm-heading-task-action" onClick={() => setModal('templates')}>Task templates</button>}{['Dashboard','My Tasks','Team Tasks'].includes(view)&&!reportsPage&&<button type="button" className="tm-secondary tm-heading-task-action" disabled={!handoverEligibleTasks.length} onClick={()=>{setSelected(handoverEligibleTasks[0]);setModal('handover');}}>Hand over tasks</button>}{!['Workspace Setup','Team Progress'].includes(view) && <details className="tm-file-actions"><summary>{!isEmployee&&['Dashboard','My Tasks','Team Tasks'].includes(view)?'Import / Export':'Export'} <span aria-hidden="true">⌄</span></summary><div className="tm-file-actions-menu"><button type="button" className="clinic-file-action tm-file-export-action" onClick={exportCurrentView}>Export current view</button>{!isEmployee && ['Dashboard','My Tasks','Team Tasks'].includes(view) && <details className="tm-import-menu"><summary>Import tasks</summary><CsvImportControl label="Import tasks" columns={['title','description','assignee','department','branch','priority','starting_date','deadline','reference_link','task_purpose','frequency','work_type']} sample={['Check inventory','Verify stock quantities',assignableEmployees[0]?.name||'Employee name',assignableEmployees[0]?.department||'IT',assignableEmployees[0]?.branch||'Makati','Medium',today,today,'','Assigned task','once','']} onImport={importTaskRows} description="Use task_purpose for Assigned task or Self-created request, frequency for once/daily/weekly/monthly, and work_type reportorial for IT Supervisor reports. Imports follow current assignment and approval rules."/></details>}</div></details>}</div></div>
@@ -1358,7 +1145,7 @@ function TaskWorkspace() {
 {view === 'Team Progress' && canViewLeaderboard && <Panel title="Leaderboard" className="tm-progress-design"><TaskLeaderboard key={roleLabel+scopeLabel} tasks={tasks} employees={allAssignees} today={today} serverEnabled={taskServerEnabled}/></Panel>}
         {/* Browser-persisted task activity; portal notifications remain in the shared header. */}
 {view === 'Activity' && <Panel title="Task activity"><div className="tm-report-toolbar"><label className="tm-navigation-select">Type<select value={activityType} onChange={event=>setActivityType(event.target.value)}><option value="All">All task types</option><option value="standard">Standard tasks</option><option value="collaborative">Collaborative tasks</option><option value="self">Self-created requests</option></select></label></div>{logDateControls}<PagedList scroll items={filteredTaskActivity} label="activity entries" initialSize={10} resetKey={roleLabel + scopeLabel}>{items => <div className="tm-activity">{!items.length && <p>No activity matches these filters.</p>}{items.map((event, index) => <div key={`${event.time}-${index}`}><span className="tm-activity-icon blue"><Icon name="bell" size={17} /></span><div><p>{event.text}</p><small>{activityTime(event.time)}</small></div></div>)}</div>}</PagedList></Panel>}
-        <footer className="tm-footer"><span>The Cat Clinic · Task Module</span>{!taskDirectory && <button className="tm-text-button" onClick={() => setModal('reset')}>Reset sample workspace</button>}</footer></main>
+        <footer className="tm-footer"><span>The Cat Clinic · Task Module</span></footer></main>
         {/* Accessible status feedback for task actions. */}
 {notice && <div className="tm-toast" role="status"><Icon name="check" size={18} />{notice}</div>}
         {/* Task creation and detail dialogs, including submission and review controls. */}
@@ -1368,20 +1155,10 @@ function TaskWorkspace() {
         if (e.target === e.currentTarget) setModal(null);
       }} onKeyDown={e => {
         if (e.key === 'Escape') setModal(null);
-      }}><section className={`tm-modal ${modal === 'start-task' ? 'tm-start-dialog' : selected && modal === 'details' ? 'tm-task-dialog' : ['create','edit'].includes(modal) ? 'tm-task-form-dialog' : ''}`}  role="dialog" aria-modal="true" aria-labelledby="tm-modal-title"><header><div className="tm-detail-heading">{(detailVisits.length>0||modal==='edit'&&selected)&&<button type="button" className="tm-detail-back" onClick={backToPreviousDetail} aria-label="Back to previous task or view">← Back</button>}<h2 id="tm-modal-title">{modal === 'handover' ? 'Hand over your tasks' : modal === 'calendar-day' ? `Employees · ${calendarEmployee.date}` : modal === 'calendar-employee' ? `${calendarEmployee.name} · ${calendarEmployee.date}` : modal === 'reset' ? 'Reset sample workspace?' : modal === 'edit' ? 'Edit task' : modal === 'create' ? assignment.template === 'collaborative' ? 'Create collaborative workflow' : isEmployee ? 'Request a new task' : 'Create a new task' : selected?.title}</h2></div><button autoFocus className="tm-icon-button" aria-label="Close dialog" onClick={() => setModal(null)}><Icon name="close" /></button></header>
+      }}><section className={`tm-modal ${modal === 'start-task' ? 'tm-start-dialog' : selected && modal === 'details' ? 'tm-task-dialog' : ['create','edit'].includes(modal) ? 'tm-task-form-dialog' : ''}`}  role="dialog" aria-modal="true" aria-labelledby="tm-modal-title"><header><div className="tm-detail-heading">{(detailVisits.length>0||modal==='edit'&&selected)&&<button type="button" className="tm-detail-back" onClick={backToPreviousDetail} aria-label="Back to previous task or view">← Back</button>}<h2 id="tm-modal-title">{modal === 'handover' ? 'Hand over your tasks' : modal === 'calendar-day' ? `Employees · ${calendarEmployee.date}` : modal === 'calendar-employee' ? `${calendarEmployee.name} · ${calendarEmployee.date}` : modal === 'edit' ? 'Edit task' : modal === 'create' ? assignment.template === 'collaborative' ? 'Create collaborative workflow' : isEmployee ? 'Request a new task' : 'Create a new task' : selected?.title}</h2></div><button autoFocus className="tm-icon-button" aria-label="Close dialog" onClick={() => setModal(null)}><Icon name="close" /></button></header>
         {modal==='start-task'&&selected&&<div className="tm-start-overview">{handoverPanel}<h3>Task overview</h3><p>{selected.description || 'No description provided.'}</p><dl className="tm-task-overview"><dt>Assigned to</dt><dd>{selected.assignee}</dd><dt>Department / branch</dt><dd>{selected.department} · {selected.branch}</dd><dt>Priority</dt><dd>{selected.priority}</dd><dt>Starting date</dt><dd>{selected.startDate || 'Not specified'}</dd><dt>Deadline</dt><dd>{selected.due}</dd></dl><p>Start to unlock submissions. Time includes breaks and ends at submission.</p><div className="tm-modal-actions"><button type="button" className="tm-secondary" onClick={()=>setModal(null)}>Cancel</button><button type="button" disabled={isReportTask(selected) ? !reportEditable(selected) : selected.assignee !== (actor?.name || currentEmployee.name)} className="tm-primary" onClick={async()=>{const saved=await update(selected,{status:'In Progress'},'Task started.');if(saved)setModal('details');}}>Start task</button></div></div>}
 
-        {modal === 'handover' && selected ? <TaskHandover bulk task={selected} tasks={tasks} people={allAssignees.filter(person=>allowedDepartments.includes(person.department))} actor={actor?.name||currentEmployee.name} canManage={false} onAction={handoverAction} onBatch={async(items,values)=>{await handoverBatch(items,values);setModal(null);}} /> : modal === 'calendar-day' ? <CalendarEmployeeList overdueCounts={overdueCounts} tasks={calendarTasks} date={calendarEmployee.date} onEmployee={name => { setCalendarEmployee({ name, date: calendarEmployee.date }); setModal('calendar-employee'); }} /> : modal === 'calendar-employee' ? <div><button type="button" className="tm-text-button" onClick={() => setModal('calendar-day')}>← All employees for this day</button><p className="tm-daily-caption">Tasks due on {calendarEmployee.date}. Select a task to view its full details.</p><CalendarTaskList tasks={calendarTasks.filter(task => (task.assignee || 'Unassigned') === calendarEmployee.name && task.due === calendarEmployee.date)} onOpen={openTask} overdue={overdue} renderPriority={task => <Badge value={task.priority} />} renderStatus={task => isReportTask(task) ? <ReportStatus status={task.status} /> : <Badge value={task.status} />} /></div> : modal === 'reset' ? <div><p className="tm-reset-note">This restores the original sample tasks, progress, and workspace settings in this browser. Your real portal records are unaffected.</p><div className="tm-modal-actions"><button className="tm-secondary" onClick={() => setModal(null)}>Keep my changes</button><button className="tm-primary" onClick={() => {
-                setTasks(initialTasks);
-                setConfig(settingsForDirectory());
-                setActivity([{
-                  text: 'Sample workspace restored.',
-                  time: new Date().toISOString()
-                }]);
-                setModal(null);
-                go('Dashboard');
-                setNotice('Sample tasks restored.');
-              }}>Reset sample tasks</button></div></div> : ['create', 'edit'].includes(modal) ? <form className={`tm-task-create-form ${assignment.template === 'collaborative' ? 'tm-task-create-collaborative' : ''}`} key={modal + (selected?.id || '')} onSubmit={async e => {
+        {modal === 'handover' && selected ? <TaskHandover bulk task={selected} tasks={tasks} people={allAssignees.filter(person=>allowedDepartments.includes(person.department))} actor={actor?.name||currentEmployee.name} canManage={false} onAction={handoverAction} onBatch={async(items,values)=>{await handoverBatch(items,values);setModal(null);}} /> : modal === 'calendar-day' ? <CalendarEmployeeList overdueCounts={overdueCounts} tasks={calendarTasks} date={calendarEmployee.date} onEmployee={name => { setCalendarEmployee({ name, date: calendarEmployee.date }); setModal('calendar-employee'); }} /> : modal === 'calendar-employee' ? <div><button type="button" className="tm-text-button" onClick={() => setModal('calendar-day')}>← All employees for this day</button><p className="tm-daily-caption">Tasks due on {calendarEmployee.date}. Select a task to view its full details.</p><CalendarTaskList tasks={calendarTasks.filter(task => (task.assignee || 'Unassigned') === calendarEmployee.name && task.due === calendarEmployee.date)} onOpen={openTask} overdue={overdue} renderPriority={task => <Badge value={task.priority} />} renderStatus={task => isReportTask(task) ? <ReportStatus status={task.status} /> : <Badge value={task.status} />} /></div> : ['create', 'edit'].includes(modal) ? <form className={`tm-task-create-form ${assignment.template === 'collaborative' ? 'tm-task-create-collaborative' : ''}`} key={modal + (selected?.id || '')} onSubmit={async e => {
             e.preventDefault();
             if (isEmployee) {
               setNotice('Employees can submit assigned tasks but cannot request new tasks.');
