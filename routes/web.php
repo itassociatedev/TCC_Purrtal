@@ -127,6 +127,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     })->name('tasks.index');
 
     Route::prefix('tickets')->name('tickets.')->group(function () {
+        Route::get('/faq/{faq}', [\App\Http\Controllers\TicketFaqController::class, 'show'])->whereNumber('faq')->name('faq.show');
+        Route::get('/admin/faqs', [\App\Http\Controllers\TicketFaqController::class, 'index'])->name('faq.admin');
+        Route::post('/admin/faqs', [\App\Http\Controllers\TicketFaqController::class, 'store'])->name('faq.store');
+        Route::patch('/admin/faqs/{faq}', [\App\Http\Controllers\TicketFaqController::class, 'update'])->whereNumber('faq')->name('faq.update');
+
         // Record IDs are numeric: unknown text paths must not match write-only endpoints.
         // Named screen paths share the existing role and filter checks.
         foreach (['dashboard', 'all', 'open', 'closed', 'assigned', 'leaderboard', 'locations', 'revisions', 'handover', 'admin'] as $view) {
