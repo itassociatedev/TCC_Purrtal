@@ -47,3 +47,23 @@
 .tm-report-toolbar .tm-daily-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0}.tm-report-toolbar .tm-daily-controls label{display:flex;align-items:center;gap:8px;font-size:12px}.tm-report-toolbar .tm-daily-controls input{margin:0;padding:7px 9px;min-height:36px;font-size:13px}.tm-report-toolbar .tm-daily-controls>button{padding:6px 0;font-size:12px}
 
 .tm-app .tm-heading-actions>.tm-heading-task-action{display:inline-flex;align-items:center;justify-content:center;gap:7px;box-sizing:border-box;flex:0 0 138px;width:138px;min-width:138px;height:40px;min-height:40px;padding:9px 12px;font-size:12px;line-height:20px;white-space:nowrap}.tm-heading-task-action:disabled{opacity:.5;cursor:not-allowed}@media(max-width:550px){.tm-app .tm-heading-actions>.tm-heading-task-action{flex:1 1 130px;width:auto;min-width:130px}}
+
+/* Sound profiles share the editor but keep their settings separate. */
+.tm-sound-subtabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px;border-bottom:1px solid var(--clinic-dark-border,#d1d5db);padding-bottom:12px}
+.tm-sound-subtabs button{padding:9px 14px;border:1px solid var(--clinic-dark-border,#d1d5db);border-radius:7px;background:var(--clinic-dark-surface,#fff);color:var(--clinic-dark-ink,#334155);font-size:13px}
+.tm-sound-subtabs button[aria-pressed=true]{background:var(--clinic-dark-subtle,#eef2ff);border-color:#818cf8;font-weight:600}
+
+/* Preserve the full portrait while keeping the sound editor within easy reach. */
+.tm-best-interns-panel{display:grid;justify-items:center;gap:12px;padding:20px;margin:0 0 24px;border:1px solid var(--clinic-dark-border,#d1d5db);border-radius:10px;background:var(--clinic-dark-subtle,#f8fafc)}
+.tm-best-interns-panel img{display:block;width:auto;max-width:100%;height:auto;max-height:240px;object-fit:contain;border-radius:8px}
+.tm-best-interns-panel figcaption{font-size:14px;font-weight:600;color:var(--clinic-dark-ink,#334155);text-align:center}
+@media(max-width:600px){.tm-best-interns-panel{padding:14px}.tm-best-interns-panel img{max-height:180px}}
+
+/* The far-right special entry reveals on hover or keyboard focus without shifting navigation. */
+.tm-sound-subtabs .tm-special-mode-entry{margin-left:auto;opacity:0;transition:opacity .15s ease}
+.tm-sound-subtabs .tm-special-mode-entry:hover,.tm-sound-subtabs .tm-special-mode-entry:focus-visible{opacity:1}
+@media(hover:none){.tm-sound-subtabs .tm-special-mode-entry{opacity:1}}
+
+.tm-special-test-mode{margin:16px 0;padding:16px;border:1px solid var(--clinic-dark-border,#d1d5db);border-radius:8px;background:var(--clinic-dark-subtle,#f8fafc)}
+.tm-special-test-mode label{display:flex;align-items:center;gap:8px;font-weight:600}
+.tm-special-test-mode p{margin-top:8px;font-size:12px;line-height:1.6;color:var(--clinic-dark-muted,#64748b)}

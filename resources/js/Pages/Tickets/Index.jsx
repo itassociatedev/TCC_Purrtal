@@ -1,3 +1,4 @@
+import TicketFaqChat from '@/Components/TicketFaqChat';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -518,9 +519,12 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
     // Creation has its own route; the list never contains the intake form.
     useEffect(() => { if (creationPage || ['admin', 'locations', 'handover', 'sla_settings'].includes(filters.view)) return; const timer = setInterval(() => { if (!selected && !reviewTicket && !document.hidden) router.reload({ only: ['canAssignDuringHandover', 'handoverMembers', 'handovers', 'handoverToday', 'tickets', 'slaReport', 'reports', 'memberWorkloads', 'employeeSummary', 'memberSummary', 'leaderSummary', 'memberRating', 'leaderboard', 'pendingFeedback', 'prioritySummary', 'priorityLabels', 'selectablePriorityLabels', 'slaPolicy'] }); }, 60000); return () => clearInterval(timer); }, [selected, reviewTicket, creationPage, filters.view]);
     // Build the form for this role; Laravel independently validates every submitted field.
-    const form = useForm({ branch_id: branches.find(b => b.id === actor.branch_id)?.id || branches[0]?.id || (ticketLocations.length ? `location:${ticketLocations[0].id}` : ''), subject: '', description: '', category: '', priority: '',
-        employee_department: actor.department || '', affected_asset: '', operational_impact: '',
+    const faqQuestions = usePage().props.faqQuestions || [];
+    const faqPrefill = usePage().props.faqPrefill || {};
+    const form = useForm({ branch_id: branches.find(b => b.id === actor.branch_id)?.id || branches[0]?.id || (ticketLocations.length ? `location:${ticketLocations[0].id}` : ''), subject: faqPrefill.subject || '', description: faqPrefill.description || '', category: faqPrefill.category || '', priority: '',
+        employee_department: actor.department || '', affected_asset: faqPrefill.affected_asset || '', operational_impact: '',
         supporting_links: '' });
+    useEffect(() => { if (creationPage && faqPrefill.subject) form.setData(data => ({...data, ...faqPrefill})); }, [creationPage, faqPrefill.subject, faqPrefill.category, faqPrefill.affected_asset, faqPrefill.description]);
     const submitTicket = e => {
         e.preventDefault();
         // One URL per line becomes a validated JSON array. No image upload occurs.
@@ -601,7 +605,8 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                     ? <TicketHandover members={handoverMembers} handovers={handovers} today={handoverToday} />
                     : <TicketLocations branches={filterBranches} branchCodes={branchCodes} locations={ticketLocations} />}
             </main>
-        </SidebarLayout>;
+            <TicketFaqChat questions={faqQuestions}/>
+    </SidebarLayout>;
     }
 
     return <SidebarLayout activeModule="IT Ticketing Module" sidebarLinks={sidebarLinks}>
@@ -810,5 +815,6 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
         {!receipt && !selected && !reviewTicket && !creationPage && <TicketFeedbackQueue key={`${actor.id}`} tickets={pendingFeedback.filter(ticket=>!manualFeedbackDone.includes(ticket.id))} ticketRoute={ticketRoute} />}
         {reviewTicket && <TicketRatingDialog key={reviewTicket.id} ticket={reviewTicket} remaining={1} ticketRoute={ticketRoute} onSkip={skipManualReview} onDone={finishManualReview} />}
         {selected && !revisions && <TicketEditor key={selected.id} ticket={selected} role={ticketRole} members={members} canAssignDuringHandover={canAssignDuringHandover} handoverMembers={handoverMembers} actor={actor} ticketRoute={ticketRoute} onClose={() => setSelected(null)} />}
+        <TicketFaqChat questions={faqQuestions}/>
     </SidebarLayout>;
 }

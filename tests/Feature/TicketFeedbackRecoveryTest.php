@@ -72,4 +72,18 @@ class TicketFeedbackRecoveryTest extends TestCase {
         $this->assertFalse(\App\Services\TicketAccess::canLeaveFeedback($t,$employee));
         try{$this->action($employee,$t,['action'=>'feedback','rating'=>4]);$this->fail('Ticket without resolver was rated.');}catch(\Illuminate\Validation\ValidationException $e){$this->assertArrayHasKey('rating',$e->errors());}
     }
+    public function test_rating_notifies_active_supervisors_but_not_the_assigned_member(): void {
+        $employee=$this->employee();$ticket=$this->closed($employee,$this->member);
+        $this->action($employee,$ticket,['action'=>'feedback','rating'=>4,'note'=>'Good service']);
+        Notification::assertSentTo($this->leader,\App\Notifications\TicketNotification::class);
+        Notification::assertNotSentTo($this->member,\App\Notifications\TicketNotification::class);
+        Notification::assertNotSentTo($employee,\App\Notifications\TicketNotification::class);
+        $this->assertSame(1,$ticket->activities()->where('type','feedback')->count());
+    }
+    public function test_requester_reply_still_notifies_assigned_member_and_supervisor(): void {
+        $employee=$this->employee();$ticket=$this->closed($employee,$this->member);
+        $this->action($employee,$ticket,['action'=>'reply','note'=>'Additional information']);
+        Notification::assertSentTo($this->leader,\App\Notifications\TicketNotification::class);
+        Notification::assertSentTo($this->member,\App\Notifications\TicketNotification::class);
+    }
 }

@@ -1,3 +1,4 @@
+import useTicketNotificationSounds from '@/Components/useTicketNotificationSounds';
 import { mergeNotificationList } from '@/Components/notificationList.mjs';
 import DisplaySettings from '@/Components/DisplaySettings';
 import ApplicationLogo from '@/Components/ApplicationLogo';
@@ -211,6 +212,7 @@ export default function SidebarLayout({
     }, [isItUser, auth?.user?.id, ticketPreviewPerson]);
     // Ticket notifications never enter the regular portal list or badge.
     const itNotifications = ticketFeed?.notifications || (ticketPreviewPerson ? [] : auth.ticketNotifications) || [];
+    useTicketNotificationSounds(itNotifications, `${auth?.user?.id}:${ticketPreviewPerson || 'self'}`, ticketFeed !== null);
     const itUnreadCount = ticketFeed?.unread ?? (ticketPreviewPerson ? 0 : auth.ticketUnreadNotificationsCount) ?? itNotifications.filter(item => !item.read_at).length;
 
     // 🟢 Calculate hasMore dynamically

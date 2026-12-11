@@ -24,13 +24,13 @@ class TicketSla
             'message' => $message, 'details' => $details, 'created_at' => now()]);
     }
 
-    public function notify(Ticket $ticket, string $message, bool $team = false): void
+    public function notify(Ticket $ticket, string $message, bool $team = false, bool $supervisorsOnly = false): void
     {
         // Preview exercises the same clocks and event history but never notifies live accounts.
         if ($ticket->is_preview) return;
         $recipients = $team
             ? User::with(['role','position','department'])->where('status','Active')
-                ->get()->filter(fn ($u) => TicketAccess::notificationRole($u) === 'leader' || $u->id === $ticket->assigned_to)
+                ->get()->filter(fn ($u) => TicketAccess::notificationRole($u) === 'leader' || (!$supervisorsOnly && $u->id === $ticket->assigned_to))
             : collect([$ticket->creator]);
         Notification::send($recipients->filter()->unique('id'), new TicketNotification($ticket->id, "Ticket #{$ticket->ticket_code}: {$message}"));
     }

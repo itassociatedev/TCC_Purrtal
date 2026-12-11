@@ -353,7 +353,14 @@ class TicketController extends Controller
             $selectedTicket->setAttribute('sla', $sla->snapshot($selectedTicket));
             $selectedTicket->setAttribute('can_submit_feedback', TicketAccess::canLeaveFeedback($selectedTicket,$actor));
         }
+        // Only published FAQ content may prefill a ticket; identity, branch and priority remain unchanged.
+        $faq = $request->routeIs('tickets.create') && ctype_digit((string)$request->query('faq', ''))
+            ? \App\Models\TicketFaq::where('published',true)->find($request->query('faq')) : null;
         return Inertia::render('Tickets/Index', [
+            'faqQuestions' => \App\Models\TicketFaq::where('published',true)->orderBy('category')->orderBy('question')->get(['id','category','question']),
+            'faqPrefill' => $faq ? ['subject'=>$faq->question,'category'=>$faq->category,'affected_asset'=>$faq->affected_asset ?? '',
+                'description'=>$faq->ticket_description ?: 'Issue persists after following FAQ: '.$faq->question] : null,
+
             // One-time receipt after a successful non-IT submission; not an SLA acknowledgement.
             'canViewLeaderboard' => $canViewLeaderboard,
             'selectedTicket' => $selectedTicket,
@@ -752,7 +759,9 @@ class TicketController extends Controller
                     $locked->sla_state = $state;
                     $locked->save();
                 }
-                $sla->notify($locked, 'Requester '.$action.($action === 'feedback' ? " ({$rating}/5)" : '').': '.$message, true);
+                // Ratings alert supervisors only. No member notification means no member sound;
+                // requester replies and confirmations retain their existing recipients.
+                $sla->notify($locked, 'Requester '.$action.($action === 'feedback' ? " ({$rating}/5)" : '').': '.$message, true, $action === 'feedback');
             } else {
                 abort_if($role === 'member' && $locked->assigned_to !== $actor->id, 403);
                 // Detect elapsed breaches before any priority change can hide them.

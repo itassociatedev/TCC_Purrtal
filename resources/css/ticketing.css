@@ -608,3 +608,86 @@ html[data-clinic-theme=dark] :is(.ticket-error,.ticket-priority.critical) {color
 html[data-clinic-theme=dark] .ticket-priority.high {color:#fcd34d}
 html[data-clinic-theme=dark] .ticket-overlay {background:#020617b3}
 html[data-clinic-theme=dark] :is(.ticketing,.ticket-dialog,.ticket-rating-dialog) :is(button,a,input,select,textarea,summary):focus-visible {outline:2px solid #a5b4fc;outline-offset:2px}
+
+/* The guided FAQ is a bounded, scrollable menu; it never covers the whole mobile screen. */
+.ticket-faq-chat{position:fixed;bottom:20px;right:20px;z-index:55;display:grid;justify-items:end;gap:10px}
+.ticket-faq-window{width:min(350px,calc(100vw - 32px));max-height:70dvh;display:flex;flex-direction:column;border:1px solid var(--clinic-dark-border,#dfe3e9);border-radius:12px;background:var(--clinic-dark-surface,#fff);color:var(--clinic-dark-ink,#172a46);box-shadow:0 12px 35px #0003;overflow:hidden}
+.ticket-faq-window header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:var(--clinic-dark-subtle,#f1f5ff)}
+.ticket-faq-window header button{font-size:24px;padding:0 5px}
+.ticket-faq-options{overflow:auto;padding:14px;display:grid;gap:9px}
+.ticket-faq-options :is(button,a){text-align:left;border:1px solid var(--clinic-dark-border,#dfe3e9);border-radius:7px;padding:9px 12px;overflow-wrap:anywhere}
+.ticket-faq-options :is(button,a):hover{background:var(--clinic-dark-subtle,#f1f5ff)}
+.ticket-faq-window footer{display:grid;gap:10px;padding:14px;border-top:1px solid var(--clinic-dark-border,#dfe3e9);font-size:12px}
+.ticket-faq-answer{padding:24px;margin-top:20px}
+.ticket-faq-answer h1{font-size:24px;font-weight:600;margin:8px 0 24px;overflow-wrap:anywhere}
+.ticket-faq-answer h2{margin-bottom:18px}
+.ticket-faq-answer-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;max-width:75ch}
+.ticket-faq-answer footer{display:flex;flex-wrap:wrap;gap:20px;align-items:center;margin-top:28px;padding-top:20px;border-top:1px solid var(--clinic-dark-border,#dfe3e9)}
+.ticket-faq-answer footer>a:first-child{font-weight:600;color:var(--clinic-dark-ink,#4338ca);text-decoration:underline}
+.ticket-faq-admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.ticket-faq-list-item{padding:16px 0;border-bottom:1px solid var(--clinic-dark-border,#dfe3e9)}
+.ticket-faq-list-item p{margin:8px 0;font-size:12px}
+.ticketing .ticket-faq-publish{display:flex;align-items:center;gap:10px}
+.ticketing .ticket-faq-publish input{width:auto;margin:0}
+html[data-clinic-theme=dark] .ticket-faq-window{--clinic-dark-surface:#1d2532;--clinic-dark-subtle:#263143;--clinic-dark-border:#46536a;--clinic-dark-ink:#e2e8f0}
+@media(max-width:700px){.ticket-faq-admin-grid{grid-template-columns:1fr}.ticket-faq-chat{right:16px;bottom:16px}.ticket-faq-answer{padding:18px}}
+
+/* FAQ workspace separates browsing, authoring and the employee reading experience. */
+.ticket-faq-page-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;margin:22px 0}
+.ticket-faq-page-heading h1{font-size:26px;font-weight:650;margin-bottom:6px}
+.ticket-faq-page-heading p,.ticket-faq-section-heading p{color:var(--clinic-dark-muted,#64748b);font-size:13px;line-height:1.6}
+.ticket-faq-back{display:inline-block;font-size:13px;color:var(--clinic-dark-ink,#4338ca);padding:6px 0}
+.ticket-faq-summary{display:flex;flex-wrap:wrap;gap:12px 24px;margin-bottom:22px;font-size:13px;color:var(--clinic-dark-muted,#64748b)}
+.ticket-faq-summary strong{color:var(--clinic-dark-ink,#172a46);margin-right:5px;font-size:18px}
+.ticket-faq-save-notice{padding:12px 16px;border:1px solid #86bca0;border-radius:8px;margin-bottom:18px;background:var(--clinic-dark-subtle,#f0fdf4);color:var(--clinic-dark-ink,#166534)}
+.ticket-faq-manage-layout{display:grid;grid-template-columns:minmax(300px,.85fr) minmax(0,1.3fr);gap:24px;align-items:start}
+.ticket-faq-section-heading{padding:22px 24px 16px;border-bottom:1px solid var(--clinic-dark-border,#e2e8f0)}
+.ticket-faq-library-filters{padding:18px 20px 0}
+.ticket-faq-library-filters>div{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ticket-faq-library-list{max-height:750px;max-height:75dvh;overflow-y:auto;padding:0 12px 12px}
+.ticket-faq-library-item{display:block;width:100%;text-align:left;padding:16px 12px;border:1px solid transparent;border-bottom-color:var(--clinic-dark-border,#e2e8f0);border-radius:7px}
+.ticket-faq-library-item:hover,.ticket-faq-library-item.is-selected{background:var(--clinic-dark-subtle,#f1f5ff);border-color:var(--clinic-dark-border,#c7d2fe)}
+.ticket-faq-item-meta{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:11px;color:var(--clinic-dark-muted,#64748b);margin-bottom:8px}
+.ticket-faq-badge{border-radius:20px;padding:3px 9px;background:var(--clinic-dark-subtle,#f1f5f9);border:1px solid var(--clinic-dark-border,#dbe3ec)}
+.ticket-faq-badge.published{color:#166534;background:#ecfdf5;border-color:#bbf7d0}
+.ticket-faq-library-item>strong{display:block;font-size:14px;font-weight:600;line-height:1.6;overflow-wrap:anywhere}
+.ticket-faq-excerpt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.7;color:var(--clinic-dark-muted,#64748b);margin:7px 0}
+.ticket-faq-edit-hint{font-size:12px;color:var(--clinic-dark-ink,#4338ca)}
+.ticket-faq-empty{padding:30px 12px;text-align:center}.ticket-faq-empty p{margin:10px 0 16px}
+.ticket-faq-editor{scroll-margin-top:90px}
+.ticket-faq-editor form{padding:0 24px}
+.ticket-faq-editor fieldset{border:0;padding:22px 0;margin:0;border-bottom:1px solid var(--clinic-dark-border,#e2e8f0);min-width:0}
+.ticket-faq-editor legend{float:left;width:100%;font-size:15px;font-weight:650;margin-bottom:16px}
+.ticket-faq-editor legend+*{clear:both}
+.ticket-faq-editor legend span{font-size:11px;font-weight:400;color:var(--clinic-dark-muted,#64748b);margin-left:8px}
+.ticket-faq-editor fieldset>p{font-size:12px;line-height:1.7;color:var(--clinic-dark-muted,#64748b);margin-bottom:18px}
+.ticket-faq-editor label{font-size:12px;text-transform:none;letter-spacing:0;font-weight:600}
+.ticket-faq-editor :is(input,textarea,select){font-weight:400;font-size:14px;padding:10px 12px;line-height:1.7}
+.ticket-faq-editor label small{display:block;font-size:12px;line-height:1.7;font-weight:400;margin-top:7px;color:var(--clinic-dark-muted,#64748b)}
+.ticket-faq-preview{padding:18px;margin-top:16px;border:1px solid var(--clinic-dark-border,#dfe3e9);border-radius:8px;background:var(--clinic-dark-subtle,#f8fafc)}
+.ticket-faq-preview h3{font-weight:600;margin-bottom:16px;overflow-wrap:anywhere}
+.ticket-faq-visibility{padding:20px 0}.ticket-faq-visibility .ticket-faq-publish{margin-bottom:6px;color:var(--clinic-dark-ink,#172a46)}
+.ticket-faq-visibility p{font-size:12px;color:var(--clinic-dark-muted,#64748b);margin-left:24px}
+.ticket-faq-editor-actions{display:flex;gap:10px;flex-wrap:wrap;padding:18px 0 24px;border-top:1px solid var(--clinic-dark-border,#e2e8f0)}
+.ticket-faq-reader{max-width:1040px;padding-bottom:110px}
+.ticket-faq-reader-nav{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:22px;flex-wrap:wrap}
+.ticket-faq-reader-card>header{padding:32px 40px 26px;border-bottom:1px solid var(--clinic-dark-border,#e2e8f0)}
+.ticket-faq-category-label{display:inline-block;font-size:12px;padding:5px 11px;border-radius:20px;background:var(--clinic-dark-subtle,#eef2ff);color:var(--clinic-dark-ink,#4338ca)}
+.ticket-faq-reader-card h1{font-size:28px;line-height:1.45;font-weight:650;margin:16px 0 0;max-width:32ch;overflow-wrap:anywhere}
+.ticket-faq-reader-body{padding:30px 40px 36px}
+.ticket-faq-answer-text{font-size:15px;line-height:1.95;max-width:72ch;white-space:normal}
+.ticket-faq-answer-text p{margin:0 0 18px;white-space:pre-wrap;overflow-wrap:anywhere}.ticket-faq-answer-text p:last-child{margin-bottom:0}
+.ticket-faq-support{padding:24px 40px;display:flex;flex-wrap:wrap;align-items:center;gap:20px;background:var(--clinic-dark-subtle,#f1f5ff);border-top:1px solid var(--clinic-dark-border,#e2e8f0)}
+.ticket-faq-support>div{flex:1 1 280px}.ticket-faq-support h2{font-size:18px;margin-bottom:6px}.ticket-faq-support p{font-size:13px;line-height:1.7;color:var(--clinic-dark-muted,#64748b)}
+.ticket-faq-other-concern{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;font-size:13px;margin-top:24px;color:var(--clinic-dark-muted,#64748b)}
+.ticket-faq-other-concern a{color:var(--clinic-dark-ink,#4338ca);font-weight:600;text-decoration:underline}
+.ticket-faq-related{padding:22px;margin-bottom:22px}.ticket-faq-related h2{margin-bottom:14px}
+.ticket-faq-related a{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--clinic-dark-border,#e2e8f0);line-height:1.7;overflow-wrap:anywhere}
+.ticket-faq-related a:hover{color:var(--clinic-dark-muted,#4338ca)}
+html[data-clinic-theme=dark] .ticket-faq-badge.published{color:#bbf7d0;background:#193e32;border-color:#3b7255}
+@media(max-width:1000px){.ticket-faq-manage-layout{grid-template-columns:1fr}.ticket-faq-library-list{max-height:400px}}
+@media(max-width:600px){.ticket-faq-page-heading{align-items:flex-start;flex-direction:column}.ticket-faq-reader-card>header,.ticket-faq-reader-body,.ticket-faq-support{padding:22px}.ticket-faq-reader-card h1{font-size:23px}.ticket-faq-editor form{padding:0 18px}.ticket-faq-library-filters>div{grid-template-columns:1fr}.ticket-faq-section-heading{padding:20px 18px 14px}.ticket-faq-support .ticket-primary{width:100%;text-align:center;white-space:normal}}
+
+/* Keep the selected editor item neutral instead of using the darker tinted hover surface. */
+.ticket-faq-library-item.is-selected{background:#f1f2f4;border-color:#c5cbd3;box-shadow:inset 3px 0 #929caa}
+html[data-clinic-theme=dark] .ticket-faq-library-item.is-selected{background:#3b414b;border-color:#78818f;box-shadow:inset 3px 0 #aab2be;color:#f1f5f9}
