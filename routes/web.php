@@ -491,6 +491,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/settings/locations', [AssetSettingsController::class, 'storeLocation'])->name('.assets.settings.locations.store');
     Route::put('/assets/settings/locations/{location}', [AssetSettingsController::class, 'updateLocation'])->name('.assets.settings.locations.update');
     Route::delete('/assets/settings/locations/{location}', [AssetSettingsController::class, 'destroyLocation'])->name('.assets.settings.locations.destroy');
+    Route::put('/assets/settings/branches/{branch}/tag-prefix', [AssetSettingsController::class, 'updateBranchPrefix'])->name('.assets.settings.branch-prefixes.update');
 
     Route::get('/assets/{asset}/sticker', [\App\Http\Controllers\Admin\AssetController::class, 'sticker'])->name('.assets.sticker');
     Route::get('/assets/{asset}/accountability-history', [\App\Http\Controllers\Admin\AssetController::class, 'accountabilityHistory'])->name('.assets.accountability-history');

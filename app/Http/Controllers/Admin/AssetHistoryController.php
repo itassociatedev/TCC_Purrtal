@@ -9,6 +9,7 @@ use App\Models\AssetChangeRequest;
 use App\Services\AssetTagGenerator;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 /**
@@ -22,19 +23,58 @@ class AssetHistoryController extends Controller
         $user = $request->user();
         abort_unless(AssetAccess::allows($user, AssetAccess::VIEW_HISTORY), 403);
         $all = AssetAccess::seesEverything($user);
+        $validated = $request->validate([
+            'tab' => ['nullable', Rule::in(['archived', 'added', 'requests'])],
+            'search' => ['nullable', 'string', 'max:120'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'status' => ['nullable', Rule::in(['pending', 'approved', 'rejected'])],
+            'action' => ['nullable', Rule::in(['admin.assets.store', 'admin.assets.archive', 'admin.assets.bulk-archive', 'admin.assets.archived.restore'])],
+        ]);
+        $filters = [
+            'tab' => $validated['tab'] ?? 'archived',
+            'search' => trim((string) ($validated['search'] ?? '')),
+            'from' => $validated['from'] ?? '',
+            'to' => $validated['to'] ?? '',
+            'status' => $validated['status'] ?? '',
+            'action' => $validated['action'] ?? '',
+        ];
+        $search = $filters['search'];
+        $term = '%'.$search.'%';
 
         $added = Asset::query()
             ->with('creator:id,name')
             ->whereNotNull('created_by')
             ->when(!$all, fn ($query) => $query->where('created_by', $user->id))
+            ->when($search !== '', fn ($query) => $query->where(function ($match) use ($term) {
+                $match->where('name', 'like', $term)
+                    ->orWhere('asset_tag', 'like', $term)
+                    ->orWhere('branch', 'like', $term)
+                    ->orWhere('department', 'like', $term)
+                    ->orWhereHas('creator', fn ($creator) => $creator->where('name', 'like', $term));
+            }))
+            ->when($filters['from'] !== '', fn ($query) => $query->whereDate('created_at', '>=', $filters['from']))
+            ->when($filters['to'] !== '', fn ($query) => $query->whereDate('created_at', '<=', $filters['to']))
             ->latest()
-            ->paginate(15, ['id', 'name', 'asset_tag', 'branch', 'department', 'created_by', 'created_at'], 'added_page');
+            ->paginate(15, ['id', 'name', 'asset_tag', 'branch', 'department', 'created_by', 'created_at'], 'added_page')
+            ->withQueryString();
 
         $archived = ArchivedAsset::query()
             ->visibleTo($user)
             ->with(['archiver:id,name', 'archiveRequester:id,name'])
+            ->when($search !== '', fn ($query) => $query->where(function ($match) use ($term) {
+                $match->where('name', 'like', $term)
+                    ->orWhere('asset_tag', 'like', $term)
+                    ->orWhere('branch', 'like', $term)
+                    ->orWhere('archive_reason', 'like', $term)
+                    ->orWhereHas('archiver', fn ($archiver) => $archiver->where('name', 'like', $term))
+                    ->orWhereHas('archiveRequester', fn ($requester) => $requester->where('name', 'like', $term));
+            }))
+            ->when($filters['from'] !== '', fn ($query) => $query->whereDate('archived_at', '>=', $filters['from']))
+            ->when($filters['to'] !== '', fn ($query) => $query->whereDate('archived_at', '<=', $filters['to']))
             ->latest('archived_at')
-            ->paginate(15, ['*'], 'archived_page');
+            ->paginate(15, ['*'], 'archived_page')
+            ->withQueryString();
 
         $pendingRestoreIds = AssetChangeRequest::query()
             ->where('action', 'admin.assets.archived.restore')
@@ -65,8 +105,20 @@ class AssetHistoryController extends Controller
             ->with(['requester:id,name', 'reviewer:id,name'])
             ->when(!$all, fn ($query) => $query->where('requested_by', $user->id))
             ->whereIn('action', ['admin.assets.store', 'admin.assets.archive', 'admin.assets.bulk-archive', 'admin.assets.archived.restore'])
+            ->when($filters['action'] !== '', fn ($query) => $query->where('action', $filters['action']))
+            ->when($filters['status'] !== '', fn ($query) => $query->where('status', $filters['status']))
+            ->when($search !== '', fn ($query) => $query->where(function ($match) use ($term) {
+                $match->where('action', 'like', $term)
+                    ->orWhere('summary', 'like', $term)
+                    ->orWhere('review_note', 'like', $term)
+                    ->orWhereHas('requester', fn ($requester) => $requester->where('name', 'like', $term))
+                    ->orWhereHas('reviewer', fn ($reviewer) => $reviewer->where('name', 'like', $term));
+            }))
+            ->when($filters['from'] !== '', fn ($query) => $query->whereDate('created_at', '>=', $filters['from']))
+            ->when($filters['to'] !== '', fn ($query) => $query->whereDate('created_at', '<=', $filters['to']))
             ->latest()
             ->paginate(15, ['*'], 'requests_page')
+            ->withQueryString()
             ->through(fn (AssetChangeRequest $change) => [
                 'id' => $change->id,
                 'action' => $change->action,
@@ -84,6 +136,7 @@ class AssetHistoryController extends Controller
             'archived' => $archived,
             'requests' => $requests,
             'seesEverything' => $all,
+            'filters' => $filters,
         ]);
     }
 
