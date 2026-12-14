@@ -167,14 +167,14 @@ class AssetAccountabilityBaselineTest extends TestCase
         $shared = Asset::create(['name' => 'Team Printer', 'asset_tag' => 'MKT-00002']);
         $service->assign($shared, 'shared', [$employee->id, $leader->id], $leader->id, $ctx);
 
-        $this->actingAs($employee)->get(route('staff.assets.index'))
+        $this->actingAs($employee)->get(route('profile.edit'))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
-                ->component('Admin/MyAsset')
-                ->has('personalAssets', 1)
-                ->where('personalAssets.0.name', 'My Laptop')
-                ->has('sharedAssets', 1)
-                ->where('sharedAssets.0.name', 'Team Printer'));
+                ->component('Profile/Edit')
+                ->has('accountability.personal', 1)
+                ->where('accountability.personal.0.name', 'My Laptop')
+                ->has('accountability.shared', 1)
+                ->where('accountability.shared.0.name', 'Team Printer'));
     }
 
     public function test_staff_accountability_pdf_downloads(): void

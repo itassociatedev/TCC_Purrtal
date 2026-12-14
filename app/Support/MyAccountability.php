@@ -10,7 +10,7 @@ use Illuminate\Support\Collection;
 
 /**
  * What one employee is accountable for, read from the accountability ledger (open asset_assignments rows).
- * Used by Profile, My Assets and the employee's accountability PDF, so they always agree.
+ * Used by Profile (My Assets section), the My Assets Excel export and the employee's accountability PDF, so they always agree.
  */
 final class MyAccountability
 {
@@ -127,7 +127,7 @@ final class MyAccountability
         ];
     }
 
-    /** The light shape the Profile card needs. */
+    /** The My Assets section of Profile: the list, plus what its details dialog shows. */
     public function forProfile(): array
     {
         $row = fn (Asset $asset) => [
@@ -145,6 +145,17 @@ final class MyAccountability
             'assigned_at' => $asset->my_accountability['assigned_at'],
             'acknowledged_at' => $asset->my_accountability['acknowledged_at'],
             'pending' => $asset->my_accountability['pending'],
+            'model_no' => $asset->model_no,
+            'serial_no' => $asset->serial_no,
+            'sticker_code' => $asset->sticker_code,
+            't_number' => $asset->t_number,
+            'color' => $asset->color,
+            'branch' => $asset->branch,
+            'department' => $asset->department,
+            'area' => $asset->area,
+            'warranty_expiration' => $asset->warranty_expiration,
+            'remarks' => $asset->remarks,
+            'my_accountability' => $asset->my_accountability,
         ];
 
         return [

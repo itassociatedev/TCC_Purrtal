@@ -953,6 +953,85 @@ public function update(Request $request, Asset $asset)
         ])->save();
     }
 
+    /** Asset column => the workbook headers that fill it. */
+    private const MASTERLIST_CELLS = [
+        'serial_no' => ['serial no.', 'serial no'],
+        'model_no' => ['model no.', 'model no'],
+        'color' => ['color'],
+        'category' => ['category'],
+        'classification' => ['asset classification', 'classification', 'noncurrent/supplies'],
+        'department' => ['department'],
+        'area' => ['area'],
+        'supplier_name' => ['supplier'],
+        'purchase_date' => ['date', 'purchased date', 'purchase date', 'purchase_date'],
+        'warranty_expiration' => ['warranty expiration', 'warranty exp.', 'warranty exp', 'warranty date'],
+        'condition' => ['condition'],
+        'asset_status' => ['status', 'assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'],
+        'unit_value' => ['unit value', 'value'],
+    ];
+
+    /**
+     * Counting masterlists have no asset tags, only a Sticker Code (A-1) and a T-Number (T-1). A row whose codes
+     * and branch match an asset already in Purrtal gets that asset's tag, so importing the list again updates it.
+     * Every code in the row must match, so a renumbered list never overwrites a different asset.
+     * Rows with neither a tag nor a name are dropped.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function matchMasterlistRows(array $rows, ?string $defaultBranch): array
+    {
+        $cell = fn (array $row, string $key) => trim((string) ($row[$key] ?? ''));
+        $key = fn (string $branch, string $sticker, string $tNumber) => mb_strtolower($branch.'|'.$sticker.'|'.$tNumber);
+        $hasCodes = false;
+        $kept = [];
+        foreach ($rows as $row) {
+            $tag = '';
+            foreach (['tag', 'asset tag', 'assettag', 'asset_tag'] as $header) {
+                $tag = $tag ?: $cell($row, $header);
+            }
+            if ($tag === '' && $cell($row, 'name') === '' && $cell($row, 'asset name') === '' && $cell($row, 'asst name') === '') {
+                continue;
+            }
+            $row['__matched'] = false;
+            $row['__tagless'] = $tag === '';
+            $hasCodes = $hasCodes || ($tag === '' && ($cell($row, 'sticker code') !== '' || $cell($row, 't-number') !== ''));
+            $kept[] = $row;
+        }
+        if (! $hasCodes) {
+            return $kept;
+        }
+
+        $known = [];
+        Asset::query()
+            ->where(fn ($query) => $query->whereNotNull('sticker_code')->orWhereNotNull('t_number'))
+            ->orderBy('id')
+            ->get(['id', 'asset_tag', 'branch', 'sticker_code', 't_number'])
+            ->each(function (Asset $asset) use (&$known, $key) {
+                $known[$key((string) $asset->branch, (string) $asset->sticker_code, (string) $asset->t_number)] ??= $asset->asset_tag;
+            });
+
+        foreach ($kept as &$row) {
+            $sticker = $cell($row, 'sticker code');
+            $tNumber = $cell($row, 't-number');
+            if (! $row['__tagless'] || ($sticker === '' && $tNumber === '')) {
+                continue;
+            }
+            $branch = $cell($row, 'branch') ?: (string) $defaultBranch;
+            // New assets are saved under the branch name their tag stands for (GH becomes Greenhills).
+            $code = AssetTagGenerator::codeForBranch($branch);
+            $saved = $code ? self::branchFromAssetTag($code.'-', self::branchCodeMap()) : null;
+            $tag = $known[$key($saved ?? $branch, $sticker, $tNumber)] ?? null;
+            if ($tag !== null) {
+                $row['tag'] = $tag;
+                $row['__matched'] = true;
+            }
+        }
+        unset($row);
+
+        return $kept;
+    }
+
     public function importSpreadsheet(Request $request)
     {
         $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::IMPORT));
@@ -960,6 +1039,9 @@ public function update(Request $request, Asset $asset)
             'file' => ['required', 'file', 'mimes:csv,txt,xlsx,xls', 'max:20480'],
             'fallback_branch' => ['nullable', 'string', 'max:255'],
         ]);
+        // A masterlist can hold over a thousand rows, more than the usual 30 seconds allows.
+        $timeLimit = (int) ini_get('max_execution_time');
+        if ($timeLimit > 0 && $timeLimit < 300) set_time_limit(300);
         $file = $request->file('file');
         $storedPath = $file->store('asset-imports', 'local');
         if (!is_string($storedPath)) {
@@ -1029,6 +1111,9 @@ public function update(Request $request, Asset $asset)
             $importCtx = AccountabilityContext::fromRequest($request, 'import');
             DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, &$created, &$updated, &$unmatchedPersonnelCount) {
                 $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
+                // Remarks beside a "Verification Flag" column are the checker's notes about the list, not about the asset.
+                $importRemarks = in_array('remarks', $headers, true) && ! in_array('verification flag', $headers, true);
+                $assocRows = $this->matchMasterlistRows($assocRows, $workbookBranch ?: $fallbackBranch);
                 foreach ($this->expandImportRows($assocRows, $workbookBranch ?: $fallbackBranch) as $row) {
                     $tag = trim((string) ($row['tag'] ?? $row['asset tag'] ?? $row['assettag'] ?? $row['asset_tag'] ?? ''));
                     $name = trim((string) ($row['name'] ?? $row['asset name'] ?? $row['asst name'] ?? ''));
@@ -1058,7 +1143,7 @@ public function update(Request $request, Asset $asset)
                     $isNew = !$asset;
                     $before = $asset?->getAttributes();
                     $asset ??= new Asset();
-                    $asset->fill([
+                    $values = [
                         'name' => $name ?: 'Unnamed Asset', 'asset_tag' => $tag,
                         'serial_no' => $row['serial no.'] ?? $row['serial no'] ?? null,
                         'model_no' => $row['model no.'] ?? $row['model no'] ?? null,
@@ -1070,10 +1155,28 @@ public function update(Request $request, Asset $asset)
                         'condition' => $row['condition'] ?? 'Good', 'asset_status' => $person ? 'Assigned' : ($row['status'] ?? 'New'),
                         'qty' => max(1, (int) ($row['qty'] ?? $row['quantity'] ?? 1)),
                         'unit_value' => (float) preg_replace('/[^0-9.\-]/', '', (string) ($row['unit value'] ?? $row['value'] ?? 0)),
-                    ]);
+                    ];
+                    foreach (['sticker_code' => 'sticker code', 't_number' => 't-number'] as $column => $header) {
+                        $code = trim((string) ($row[$header] ?? ''));
+                        if ($code !== '') $values[$column] = $code;
+                    }
+                    $remarks = $importRemarks ? trim((string) ($row['remarks'] ?? '')) : '';
+                    if ($remarks !== '') $values['remarks'] = $remarks;
+                    // Found by its masterlist codes: an empty cell keeps what Purrtal already has.
+                    $matchedByCode = ! empty($row['__matched']);
+                    if ($matchedByCode) {
+                        foreach (self::MASTERLIST_CELLS as $column => $cells) {
+                            $filled = array_filter($cells, fn ($cell) => trim((string) ($row[$cell] ?? '')) !== '');
+                            if (! $filled) unset($values[$column]);
+                        }
+                    }
+                    $keepHolder = $matchedByCode && $person === ''
+                        && (filled($asset->assigned_personnel) || $asset->user_id || $asset->accountableUsers()->exists());
+                    if ($keepHolder) unset($values['asset_status']);
+                    $asset->fill($values);
                     $asset->total_value = $asset->qty * $asset->unit_value;
                     $asset->save();
-                    $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
+                    if (! $keepHolder) $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
                     $afterHash = hash('sha256', json_encode($asset->fresh()->getAttributes(), JSON_UNESCAPED_UNICODE));
                     $batch->items()->create(['asset_id' => $asset->id, 'created_by_batch' => $isNew, 'before_values' => $before, 'after_hash' => $afterHash]);
                     $isNew ? $created++ : $updated++;
@@ -1104,8 +1207,13 @@ public function update(Request $request, Asset $asset)
     {
         $generator = app(AssetTagGenerator::class);
         $cursor = [];
-        $reserve = function (string $code, int $count) use ($generator, &$cursor): array {
-            $cursor[$code] ??= $generator->highest($code);
+        // Generated tags start above every tag written in this file too, so they never land on another row's asset.
+        $highest = fn (string $code): int => max($generator->highest($code), 0, ...array_values(array_map(
+            fn ($row) => max(array_map(fn ($key) => AssetTagGenerator::highestNumber($code, (string) ($row[$key] ?? '')), ['tag', 'asset tag', 'assettag', 'asset_tag'])),
+            $rows
+        )));
+        $reserve = function (string $code, int $count) use ($highest, &$cursor): array {
+            $cursor[$code] ??= $highest($code);
             $tags = [];
             for ($i = 0; $i < $count; $i++) {
                 $tags[] = AssetTagGenerator::format($code, ++$cursor[$code]);
@@ -1129,7 +1237,7 @@ public function update(Request $request, Asset $asset)
             }
             $qty = max(1, (int) preg_replace('/[^0-9]/', '', (string) ($row['qty'] ?? $row['quantity'] ?? '1')));
             $range = $tag !== '' ? AssetTagGenerator::expandRange($tag) : [];
-            if ($qty === 1 && ! $range) {
+            if ($qty === 1 && ! $range && ($tag !== '' || empty($row['__tagless']))) {
                 $out[] = $row;
                 continue;
             }
@@ -1150,7 +1258,7 @@ public function update(Request $request, Asset $asset)
                     $first = (int) $m[1];
                     $tags = array_map(fn (int $n) => AssetTagGenerator::format($code, $n), range($first, $first + $qty - 1));
                     $tags[0] = $tag;
-                    $cursor[$code] = max($cursor[$code] ?? $generator->highest($code), $first + $qty - 1);
+                    $cursor[$code] = max($cursor[$code] ?? $highest($code), $first + $qty - 1);
                 } else {
                     $tags = $code ? array_merge([$tag], $reserve($code, $qty - 1)) : [$tag];
                 }
@@ -1158,6 +1266,7 @@ public function update(Request $request, Asset $asset)
 
             foreach ($tags as $unitTag) {
                 $copy = $row;
+                if (! empty($row['__tagless'])) $copy['tag'] = $unitTag;
                 foreach ($tagKeys as $key) {
                     if (array_key_exists($key, $copy)) $copy[$key] = $unitTag;
                 }

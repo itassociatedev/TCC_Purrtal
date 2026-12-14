@@ -33,6 +33,8 @@ class Asset extends Model
         'asset_status',
         'model_no',
         'serial_no',
+        'sticker_code',
+        't_number',
         'color',
         'remarks',
         'photo_path',

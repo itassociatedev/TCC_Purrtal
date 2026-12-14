@@ -90,7 +90,7 @@ export default function AssetStaffRequests({ conditionOptions = [], canConfirmDi
         <div className="asset-staff-requests space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-gray-600">
-                    Issue reports and return requests sent by employees from My Assets.
+                    Issue reports and return requests sent by employees from My Assets on their Profile.
                 </p>
                 <div className="inline-flex rounded-lg border border-gray-200 p-0.5" role="group" aria-label="Request status">
                     {[['active', 'Open'], ['closed', 'Closed']].map(([value, label]) => (

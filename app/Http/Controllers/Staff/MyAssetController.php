@@ -6,23 +6,18 @@ use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Services\AccountabilityPdfService;
 use App\Support\MyAccountability;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Inertia\Inertia;
 
 /** My Assets: what the logged-in employee holds, from the accountability ledger. */
 class MyAssetController extends Controller
 {
-    public function index()
+    /** My Assets is a section of Profile. Notifications and old links still come here. */
+    public function index(Request $request)
     {
-        $mine = MyAccountability::for(Auth::user());
+        $assetId = (int) $request->query('asset');
 
-        return Inertia::render('Admin/MyAsset', [
-            'myAssets' => $mine->assets,
-            'personalAssets' => $mine->personal(),
-            'sharedAssets' => $mine->shared(),
-            'accountabilitySummary' => $mine->summary(),
-            'issueTypes' => config('asset-accountability.issue_types'),
-        ]);
+        return redirect()->route('profile.edit', $assetId > 0 ? ['asset' => $assetId] : ['assets' => 1]);
     }
 
     /** Everyone can export the assets they are accountable for (personal and shared), whatever the branch. */

@@ -88,17 +88,17 @@ class AssetMyAccountabilityTest extends TestCase
 
     public function test_my_assets_lists_only_own_assets_with_details(): void
     {
-        ['employee' => $employee, 'printer' => $printer] = $this->employeeWithAssets();
+        ['employee' => $employee] = $this->employeeWithAssets();
         $this->give(User::factory()->create(), 'MKT-00099');
 
-        $this->actingAs($employee)->get(route('staff.assets.index', ['asset' => $printer->id]))
+        $this->actingAs($employee)->get(route('profile.edit'))
             ->assertOk()
             ->assertInertia(function ($page) {
                 $props = $page->toArray()['props'];
-                $assets = collect($props['myAssets'])->keyBy('asset_tag');
+                $assets = collect([...$props['accountability']['personal'], ...$props['accountability']['shared']])->keyBy('asset_tag');
                 $this->assertSame(['MKT-00001', 'MKT-00002', 'MKT-00003'], $assets->keys()->sort()->values()->all());
-                $this->assertCount(2, $props['personalAssets']);
-                $this->assertCount(1, $props['sharedAssets']);
+                $this->assertCount(2, $props['accountability']['personal']);
+                $this->assertCount(1, $props['accountability']['shared']);
 
                 $printer = $assets['MKT-00003']['my_accountability'];
                 $this->assertSame('shared', $printer['type']);
@@ -115,13 +115,23 @@ class AssetMyAccountabilityTest extends TestCase
             });
     }
 
+    public function test_the_old_my_assets_address_opens_the_profile_section(): void
+    {
+        $employee = User::factory()->create();
+
+        $this->actingAs($employee)->get(route('staff.assets.index'))->assertRedirect(route('profile.edit', ['assets' => 1]));
+        $this->actingAs($employee)->get(route('staff.assets.index', ['asset' => 12]))->assertRedirect(route('profile.edit', ['asset' => 12]));
+        // The asset module sends people without access there too.
+        $this->actingAs($employee)->get(route('admin.assets.index'))->assertRedirect(route('staff.assets.index'));
+    }
+
     public function test_shared_member_cannot_request_a_return_in_the_props(): void
     {
         ['member' => $member] = $this->employeeWithAssets();
 
-        $this->actingAs($member)->get(route('staff.assets.index'))
+        $this->actingAs($member)->get(route('profile.edit'))
             ->assertInertia(function ($page) {
-                $printer = $page->toArray()['props']['sharedAssets'][0]['my_accountability'];
+                $printer = $page->toArray()['props']['accountability']['shared'][0]['my_accountability'];
                 $this->assertFalse($printer['can_request_return']);
             });
     }
@@ -133,19 +143,19 @@ class AssetMyAccountabilityTest extends TestCase
         $service->assign($laptop, 'personal', [$member->id], $member->id, new AccountabilityContext(null, 'test'));
         $service->assign($laptop, 'personal', [$employee->id], $employee->id, new AccountabilityContext(null, 'test'));
 
-        $this->actingAs($employee)->get(route('staff.assets.index'))
+        $this->actingAs($employee)->get(route('profile.edit'))
             ->assertInertia(function ($page) {
-                $laptop = collect($page->toArray()['props']['myAssets'])->firstWhere('asset_tag', 'MKT-00001')['my_accountability'];
+                $laptop = collect($page->toArray()['props']['accountability']['personal'])->firstWhere('asset_tag', 'MKT-00001')['my_accountability'];
                 $this->assertCount(2, $laptop['history']);
                 $this->assertSame('transferred', $laptop['history'][1]['release_reason']);
             });
     }
 
-    public function test_non_profile_pages_no_longer_receive_the_asset_list(): void
+    public function test_pages_no_longer_receive_the_asset_list(): void
     {
         ['employee' => $employee] = $this->employeeWithAssets();
 
-        $this->actingAs($employee)->get(route('staff.assets.index'))
+        $this->actingAs($employee)->get(route('profile.edit'))
             ->assertInertia(function ($page) {
                 $user = $page->toArray()['props']['auth']['user'];
                 $this->assertArrayNotHasKey('assets', $user);

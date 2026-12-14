@@ -835,12 +835,6 @@ export const getAssetLinks = (auth) => {
         });
     }
 
-    links.push({
-        label: 'My Assets',
-        href: route('staff.assets.index'),
-        active: route().current('staff.assets.index'),
-    });
-
     return links;
 };
 

@@ -97,7 +97,7 @@ class AdminMiddleware
         $importOrReverse = AssetAccess::allows($user, AssetAccess::IMPORT) || AssetAccess::allows($user, AssetAccess::REVERSE_IMPORT);
 
         return match ($routeName) {
-            // The overview sends people without list access to Asset Entry or My Assets.
+            // The overview sends people without list access to Asset Entry or their Profile.
             'admin.assets.index' => true,
             'admin.assets.entry' => AssetAccess::canOpenEntry($user),
             'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),

@@ -1,0 +1,151 @@
+import Modal from '@/Components/Modal';
+import SecondaryButton from '@/Components/SecondaryButton';
+import { ISSUE_TYPE_LABELS } from '@/Components/Assets/StaffAssetActionModal';
+import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+
+const REQUEST_STATUS = {
+    open: ['Open', 'bg-amber-50 text-amber-700 border-amber-200'],
+    in_progress: ['In progress', 'bg-sky-50 text-sky-700 border-sky-200'],
+    resolved: ['Resolved', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+    rejected: ['Rejected', 'bg-gray-100 text-gray-600 border-gray-200'],
+};
+
+const RELEASE_LABELS = { transferred: 'Transferred', returned: 'Returned', unassigned: 'Unassigned', archived: 'Archived', offboarded: 'Offboarded', import_reversed: 'Import reversed', removed_from_group: 'Removed from group' };
+
+const formatDate = (value) => {
+    if (!value) return '-';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+};
+
+const branchName = (branch) => {
+    if (typeof branch !== 'string' || !branch.startsWith('{')) return branch;
+    try { const parsed = JSON.parse(branch); return parsed.name || parsed.code; } catch { return branch; }
+};
+
+/** One asset the employee holds: its details, their accountability and the actions they can take. */
+export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) {
+    const mine = asset?.my_accountability;
+    const details = asset ? [
+        ['Category', asset.category],
+        ['Model No.', asset.model_no],
+        ['Serial No.', asset.serial_no],
+        ['Color', asset.color],
+        ['Branch', branchName(asset.branch)],
+        ['Department', asset.department],
+        ['Area', asset.area],
+        ['Warranty expires', asset.warranty_expiration ? formatDate(asset.warranty_expiration) : null],
+    ] : [];
+
+    return (
+        <Modal show={show} onClose={onClose} maxWidth="2xl">
+            {asset && (
+                <div className="p-6">
+                    <div className="mb-4 flex items-start justify-between gap-4 border-b border-gray-200 pb-4">
+                        <div className="min-w-0">
+                            <h2 className="break-words text-xl font-black text-gray-900">{asset.name}</h2>
+                            <p className="mt-1 font-mono text-sm font-bold text-indigo-600">{asset.asset_tag}</p>
+                        </div>
+                        <span className="shrink-0 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-bold text-gray-700">{asset.condition || 'Unknown'}</span>
+                    </div>
+
+                    <dl className="grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
+                        {details.map(([label, value]) => (
+                            <div key={label} className="flex justify-between gap-4 border-b border-gray-100 pb-2">
+                                <dt className="text-gray-500">{label}</dt>
+                                <dd className="text-right font-bold text-gray-900">{value || '-'}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                    {asset.remarks && <p className="mt-3 whitespace-pre-line break-words text-sm text-gray-700"><span className="text-gray-500">Remarks: </span>{asset.remarks}</p>}
+
+                {mine && (
+                    <div className="my-accountability-panel mt-6 rounded-lg border border-indigo-100 bg-white p-5 space-y-4">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <h4 className="text-[11px] font-black text-indigo-500 uppercase tracking-wider">Your accountability</h4>
+                                <p className="mt-1 text-sm text-gray-800">
+                                    {mine.type === 'shared' ? (mine.is_team_leader ? 'Shared — you are the team leader' : `Shared — leader: ${mine.leader_name || 'none yet'}`) : 'Personal'}
+                                    {' · '}assigned {formatDate(mine.assigned_at)}
+                                </p>
+                                <p className="text-sm text-gray-600">
+                                    {mine.pending
+                                        ? <span className="font-bold text-amber-700">Not acknowledged yet</span>
+                                        : mine.acknowledged_at
+                                            ? `Acknowledged ${mine.acknowledgment_method === 'paper' ? 'on paper' : 'in the app'} on ${formatDate(mine.acknowledged_at)}`
+                                            : 'Existing record'}
+                                </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {mine.pending && (
+                                    <button type="button" onClick={() => onAction('acknowledge')} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-amber-700">Acknowledge</button>
+                                )}
+                                <button type="button" disabled={mine.has_open_issue} title={mine.has_open_issue ? 'You already have an open issue report for this asset.' : undefined} onClick={() => onAction('issue')} className="rounded-md border border-rose-200 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-rose-700 hover:bg-rose-50 disabled:opacity-50">Report an issue</button>
+                                {mine.can_request_return && (
+                                    <button type="button" disabled={mine.has_open_return} title={mine.has_open_return ? 'You already asked to return this asset.' : undefined} onClick={() => onAction('return')} className="rounded-md border border-violet-200 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-violet-700 hover:bg-violet-50 disabled:opacity-50">Request return</button>
+                                )}
+                            </div>
+                        </div>
+
+                        {mine.type === 'shared' && mine.members?.length > 0 && (
+                            <div>
+                                <h5 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-1">Holders</h5>
+                                <ul className="flex flex-wrap gap-2">
+                                    {mine.members.map(member => (
+                                        <li key={member.name + String(member.is_team_leader)} className="rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-700">
+                                            {member.name}{member.is_you ? ' (you)' : ''}{member.is_team_leader ? ' · leader' : ''}
+                                            <span className={`ml-1 font-bold ${member.acknowledged ? 'text-emerald-600' : 'text-amber-600'}`}>{member.acknowledged ? '✓' : '· pending'}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+
+                        {mine.requests?.length > 0 && (
+                            <div>
+                                <h5 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-1">Your requests</h5>
+                                <ul className="space-y-1">
+                                    {mine.requests.map(request => {
+                                        const [label, classes] = REQUEST_STATUS[request.status] || [request.status, REQUEST_STATUS.rejected[1]];
+                                        return (
+                                            <li key={request.id} className="text-xs text-gray-700 flex flex-wrap items-center gap-2">
+                                                <span className={`px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest ${classes}`}>{label}</span>
+                                                <span>{request.kind === 'return' ? 'Return request' : `Issue · ${ISSUE_TYPE_LABELS[request.issue_type] || request.issue_type || 'Other'}`} · {formatDate(request.created_at)}</span>
+                                                {request.resolution_note && <span className="text-gray-500">— {request.resolution_note}</span>}
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </div>
+                        )}
+
+                        {mine.history?.length > 0 && (
+                            <div>
+                                <h5 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-1">My history with this asset</h5>
+                                <ul className="space-y-1 text-xs text-gray-700">
+                                    {mine.history.map(row => (
+                                        <li key={row.id}>
+                                            {formatDate(row.assigned_at)} – {row.released_at ? formatDate(row.released_at) : 'now'}
+                                            {' · '}{row.type}{row.is_team_leader ? ' (leader)' : ''}
+                                            {row.released_at && row.release_reason ? ` · ${RELEASE_LABELS[row.release_reason] || row.release_reason}` : ''}
+                                            {row.condition_on_return ? ` · returned ${row.condition_on_return}` : ''}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                    {assetPhotoUrl(asset) && (
+                        <img src={assetPhotoUrl(asset)} alt={asset.name} onError={(event) => { event.currentTarget.hidden = true; }} className="mt-6 max-h-96 w-full rounded-lg border border-gray-200 bg-gray-50 object-contain" />
+                    )}
+
+                    <div className="mt-6 flex justify-end">
+                        <SecondaryButton type="button" onClick={onClose}>Close</SecondaryButton>
+                    </div>
+                </div>
+            )}
+        </Modal>
+    );
+}

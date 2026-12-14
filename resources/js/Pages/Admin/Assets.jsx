@@ -425,6 +425,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             asset?.name,
             asset?.asset_tag,
             asset?.serial_no,
+            asset?.sticker_code,
+            asset?.t_number,
             asset?.model_no,
             asset?.user?.name || asset?.assigned_personnel,
         ].some(value => getSafeStr(value).includes(searchTerm));
@@ -960,17 +962,14 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             formData.append('file', importFile);
             if (importFallbackBranch) formData.append('fallback_branch', importFallbackBranch);
 
-            const uploadTimeout = setTimeout(() => { setIsUploading(false); }, 10000);
-
             router.post(route('admin.assets.import-workbook'), formData, {
                 forceFormData: true, preserveScroll: true,
                 onSuccess: (page) => {
-                    clearTimeout(uploadTimeout);
                     closeImportModal();
                     setAlertDialog({ isOpen: true, title: 'Import Complete', message: page?.props?.flash?.success || 'Your assets have been successfully imported!', type: 'success' });
                 },
-                onError: (err) => { clearTimeout(uploadTimeout); setImportError(err.file || "Import failed."); setIsUploading(false); },
-                onFinish: () => { clearTimeout(uploadTimeout); setIsUploading(false); }
+                onError: (err) => { setImportError(err.file || "Import failed."); setIsUploading(false); },
+                onFinish: () => setIsUploading(false)
             });
         };
 
@@ -1824,6 +1823,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Category:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.category || 'N/A'}</span></div>
                                 <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Classification:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.classification || 'N/A'}</span></div>
                                 <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Model No:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.model_no || 'N/A'}</span></div>
+                                {(viewingAsset?.sticker_code || viewingAsset?.t_number) && <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Sticker Code / T-Number:</span> <span className="font-black font-mono text-gray-900 text-xs">{[viewingAsset?.sticker_code, viewingAsset?.t_number].filter(Boolean).join(' / ')}</span></div>}
                                 <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Serial No:</span> <span className="font-black font-mono text-gray-900 text-xs">{viewingAsset?.serial_no || 'N/A'}</span></div>
                                 <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Color:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.color || 'N/A'}</span></div>
                                 <div className="pb-1"><span className="text-gray-500 font-bold text-xs">Remarks:</span> <p className="mt-1 whitespace-pre-line break-words font-black text-gray-900 text-xs">{viewingAsset?.remarks || 'None'}</p></div>
