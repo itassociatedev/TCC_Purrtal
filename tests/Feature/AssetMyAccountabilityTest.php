@@ -16,6 +16,13 @@ class AssetMyAccountabilityTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Employee acknowledgment is retired by default; these tests cover the legacy flow behind its switch.
+        config(['asset-accountability.acknowledgment_enabled' => true]);
+    }
+
     private function give(User $user, string $tag): Asset
     {
         $asset = Asset::create(['name' => 'Item '.$tag, 'asset_tag' => $tag, 'condition' => 'Good']);

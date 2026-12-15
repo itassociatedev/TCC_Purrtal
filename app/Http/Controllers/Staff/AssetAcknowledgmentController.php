@@ -22,6 +22,7 @@ class AssetAcknowledgmentController extends Controller
 {
     public function store(Request $request, AssetAssignment $assignment)
     {
+        abort_unless(config('asset-accountability.acknowledgment_enabled', false), 404);
         abort_unless((int) $assignment->user_id === (int) $request->user()->id, 403, 'This assignment is not yours.');
 
         $data = $request->validate([

@@ -43,7 +43,7 @@ const leaderPriority = (user) => {
     return 3;
 };
 
-export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false }) {
+export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -695,12 +695,14 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <option value="">All</option><option value="Valid">Valid Warranty</option><option value="Expired">Expired</option>
                         </select>
                     </div>
+                    {acknowledgmentEnabled && (
                     <div className="w-44">
                         <InputLabel htmlFor="filter-acknowledgment" value="Acknowledgment" className="font-black tracking-tighter text-xs" />
                         <select id="filter-acknowledgment" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterAcknowledgment} onChange={e => { updateActiveFilter('filterAcknowledgment', e.target.value); setCurrentPage(1); }}>
                             <option value="">All</option><option value="pending">Pending acknowledgment</option><option value="acknowledged">Acknowledged</option>
                         </select>
                     </div>
+                    )}
                     {canRecordPaperAcknowledgment && (
                         <div className="w-52">
                             <InputLabel htmlFor="filter-clearance" value="Clearance" className="font-black tracking-tighter text-xs" />
@@ -1331,7 +1333,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                     {canSelectRows && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
+                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
                     )}
@@ -1354,7 +1356,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         {visibleColumns.status && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Status</th>}
                                         {visibleColumns.condition && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Condition</th>}
                                         {visibleColumns.assignedPersonnel && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Assigned Personnel</th>}
-                                        {visibleColumns.acknowledgment && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</th>}
+                                        {acknowledgmentEnabled && visibleColumns.acknowledgment && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</th>}
                                         {visibleColumns.department && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</th>}
                                         {visibleColumns.branch && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</th>}
                                         {visibleColumns.area && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Area</th>}
@@ -1433,7 +1435,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                         <ClearanceBadges asset={asset} />
                                                     </td>
                                                 )}
-                                                {visibleColumns.acknowledgment && (
+                                                {acknowledgmentEnabled && visibleColumns.acknowledgment && (
                                                     <td className="px-4 py-4 whitespace-nowrap">
                                                         <AcknowledgmentBadge status={asset?.acknowledgment_status} />
                                                     </td>
@@ -1880,7 +1882,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             </div>
                         </div>
 
-                        <AssetAccountabilityHistory assetId={viewingAsset?.id} canMarkPaper={canRecordPaperAcknowledgment} />
+                        <AssetAccountabilityHistory assetId={viewingAsset?.id} canMarkPaper={acknowledgmentEnabled && canRecordPaperAcknowledgment} />
 
                         <div className="mt-8 flex justify-end gap-3">
                             {viewingAsset?.image_path && (

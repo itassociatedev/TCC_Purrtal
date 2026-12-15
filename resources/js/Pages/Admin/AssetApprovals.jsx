@@ -231,6 +231,7 @@ function HandoffControl({ type, id, holder, associates }) {
 
 export default function AssetApprovals({
     requests,
+    pendingChangeIds = [],
     myRequests,
     history,
     pendingSubmissions,
@@ -263,6 +264,22 @@ export default function AssetApprovals({
     const requestPage = requestView === 'mine' ? myRequests : requestView === 'history' ? history : requests;
     const visibleRequestRows = requestView === 'mine' ? myRequestRows : requestView === 'history' ? historyRows : requestRows;
     const [notes, setNotes] = useState({});
+    const [selectedIds, setSelectedIds] = useState([]);
+    const queueActive = requestView === 'queue' && canApprove;
+    const pagePendingIds = requestRows.filter(change => change.status === 'pending').map(change => change.id);
+    const allOnPageSelected = pagePendingIds.length > 0 && pagePendingIds.every(id => selectedIds.includes(id));
+    const toggleOne = id => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+    const togglePage = () => setSelectedIds(current => allOnPageSelected
+        ? current.filter(id => !pagePendingIds.includes(id))
+        : [...new Set([...current, ...pagePendingIds])]);
+    const bulkAcknowledge = () => {
+        if (selectedIds.length === 0) return;
+        if (!window.confirm(`Acknowledge and apply ${selectedIds.length} asset request(s)?`)) return;
+        router.post(route('admin.assets.approvals.bulk-approve'), { ids: selectedIds }, {
+            preserveScroll: true,
+            onSuccess: () => setSelectedIds([]),
+        });
+    };
     const delegationForm = useForm({
         associate_id: '',
         starts_at: localDateTime(new Date()),
@@ -422,7 +439,7 @@ export default function AssetApprovals({
                         <p className="mt-1 text-sm text-gray-500">
                             {requestView === 'history'
                                 ? 'Approved and rejected asset changes, including reviewer feedback.'
-                                : 'Changes submitted by IT Associates and Interns remain unapplied until approved.'}
+                                : 'Every asset addition, edit, import, assignment and archive made by IT staff, Inventory or Procurement waits here until the IT Supervisor acknowledges it. The IT Supervisor and EVP apply their own changes directly.'}
                         </p>
                         <div className="mt-4 flex gap-2" role="tablist" aria-label="Asset change request lists">
                             <button
@@ -459,6 +476,26 @@ export default function AssetApprovals({
                             </p>
                         )}
                     </div>
+                    {queueActive && pagePendingIds.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-indigo-50/60 px-5 py-3">
+                            <label className="inline-flex items-center gap-2 text-sm font-bold text-gray-700">
+                                <input type="checkbox" checked={allOnPageSelected} onChange={togglePage} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
+                                Select this page
+                            </label>
+                            {pendingChangeIds.length > pagePendingIds.length && (
+                                <button type="button" onClick={() => setSelectedIds(pendingChangeIds)} className="text-sm font-bold text-indigo-700 underline">
+                                    Select all {pendingChangeIds.length} pending
+                                </button>
+                            )}
+                            {selectedIds.length > 0 && (
+                                <button type="button" onClick={() => setSelectedIds([])} className="text-sm font-semibold text-gray-500 underline">Clear</button>
+                            )}
+                            <span className="text-sm text-gray-600">{selectedIds.length} selected</span>
+                            <PrimaryButton type="button" disabled={selectedIds.length === 0} onClick={bulkAcknowledge} className="ml-auto">
+                                Acknowledge selected ({selectedIds.length})
+                            </PrimaryButton>
+                        </div>
+                    )}
                     <div className="divide-y divide-gray-100">
                         {visibleRequestRows.length === 0 ? (
                             <p className="p-8 text-center text-sm text-gray-500">
@@ -471,7 +508,10 @@ export default function AssetApprovals({
                         ) : visibleRequestRows.map(change => (
                             <article key={change.id} className="space-y-4 p-5">
                                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                                    <div>
+                                    {queueActive && change.status === 'pending' && (
+                                        <input type="checkbox" aria-label={`Select request ${change.id}`} checked={selectedIds.includes(change.id)} onChange={() => toggleOne(change.id)} className="mt-1 h-4 w-4 shrink-0 rounded border-gray-300 text-indigo-600" />
+                                    )}
+                                    <div className="flex-1">
                                         <p className="font-bold text-gray-900">{change.summary}</p>
                                         <p className="mt-1 text-xs text-gray-500">
                                             Submitted by {change.requester?.name || 'Former user'} · {formatDate(change.created_at)}

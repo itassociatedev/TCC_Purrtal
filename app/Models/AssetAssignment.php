@@ -35,6 +35,10 @@ class AssetAssignment extends Model
      */
     public function scopePendingAcknowledgment(Builder $query): Builder
     {
+        if (!config('asset-accountability.acknowledgment_enabled', false)) {
+            return $query->whereRaw('1 = 0');
+        }
+
         $query->whereNull('released_at')->whereNull('acknowledged_at');
         if (!config('asset-accountability.backfill_requires_acknowledgment', true)) {
             $query->where('source', '!=', 'backfill');
@@ -45,7 +49,8 @@ class AssetAssignment extends Model
 
     public function isPendingAcknowledgment(): bool
     {
-        return $this->released_at === null
+        return config('asset-accountability.acknowledgment_enabled', false)
+            && $this->released_at === null
             && $this->acknowledged_at === null
             && ($this->source !== 'backfill' || config('asset-accountability.backfill_requires_acknowledgment', true));
     }

@@ -23,6 +23,13 @@ class AssetAcknowledgmentTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Employee acknowledgment is retired by default; these tests cover the legacy flow behind its switch.
+        config(['asset-accountability.acknowledgment_enabled' => true]);
+    }
+
     private function admin(): User
     {
         return User::factory()->create(['role_id' => Role::create(['name' => 'Admin'])->id, 'position_id' => AssetTestPositions::idFor('Admin')]);

@@ -123,6 +123,7 @@ class AssetApprovalController extends Controller
         if (!$fullQueue) {
             $pendingQuery->whereIn('id', $handedChangeIds ?: [0]);
         }
+        $pendingChangeIds = (clone $pendingQuery)->orderBy('id')->pluck('id')->all();
         $requests = $formatRequestPage($pendingQuery->latest()->paginate(25, ['*'], 'requests_page'));
         $myRequests = $formatRequestPage((clone $requestQuery)
             ->where('requested_by', $user->id)
@@ -189,6 +190,7 @@ class AssetApprovalController extends Controller
 
         return Inertia::render('Admin/AssetApprovals', [
             'requests' => $requests,
+            'pendingChangeIds' => $pendingChangeIds,
             'myRequests' => $myRequests,
             'history' => $history,
             'pendingSubmissions' => $pendingSubmissions,
@@ -267,11 +269,65 @@ class AssetApprovalController extends Controller
         abort_unless(AssetAccess::canDecide($actor, $change), 403, 'Only the IT Supervisor, the EVP, or someone this task was handed to can approve it.');
         abort_if($change->status !== 'pending', 422, 'Only pending asset changes can be approved.');
 
+        $data = $request->validate(['note' => ['nullable', 'string', 'max:1000']]);
+        $error = $this->approveOne($actor, $change, $service, $data['note'] ?? null);
+        if ($error !== null) {
+            return back()->withErrors(['approval' => $error]);
+        }
+
+        return back()->with('success', 'Asset change approved and applied.');
+    }
+
+    /**
+     * Acknowledge many requests at once. Each one is checked and applied on its own, so one that
+     * fails (or that this user may not decide) does not stop the rest.
+     */
+    public function bulkApprove(Request $request, AssetChangeApprovalService $service)
+    {
+        $actor = $request->user();
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:500'],
+            'ids.*' => ['integer'],
+            'note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $approved = 0;
+        $skipped = 0;
+        $failures = [];
+        AssetChangeRequest::whereIn('id', array_unique($data['ids']))->orderBy('id')->get()
+            ->each(function (AssetChangeRequest $change) use ($actor, $service, $data, &$approved, &$skipped, &$failures) {
+                if ($change->status !== 'pending' || !AssetAccess::canDecide($actor, $change)) {
+                    $skipped++;
+
+                    return;
+                }
+                $error = $this->approveOne($actor, $change, $service, $data['note'] ?? null);
+                if ($error === null) {
+                    $approved++;
+                } else {
+                    $failures[] = "#{$change->id} {$change->summary}: {$error}";
+                }
+            });
+
+        if ($approved === 0 && $failures === []) {
+            return back()->withErrors(['approval' => 'Nothing to acknowledge: the selected requests are no longer pending.']);
+        }
+        if ($failures !== []) {
+            $response = back()->withErrors(['approval' => count($failures).' request(s) could not be applied: '.implode(' | ', array_slice($failures, 0, 5))]);
+
+            return $approved > 0 ? $response->with('success', "Acknowledged and applied {$approved} request(s).") : $response;
+        }
+
+        return back()->with('success', "Acknowledged and applied {$approved} request(s)".($skipped ? " ({$skipped} skipped)." : '.'));
+    }
+
+    /** Applies one pending request and marks it approved. Returns null on success, else the reason it failed. */
+    private function approveOne($actor, AssetChangeRequest $change, AssetChangeApprovalService $service, ?string $note): ?string
+    {
         $onBehalfOf = AssetAccess::decidingOnBehalfOf($actor, $change);
 
-        $data = $request->validate(['note' => ['nullable', 'string', 'max:1000']]);
         try {
-            DB::transaction(function () use ($change, $actor, $onBehalfOf, $data, $service) {
+            DB::transaction(function () use ($change, $actor, $onBehalfOf, $note, $service) {
                 $lockedChange = AssetChangeRequest::query()->lockForUpdate()->findOrFail($change->id);
                 abort_if($lockedChange->status !== 'pending', 422, 'Only pending asset changes can be approved.');
 
@@ -281,23 +337,23 @@ class AssetApprovalController extends Controller
                     'reviewed_by' => $actor->id,
                     'approved_for_id' => $onBehalfOf,
                     'reviewed_at' => now(),
-                    'review_note' => $data['note'] ?? null,
+                    'review_note' => $note,
                     'failure_message' => null,
                 ]);
             });
         } catch (ValidationException $exception) {
-            return back()->withErrors(['approval' => implode(' ', collect($exception->errors())->flatten()->all())]);
+            return implode(' ', collect($exception->errors())->flatten()->all());
         } catch (RuntimeException $exception) {
             $change->update(['failure_message' => $exception->getMessage()]);
 
-            return back()->withErrors(['approval' => $exception->getMessage()]);
+            return $exception->getMessage();
         }
 
         $service->cleanupAfterDecision($change->fresh());
         $this->closeHandoffs($change);
         AssetAudit::log('Approve', "Approved asset request #{$change->id} from user #{$change->requested_by}: {$change->summary}".($onBehalfOf ? " (on behalf of user #{$onBehalfOf})" : '').'.');
 
-        return back()->with('success', 'Asset change approved and applied.');
+        return null;
     }
 
     public function reject(Request $request, AssetChangeRequest $change, AssetChangeApprovalService $service)

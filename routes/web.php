@@ -464,6 +464,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/approvals', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'index'])->name('.assets.approvals.index');
     Route::get('/assets/approvals/{change}/files/{file}', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'downloadFile'])->whereNumber('file')->name('.assets.approvals.files.download');
     Route::post('/assets/approvals/{change}/approve', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'approve'])->name('.assets.approvals.approve');
+    Route::post('/assets/approvals/bulk-approve', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'bulkApprove'])->name('.assets.approvals.bulk-approve');
     Route::post('/assets/approvals/{change}/reject', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'reject'])->name('.assets.approvals.reject');
     Route::post('/assets/approvals/delegations', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'storeDelegation'])->name('.assets.approvals.delegations.store');
     Route::delete('/assets/approvals/delegations/{delegation}', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'revokeDelegation'])->name('.assets.approvals.delegations.revoke');

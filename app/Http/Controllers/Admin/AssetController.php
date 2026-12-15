@@ -129,6 +129,7 @@ class AssetController extends Controller
         return Inertia::render('Admin/Assets', [
             'assets' => $assets,
             // Paper acknowledgments: only users who may assign assets directly.
+            'acknowledgmentEnabled' => (bool) config('asset-accountability.acknowledgment_enabled', false),
             'canRecordPaperAcknowledgment' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'users' => $users,

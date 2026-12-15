@@ -5,7 +5,7 @@ namespace App\Notifications;
 use App\Models\AssetAssignment;
 use Illuminate\Notifications\Notification;
 
-/** Tells an employee an asset was assigned to them and asks them to acknowledge it. */
+/** Tells an employee an asset was assigned to them for their records. */
 class AssetAssignedNotification extends Notification
 {
     public function __construct(private AssetAssignment $assignment)
@@ -26,7 +26,7 @@ class AssetAssignedNotification extends Notification
         return [
             'module' => 'assets',
             'message' => "Asset assigned to you: {$this->assignment->asset_tag}",
-            'details' => "Accountability: {$type}. Please review and acknowledge it.",
+            'details' => "Accountability: {$type}. See it under My Assets.",
             'action_url' => route('staff.assets.index', ['asset' => $this->assignment->asset_id], false),
             'assignment_id' => $this->assignment->id,
         ];
