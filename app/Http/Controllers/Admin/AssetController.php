@@ -935,7 +935,7 @@ public function update(Request $request, Asset $asset)
     /**
      * Imports: a row whose personnel matches an employee assigns that employee (personal) through the
      * service, so the pivot row exists. An unmatched name stays as free text with no linked user.
-     * A row with no (or an unmatched) name releases any linked holder the asset had.
+     * An unmatched name releases any linked holder the asset had. The Excel import skips rows without a name.
      */
     private function applyImportedPersonnel(Asset $asset, ?User $user, string $person, ?string $status, AccountabilityContext $ctx): void
     {
@@ -954,23 +954,6 @@ public function update(Request $request, Asset $asset)
             'asset_status' => $status,
         ])->save();
     }
-
-    /** Asset column => the workbook headers that fill it. */
-    private const MASTERLIST_CELLS = [
-        'serial_no' => ['serial no.', 'serial no'],
-        'model_no' => ['model no.', 'model no'],
-        'color' => ['color'],
-        'category' => ['category'],
-        'classification' => ['asset classification', 'classification', 'noncurrent/supplies'],
-        'department' => ['department'],
-        'area' => ['area'],
-        'supplier_name' => ['supplier'],
-        'purchase_date' => ['date', 'purchased date', 'purchase date', 'purchase_date'],
-        'warranty_expiration' => ['warranty expiration', 'warranty exp.', 'warranty exp', 'warranty date'],
-        'condition' => ['condition'],
-        'asset_status' => ['status', 'assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'],
-        'unit_value' => ['unit value', 'value'],
-    ];
 
     /**
      * Counting masterlists have no asset tags, only a Sticker Code (A-1) and a T-Number (T-1). A row whose codes
@@ -1077,10 +1060,9 @@ public function update(Request $request, Asset $asset)
             foreach ($sheetOrder as $sheetIndex) {
                 $sheetRows = $sheets[$sheetIndex];
                 foreach (array_slice($sheetRows, 0, 60, true) as $index => $candidate) {
-                    $candidateHeaders = array_map([self::class, 'normalizeImportHeader'], $candidate);
-                    if (AssetImportHeaderMatcher::isMasterlist($candidateHeaders)) {
+                    if (AssetImportHeaderMatcher::isMasterlist($candidate)) {
                         $rows = $sheetRows;
-                        $headers = $candidateHeaders;
+                        $headers = $candidate;
                         $headerRowIndex = $index;
                         break 2;
                     }
@@ -1096,7 +1078,7 @@ public function update(Request $request, Asset $asset)
             foreach (array_slice($rows, 0, $headerRowIndex) as $metadataRow) {
                 foreach ($metadataRow as $column => $value) {
                     // The masterfile label is "Branch:" (with a colon) followed by the branch name in the next cell.
-                    if (rtrim(self::normalizeImportHeader($value), ' :') === 'branch') {
+                    if (AssetImportHeaderMatcher::normalize($value) === 'branch') {
                         $workbookBranch = trim((string) ($metadataRow[$column + 1] ?? '')) ?: null;
                         break 2;
                     }
@@ -1111,14 +1093,20 @@ public function update(Request $request, Asset $asset)
             $employees = User::query()->get(['id', 'name']);
 
             $importCtx = AccountabilityContext::fromRequest($request, 'import');
-            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, &$created, &$updated, &$unmatchedPersonnelCount) {
-                $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
+            $unreadDates = [];
+            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, &$created, &$updated, &$unmatchedPersonnelCount, &$unreadDates, $headerRowIndex) {
+                // 'row' is the row number in the sheet, for warnings.
+                $assocRows = [];
+                foreach ($rows as $index => $values) {
+                    $assocRows[] = AssetImportHeaderMatcher::row($headers, $values) + ['row' => $headerRowIndex + $index + 2];
+                }
                 // Remarks beside a "Verification Flag" column are the checker's notes about the list, not about the asset.
-                $importRemarks = in_array('remarks', $headers, true) && ! in_array('verification flag', $headers, true);
+                $columns = array_map([AssetImportHeaderMatcher::class, 'normalize'], $headers);
+                $importRemarks = in_array('remarks', $columns, true) && ! in_array('verification flag', $columns, true);
                 $assocRows = $this->matchMasterlistRows($assocRows, $workbookBranch ?: $fallbackBranch);
                 foreach ($this->expandImportRows($assocRows, $workbookBranch ?: $fallbackBranch) as $row) {
-                    $tag = trim((string) ($row['tag'] ?? $row['asset tag'] ?? $row['assettag'] ?? $row['asset_tag'] ?? ''));
-                    $name = trim((string) ($row['name'] ?? $row['asset name'] ?? $row['asst name'] ?? ''));
+                    $tag = trim((string) ($row['tag'] ?? ''));
+                    $name = trim((string) ($row['name'] ?? ''));
                     if ($tag === '' && $name === '') continue;
                     if ($tag === '') {
                         // No tag in the workbook: use the next branch number (GH-00378) when the branch
@@ -1129,56 +1117,65 @@ public function update(Request $request, Asset $asset)
                             : 'AST-' . strtoupper(substr(hash('sha256', $name . microtime(true)), 0, 8));
                     }
 
-                    $prefix = strtolower((string) preg_replace('/-.*/', '', $tag));
-                    $branch = self::branchFromAssetTag($tag, $branchCodes)
-                        ?? trim((string) ($row['branch'] ?? ''))
-                        ?: $workbookBranch
-                        ?: $fallbackBranch;
-                    $person = '';
-                    foreach (['assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'] as $personnelKey) {
-                        $person = trim((string) ($row[$personnelKey] ?? ''));
-                        if ($person !== '') break;
-                    }
+                    $person = trim((string) ($row['assigned personnel'] ?? ''));
                     $user = $person ? ImportedPersonnelMatcher::match($person, $employees) : null;
                     if ($person !== '' && !$user) $unmatchedPersonnelCount++;
                     $asset = Asset::whereRaw('LOWER(asset_tag) = ?', [strtolower($tag)])->first();
                     $isNew = !$asset;
                     $before = $asset?->getAttributes();
                     $asset ??= new Asset();
-                    $values = [
-                        'name' => $name ?: 'Unnamed Asset', 'asset_tag' => $tag,
-                        'serial_no' => $row['serial no.'] ?? $row['serial no'] ?? null,
-                        'model_no' => $row['model no.'] ?? $row['model no'] ?? null,
+
+                    // Only what the sheet actually says: a missing column or blank cell keeps the asset's value.
+                    $rowBranch = trim((string) ($row['branch'] ?? ''));
+                    $tagBranch = self::branchFromAssetTag($tag, $branchCodes);
+                    $branch = null;
+                    if ($isNew || $rowBranch !== '' || ! $asset->branch) {
+                        $branch = $tagBranch ?? ($rowBranch ?: $workbookBranch ?: $fallbackBranch);
+                    }
+                    $dates = [];
+                    foreach (['purchase_date' => 'purchase date', 'warranty_expiration' => 'warranty expiration'] as $column => $field) {
+                        if (($row[$field] ?? null) === null) continue;
+                        $dates[$column] = self::parseImportDate($row[$field]);
+                        if ($dates[$column] === null) {
+                            $unreadDates["{$row['row']}:{$field}"] = "row {$row['row']} {$field} \"{$row[$field]}\"";
+                        }
+                    }
+                    $unitValue = preg_replace('/[^0-9.\-]/', '', (string) ($row['unit value'] ?? ''));
+                    $values = array_filter([
+                        'name' => $name ?: null,
+                        'serial_no' => $row['serial no.'] ?? null,
+                        'model_no' => $row['model no.'] ?? null,
                         'color' => $row['color'] ?? null, 'category' => $row['category'] ?? null,
-                        'classification' => $row['asset classification'] ?? $row['classification'] ?? $row['noncurrent/supplies'] ?? null, 'department' => $row['department'] ?? null,
+                        'classification' => $row['classification'] ?? null, 'department' => $row['department'] ?? null,
                         'branch' => $branch, 'area' => $row['area'] ?? null, 'supplier_name' => $row['supplier'] ?? null,
-                        'purchase_date' => self::parseImportDate($row['date'] ?? $row['purchased date'] ?? $row['purchase date'] ?? $row['purchase_date'] ?? null),
-                        'warranty_expiration' => self::parseImportDate($row['warranty expiration'] ?? $row['warranty exp.'] ?? $row['warranty exp'] ?? $row['warranty date'] ?? null),
-                        'condition' => $row['condition'] ?? 'Good', 'asset_status' => $person ? 'Assigned' : ($row['status'] ?? 'New'),
-                        'qty' => max(1, (int) ($row['qty'] ?? $row['quantity'] ?? 1)),
-                        'unit_value' => (float) preg_replace('/[^0-9.\-]/', '', (string) ($row['unit value'] ?? $row['value'] ?? 0)),
-                    ];
+                        'condition' => $row['condition'] ?? null,
+                        'asset_status' => $person !== '' ? 'Assigned' : ($row['status'] ?? null),
+                        'qty' => isset($row['qty']) ? max(1, (int) $row['qty']) : null,
+                        'unit_value' => preg_match('/\d/', $unitValue) ? (float) $unitValue : null,
+                    ] + $dates, fn ($value) => $value !== null);
+                    if ($isNew) {
+                        $values += ['name' => 'Unnamed Asset', 'condition' => 'Good', 'asset_status' => 'New', 'qty' => 1, 'unit_value' => 0];
+                    }
+
                     foreach (['sticker_code' => 'sticker code', 't_number' => 't-number'] as $column => $header) {
                         $code = trim((string) ($row[$header] ?? ''));
                         if ($code !== '') $values[$column] = $code;
                     }
                     $remarks = $importRemarks ? trim((string) ($row['remarks'] ?? '')) : '';
                     if ($remarks !== '') $values['remarks'] = $remarks;
-                    // Found by its masterlist codes: an empty cell keeps what Purrtal already has.
-                    $matchedByCode = ! empty($row['__matched']);
-                    if ($matchedByCode) {
-                        foreach (self::MASTERLIST_CELLS as $column => $cells) {
-                            $filled = array_filter($cells, fn ($cell) => trim((string) ($row[$cell] ?? '')) !== '');
-                            if (! $filled) unset($values[$column]);
-                        }
-                    }
-                    $keepHolder = $matchedByCode && $person === ''
+                    // Found by its masterlist codes and still held: a Status cell must not override the assignment.
+                    $keepHolder = ! empty($row['__matched']) && $person === ''
                         && (filled($asset->assigned_personnel) || $asset->user_id || $asset->accountableUsers()->exists());
                     if ($keepHolder) unset($values['asset_status']);
-                    $asset->fill($values);
-                    $asset->total_value = $asset->qty * $asset->unit_value;
+
+                    $asset->fill(['asset_tag' => $tag] + $values);
+                    if (isset($values['qty']) || isset($values['unit_value'])) {
+                        $asset->total_value = $asset->qty * $asset->unit_value;
+                    }
                     $asset->save();
-                    if (! $keepHolder) $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
+                    if ($person !== '') {
+                        $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
+                    }
                     $afterHash = hash('sha256', json_encode($asset->fresh()->getAttributes(), JSON_UNESCAPED_UNICODE));
                     $batch->items()->create(['asset_id' => $asset->id, 'created_by_batch' => $isNew, 'before_values' => $before, 'after_hash' => $afterHash]);
                     $isNew ? $created++ : $updated++;
@@ -1188,6 +1185,14 @@ public function update(Request $request, Asset $asset)
             $message = "Import complete: {$created} created, {$updated} updated.";
             if ($unmatchedPersonnelCount > 0) {
                 $message .= " Warning: {$unmatchedPersonnelCount} row(s) had personnel names that could not be matched uniquely; those names were kept as text without an employee assignment.";
+            }
+            if ($unreadDates) {
+                $shown = implode(', ', array_slice($unreadDates, 0, 5));
+                $more = count($unreadDates) > 5 ? ' and ' . (count($unreadDates) - 5) . ' more' : '';
+                $message .= " Warning: " . count($unreadDates) . " date(s) could not be read and were not imported: {$shown}{$more}.";
+            }
+            if ($ignored = AssetImportHeaderMatcher::ignored($headers)) {
+                $message .= ' Ignored columns (not imported): ' . implode(', ', $ignored) . '.';
             }
 
             return back()->with('success', $message);
@@ -1282,14 +1287,6 @@ public function update(Request $request, Asset $asset)
         return $out;
     }
 
-    private static function normalizeImportHeader($header): string
-    {
-        $header = strtolower(trim((string) $header));
-        $header = preg_replace('/[\r\n]+/', ' ', $header);
-        $header = preg_replace('/\s+/', ' ', $header);
-        return trim($header);
-    }
-
     private static function branchFromAssetTag(string $tag, array $branchCodes): ?string
     {
         $knownCodes = implode('|', array_map(
@@ -1326,7 +1323,15 @@ public function update(Request $request, Asset $asset)
     {
         if (!$value) return null;
         if (is_numeric($value)) return date('Y-m-d', (int) (($value - 25569) * 86400));
-        return strtotime((string) $value) ? date('Y-m-d', strtotime((string) $value)) : null;
+        $value = trim((string) $value);
+        // Slash dates are mm/dd/yyyy. An impossible one (25/04/2024, 02/30/2024) is unreadable, not rolled over.
+        if (preg_match('#^(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})\b#', $value, $m)
+            && ! checkdate((int) $m[1], (int) $m[2], strlen($m[3]) === 2 ? 2000 + (int) $m[3] : (int) $m[3])) {
+            return null;
+        }
+        $time = strtotime($value);
+
+        return $time === false ? null : date('Y-m-d', $time);
     }
 
     /** Archives several assets; each one needs its own photo (proof_photos[<asset id>]). */
