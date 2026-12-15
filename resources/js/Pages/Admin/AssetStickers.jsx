@@ -4,6 +4,7 @@ import downloadSound from '@/Assets/sound_garage-cat-meow-7-fx-306186.mp3';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { getAssetLinks } from '@/Config/navigation';
+import PaginationControls from '@/Components/PaginationControls';
 
 export default function AssetStickers({ auth, assets = [] }) {
     const assetLinks = getAssetLinks(auth);
@@ -29,6 +30,11 @@ export default function AssetStickers({ auth, assets = [] }) {
     }, [filteredAssets, currentPage, pageSize]);
     const visibleIds = paginatedAssets.map(asset => asset.id);
     const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedAssets.includes(id));
+    // The header checkbox covers every asset matching the search (all pages), not just this page.
+    const allMatchingIds = useMemo(() => filteredAssets.map(asset => asset.id), [filteredAssets]);
+    const selectedSet = useMemo(() => new Set(selectedAssets), [selectedAssets]);
+    const allMatchingSelected = allMatchingIds.length > 0 && allMatchingIds.every(id => selectedSet.has(id));
+    const someMatchingSelected = !allMatchingSelected && allMatchingIds.some(id => selectedSet.has(id));
 
     const changePage = (page) => {
         setCurrentPage(Math.max(1, Math.min(totalPages, page)));
@@ -44,6 +50,12 @@ export default function AssetStickers({ auth, assets = [] }) {
         setSelectedAssets(previous => allVisibleSelected
             ? previous.filter(id => !visibleIds.includes(id))
             : [...new Set([...previous, ...visibleIds])]);
+    };
+
+    const toggleAllMatching = () => {
+        setSelectedAssets(previous => allMatchingSelected
+            ? previous.filter(id => !allMatchingIds.includes(id))
+            : [...new Set([...previous, ...allMatchingIds])]);
     };
 
     const downloadStickers = () => {
@@ -85,7 +97,7 @@ export default function AssetStickers({ auth, assets = [] }) {
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
                                         <th className="px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200">
-                                            <input type="checkbox" aria-label="Select visible assets" checked={allVisibleSelected} onChange={toggleVisibleAssets} disabled={visibleIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" />
+                                            <input type="checkbox" aria-label="Select all assets" title="Select all assets (every page)" checked={allMatchingSelected} ref={el => { if (el) el.indeterminate = someMatchingSelected; }} onChange={toggleAllMatching} disabled={allMatchingIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" />
                                         </th>
                                         <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
                                         <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag / Number</th>
@@ -109,11 +121,7 @@ export default function AssetStickers({ auth, assets = [] }) {
                         </div>
                         <div className="bg-white px-5 py-3 border-t border-gray-200 flex flex-wrap gap-3 items-center justify-between">
                             <p className="text-sm text-gray-500 font-medium">Showing <span className="font-bold text-gray-900">{filteredAssets.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, filteredAssets.length)}</span> of <span className="font-bold text-gray-900">{filteredAssets.length}</span> filtered result(s). <span className="ml-1">{selectedAssets.length} selected.</span></p>
-                            <div className="flex items-center gap-2">
-                                <button type="button" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Previous</button>
-                                <span className="flex items-center gap-1 text-xs font-bold text-gray-600">Page <input aria-label="Page number" type="number" min="1" max={totalPages} value={currentPage} onChange={event => changePage(Number(event.target.value) || 1)} className="w-16 rounded border-gray-300 px-2 py-1 text-center text-xs" /> of {totalPages}</span>
-                                <button type="button" disabled={currentPage === totalPages} onClick={() => changePage(currentPage + 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Next</button>
-                            </div>
+                            <PaginationControls currentPage={currentPage} totalPages={totalPages} onChange={changePage} />
                         </div>
                         <div className="bg-gray-50 px-5 py-2 text-xs text-gray-500 border-t border-gray-200">Assets with linked images get a QR code that opens the image directly; stickers without an image keep a blank QR box.</div>
                     </div>

@@ -13,6 +13,7 @@ import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountability
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
+import PaginationControls from '@/Components/PaginationControls';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
 import AssetArchiveModal from '@/Pages/Admin/AssetArchiveModal';
 import AssetAccountabilityHistory from '@/Pages/Admin/AssetAccountabilityHistory';
@@ -2220,11 +2221,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     Showing {(savedImportsPage - 1) * 10 + 1}–{Math.min(savedImportsPage * 10, savedImportsTotal)} of {savedImportsTotal} workbook(s)
                                 </p>
                                 {savedImportsLastPage > 1 && (
-                                    <div className="flex items-center gap-2">
-                                        <SecondaryButton type="button" onClick={() => loadSavedImports(savedImportsPage - 1)} disabled={savedImportsLoading || savedImportsPage <= 1}>Previous</SecondaryButton>
-                                        <span className="text-xs font-bold text-gray-600">Page {savedImportsPage} of {savedImportsLastPage}</span>
-                                        <SecondaryButton type="button" onClick={() => loadSavedImports(savedImportsPage + 1)} disabled={savedImportsLoading || savedImportsPage >= savedImportsLastPage}>Next</SecondaryButton>
-                                    </div>
+                                    <PaginationControls currentPage={savedImportsPage} totalPages={savedImportsLastPage} onChange={loadSavedImports} disabled={savedImportsLoading} />
                                 )}
                             </div>
                         </div>

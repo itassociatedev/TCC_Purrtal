@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
-import PageNumberInput from '@/Components/PageNumberInput';
+import PaginationControls from '@/Components/PaginationControls';
 
 const peso = (value) => `₱${Number(value || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -75,8 +75,6 @@ export default function AssetsExportOverviewModal({ show, onClose, assets, onDow
         </div>
     );
 
-    const pagerButton = 'rounded border border-gray-300 px-3 py-1 font-bold disabled:opacity-40';
-
     return (
         <Modal show={show} onClose={onClose} maxWidth="3xl">
             <div className="p-6">
@@ -142,13 +140,7 @@ export default function AssetsExportOverviewModal({ show, onClose, assets, onDow
                         {visible.length === 0 ? 'Showing 0' : `Showing ${start + 1} to ${Math.min(start + pageSize, visible.length)} of ${visible.length}`}
                         {query.trim() && ` (filtered from ${assets.length})`}
                     </span>
-                    <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => setPage(1)} disabled={currentPage === 1} className={pagerButton}>«</button>
-                        <button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1} className={pagerButton}>Prev</button>
-                        <span className="flex items-center gap-1 px-2 font-bold text-gray-700">Page <PageNumberInput value={currentPage} max={totalPages} onChange={setPage} /> of {totalPages}</span>
-                        <button type="button" onClick={() => setPage(currentPage + 1)} disabled={currentPage === totalPages} className={pagerButton}>Next</button>
-                        <button type="button" onClick={() => setPage(totalPages)} disabled={currentPage === totalPages} className={pagerButton}>»</button>
-                    </div>
+                    <PaginationControls currentPage={currentPage} totalPages={totalPages} onChange={setPage} />
                 </div>
 
                 <div className="mt-6 flex justify-end gap-3 border-t border-gray-100 pt-4">

@@ -1,3 +1,4 @@
+import PaginationControls from '@/Components/PaginationControls';
 import { getDashboardLinks } from '@/Config/navigation';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { Head } from '@inertiajs/react';
@@ -159,11 +160,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                             </ul>
 
                             {pageCount > 1 && (
-                                <div className="mt-3 flex items-center justify-between">
-                                    <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)} className="rounded border px-3 py-1 text-xs font-bold disabled:opacity-40">Previous</button>
-                                    <span className="text-xs font-bold text-gray-500">Page {page} of {pageCount}</span>
-                                    <button type="button" disabled={page === pageCount} onClick={() => setPage(page + 1)} className="rounded border px-3 py-1 text-xs font-bold disabled:opacity-40">Next</button>
-                                </div>
+                                <PaginationControls className="mt-3 justify-between" currentPage={page} totalPages={pageCount} onChange={setPage} />
                             )}
 
                             {hasAssets && (

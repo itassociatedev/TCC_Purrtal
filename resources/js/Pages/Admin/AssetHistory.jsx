@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
+import { ServerPagination } from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
 
 const formatDate = value => value ? new Date(value).toLocaleString() : '—';
@@ -16,28 +17,8 @@ const statusClass = status => status === 'pending'
     ? 'bg-amber-100 text-amber-800'
     : status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800';
 
-function Pager({ page, label }) {
-    if (!page?.links || page.links.length <= 3) return null;
-    return (
-        <nav className="flex flex-wrap justify-center gap-1 border-t border-gray-200 p-4" aria-label={label}>
-            {page.links.map((link, index) => {
-                const text = String(link.label).replace('&laquo;', '<').replace('&raquo;', '>');
-                return link.url ? (
-                    <Link
-                        key={`${index}-${link.label}`}
-                        href={link.url}
-                        preserveScroll
-                        preserveState
-                        className={`rounded border px-3 py-1.5 text-sm ${link.active ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
-                    >
-                        {text}
-                    </Link>
-                ) : (
-                    <span key={`${index}-${link.label}`} className="rounded border border-gray-200 px-3 py-1.5 text-sm text-gray-400">{text}</span>
-                );
-            })}
-        </nav>
-    );
+function Pager({ page, label, pageName }) {
+    return <ServerPagination page={page} pageName={pageName} label={label} />;
 }
 
 function Empty({ colSpan, children }) {
@@ -274,9 +255,9 @@ export default function AssetHistory({ added, archived, requests, seesEverything
                             </table>
                         )}
                     </div>
-                    {tab === 'archived' && <Pager page={archived} label="Archived asset pages" />}
-                    {tab === 'added' && <Pager page={added} label="Added asset pages" />}
-                    {tab === 'requests' && <Pager page={requests} label="Request pages" />}
+                    {tab === 'archived' && <Pager page={archived} pageName="archived_page" label="archived asset(s)" />}
+                    {tab === 'added' && <Pager page={added} pageName="added_page" label="added asset(s)" />}
+                    {tab === 'requests' && <Pager page={requests} pageName="requests_page" label="request(s)" />}
                 </section>
             </div>
         </SidebarLayout>

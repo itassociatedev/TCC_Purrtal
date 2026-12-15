@@ -1,3 +1,4 @@
+import { ServerPagination } from '@/Components/PaginationControls';
 import React, { useState } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
@@ -563,27 +564,7 @@ export default function AssetApprovals({
                             </article>
                         ))}
                     </div>
-                    {requestPage?.links?.length > 3 && (
-                        <nav className="flex flex-wrap justify-center gap-1 border-t border-gray-200 p-4" aria-label="Asset approval request pages">
-                            {requestPage.links.map((page, index) => {
-                                const label = String(page.label).replace('&laquo;', '<').replace('&raquo;', '>');
-                                return page.url ? (
-                                    <Link
-                                        key={`${index}-${page.label}`}
-                                        href={page.url}
-                                        preserveScroll
-                                        className={`rounded border px-3 py-1.5 text-sm ${page.active ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
-                                    >
-                                        {label}
-                                    </Link>
-                                ) : (
-                                    <span key={`${index}-${page.label}`} className="rounded border border-gray-200 px-3 py-1.5 text-sm text-gray-400">
-                                        {label}
-                                    </span>
-                                );
-                            })}
-                        </nav>
-                    )}
+                    <ServerPagination page={requestPage} pageName={requestView === 'mine' ? 'my_requests_page' : requestView === 'history' ? 'history_page' : 'requests_page'} label="request(s)" />
                 </section>
                 )}
 
