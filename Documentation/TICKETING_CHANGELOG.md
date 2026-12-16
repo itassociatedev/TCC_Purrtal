@@ -1,5 +1,13 @@
 # Ticketing change history
 
+## 16 December 2026 — Remove legacy SLA pause handling
+
+Removed the legacy Resume Resolution Timer action, paused status/waiting UI, paused snapshot/state fields, pause-reason configuration and CSS. Resolution scoring no longer interprets paused/resumed history events as clock gaps. The service validates supported actions before any side effects; pause and resume requests are rejected through both the controller and service for every access level. The obsolete pause_reason input remains prohibited as an API guard, not an available feature.
+
+Resolution completion, accepted critical workarounds, revision holds/resubmission and reopening retain their existing timing. Frozen completed SLA results and score snapshots are not recalculated. No new migration or further database changes are needed: pause state was stored in JSON, not dedicated schema columns, and no paused local tickets remain. Existing null JSON keys are inert and are no longer created or read.
+
+Updated `TicketSla.php`, `TicketResolutionScore.php`, `TicketController.php`, `Tickets/Index.jsx`, ticketing CSS/config, the support-clock and workflow tests, frontend action tests, optional installed-schema verification scripts, and documentation. Verification: 227 JavaScript tests, 81 backend class tests (648 assertions), 12 ticket workflow/support-clock tests (114 assertions), and the production build passed. Installed-schema scripts received syntax checks but were not run against the application database. No commit or push.
+
 ## 16 December 2026 — Module regression failures resolved
 
 Fixed fresh-database SQLite migration blockers and refreshed ticket workflow fixtures for position-based access, assigned departments, acknowledgement, resolution documentation and reopening reasons. The six HTTP ticket workflow tests now pass. Task reviewer visibility and client/server final-owner permissions were also corrected; no ticket lifecycle or SLA scoring rules changed. See [audit and fixes](MODULE_AUDIT_2026-12-16.md) for exact files, logic and verification. No application database changes or push.
@@ -388,7 +396,7 @@ For future changes, add date, user-visible behavior, source/test paths, schema/d
 
 ### 2026-11-13 - Remove SLA pause permission for all roles
 
-Removed the Pause resolution timer action and pause-reason form from Tickets/Index.jsx. TicketController rejects pause actions and pause_reason payloads; TicketSla::apply independently rejects pause for every role and no longer implements pausing. Existing paused tickets retain Resume resolution timer so their clocks can continue without backdating historical waiting time. Automatic resolution completion and review-hold/revision behavior are unchanged. No ticket data or elapsed time was rewritten. Tests: tests/verify-ticket-no-pause.php covers server rejection for supervisor/member/employee, unchanged state/history and legacy resume. Recent ticket feature changes are committed to taskmodule-ticketing-merge; local launcher/process files are excluded.
+Removed the Pause resolution timer action and pause-reason form from Tickets/Index.jsx. TicketController rejects pause actions and pause_reason payloads; TicketSla::apply independently rejects pause for every role and no longer implements pausing. Historical behavior at this date: existing paused tickets retained Resume resolution timer. This compatibility feature was subsequently removed on 16 December 2026 after the last paused local ticket was deleted. Automatic resolution completion and review-hold/revision behavior are unchanged. No ticket data or elapsed time was rewritten. Tests: tests/verify-ticket-no-pause.php covers server rejection for supervisor/member/employee, unchanged state/history and legacy resume. Recent ticket feature changes are committed to taskmodule-ticketing-merge; local launcher/process files are excluded.
 
 
 ### 2026-11-19 - Matching removal confirmation popups

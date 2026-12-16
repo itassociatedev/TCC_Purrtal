@@ -77,7 +77,7 @@ try {
     };
     $t = $makeTicket();
     $time('2026-10-27 09:00:00');
-    $assert($sla->snapshot($t)['resolution_elapsed'] === 3600 && $sla->snapshot($t)['resolution_target'] === null, 'Not Set accrues support time without a deadline');
+    $assert($sla->snapshot($t)['resolution_elapsed'] === 3600 && $sla->snapshot($t)['resolution_target'] === 207000, 'Low priority accrues support time against its deadline');
     $sla->apply($t, $leader, 'leader', ['priority' => 'critical', 'priority_reason' => 'Essential operations affected']);
     $assert($sla->snapshot($t)['resolution_remaining'] === 10800, 'Initial classification uses receipt time, not classification time');
     $sla->apply($t, $member, 'member', ['action' => 'acknowledge', 'assessment' => 'Printer unavailable', 'next_steps' => 'Check connection']);
@@ -89,31 +89,23 @@ try {
     } catch (Illuminate\Validation\ValidationException $e) {
         $assert(isset($e->errors()['action']), 'New pauses are rejected');
     }
-    // Legacy stored pauses still support resumption; do not create them through the removed action.
-    $legacyPause = $t->sla_state;
-    $legacyPause['elapsed'] = 5400;
-    $legacyPause['running_since'] = null;
-    $legacyPause['paused_at'] = now()->utc()->toIso8601String();
-    $legacyPause['pause_reason'] = 'vendor';
-    $t->sla_state = $legacyPause; $t->save();
     $time('2026-10-27 11:00:00');
-    $assert($sla->snapshot($t)['resolution_elapsed'] === 5400, 'Historical stored pause excludes waiting time');
-    $sla->apply($t, $leader, 'leader', ['priority' => 'medium', 'priority_reason' => 'Review during vendor wait']);
-    $assert($sla->snapshot($t)['resolution_target'] === 124200 && $sla->snapshot($t)['resolution_elapsed'] === 5400 && $sla->snapshot($t)['paused'], 'Paused ticket follows newest priority without resuming or resetting elapsed time');
+    $assert($sla->snapshot($t)['resolution_elapsed'] === 10800, 'Vendor waiting consumes support time');
+    $sla->apply($t, $leader, 'leader', ['priority' => 'medium', 'priority_reason' => 'Review while work continues']);
+    $assert($sla->snapshot($t)['resolution_target'] === 124200 && $sla->snapshot($t)['resolution_elapsed'] === 10800, 'Priority changes preserve the running support clock');
     $sla->apply($t, $leader, 'leader', ['priority' => 'critical', 'priority_reason' => 'Restore Critical classification']);
-    $sla->apply($t, $member, 'member', ['action' => 'resume', 'note' => 'Vendor is available']);
     $time('2026-10-27 11:30:00');
     $sla->apply($t, $leader, 'leader', ['priority' => 'high', 'priority_reason' => 'Workaround available']);
-    $assert($sla->snapshot($t)['resolution_elapsed'] === 7200 && $sla->snapshot($t)['resolution_remaining'] === 21600, 'Priority changes retain elapsed resolution time');
+    $assert($sla->snapshot($t)['resolution_elapsed'] === 12600 && $sla->snapshot($t)['resolution_remaining'] === 16200, 'Priority changes retain elapsed resolution time');
     $assert($sla->snapshot($t)['response_status'] === 'Breached', 'Priority change cannot hide a completed response breach');
     $time('2026-10-27 12:00:00');
     $docs = ['status' => 'resolved', 'findings' => 'Faulty connection', 'troubleshooting_performed' => 'Tested cable',
         'corrective_actions' => 'Replaced cable', 'resolution_details' => 'Printing restored permanently'];
     $sla->apply($t, $member, 'member', $docs);
-    $assert($sla->snapshot($t)['resolution_elapsed'] === 9000 && $t->sla_state['resolved_by'] === $member->id, 'Resolution records support time and actual resolver');
+    $assert($sla->snapshot($t)['resolution_elapsed'] === 14400 && $t->sla_state['resolved_by'] === $member->id, 'Resolution records support time and actual resolver');
     $completedTarget = $t->sla_state['resolution_result']['target'];
     $sla->apply($t, $leader, 'leader', ['priority' => 'low', 'priority_reason' => 'Updated classification after resolution']);
-    $assert($sla->snapshot($t)['resolution_target'] === 207000 && $sla->snapshot($t)['resolution_remaining'] === 198000 && $sla->snapshot($t)['resolution_elapsed'] === 9000, 'Completed resolution display follows newest priority rather than frozen completion target');
+    $assert($sla->snapshot($t)['resolution_target'] === $completedTarget && $sla->snapshot($t)['resolution_remaining'] === $completedTarget - 14400 && $sla->snapshot($t)['resolution_elapsed'] === 14400, 'Completed resolution preserves its target despite later priority changes');
     $assert($t->sla_state['resolution_result']['target'] === $completedTarget, 'Historical completion target is preserved for audit');
     $sla->apply($t, $leader, 'leader', ['priority' => 'high', 'priority_reason' => 'Restore High classification']);
     try {
@@ -125,9 +117,9 @@ try {
     $sla->apply($t, $leader, 'leader', ['status' => 'closed', 'note' => 'Requester verified the printer']);
     $time('2026-10-28 08:00:00');
     $sla->apply($t, $member, 'member', ['status' => 'in_progress', 'note' => 'Issue returned']);
-    $assert($t->closed_at === null && $sla->snapshot($t)['resolution_elapsed'] === 9000, 'Reopening excludes resolved and closed intervals');
+    $assert($t->closed_at === null && $sla->snapshot($t)['resolution_elapsed'] === 14400, 'Reopening excludes resolved and closed intervals');
     $time('2026-10-28 08:30:00');
-    $assert($sla->snapshot($t)['resolution_elapsed'] === 10800 && $t->sla_state['reopen_count'] === 1, 'Original allowance resumes after reopening');
+    $assert($sla->snapshot($t)['resolution_elapsed'] === 16200 && $t->sla_state['reopen_count'] === 1, 'Original allowance resumes after reopening');
 
     $time('2026-10-27 08:00:00');
     $p1 = $makeTicket();

@@ -183,7 +183,7 @@ function TicketSlaSummary({ ticket }) {
             {sla.response_deadline && <small>Due {new Date(sla.response_deadline).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT</small>}</div>
         <div className={`ticket-sla-state ${sla.resolution_status.toLowerCase().replaceAll(' ', '-')}`}><strong>Resolution · {sla.resolution_status}</strong><p>{sla.resolution_complete ? `Completed in ${supportDuration(sla.resolution_elapsed)}` : sla.resolution_remaining == null ? 'Awaiting priority classification' : `${supportDuration(sla.resolution_remaining)}${sla.resolution_remaining >= 0 ? ' support time left' : ''}`}</p>
             {sla.resolution_deadline && <small>Due {new Date(sla.resolution_deadline).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT</small>}
-            {sla.paused && <small>Waiting: {sla.pause_reason?.replaceAll('_', ' ')}</small>}</div>
+        </div>
         {(sla.response_ever_breached || sla.resolution_ever_breached) && <small>A previous SLA breach is recorded in the history.</small>}
     </div>;
 }
@@ -205,8 +205,6 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
             ['update', 'Send Progress Update / Vendor Details'],
             ['delay', 'Document SLA Risk / Delay And Revised Estimate'],
             ...(ticket.sla_state?.workaround_accepted_at ? [['reopen', 'Resume Original Timer After Failed Workaround']] : []),
-            // Existing paused tickets can resume, but no role may create a new pause.
-            ...(ticket.sla?.paused && !ticket.sla?.resolution_complete ? [['resume', 'Resume Resolution Timer']] : []),
             ...(!['resolved', 'Closed'].includes(ticket.status) ? [['restore', 'Restore Service Temporarily'], ...(role === 'leader' && ticket.priority === 'critical' ? [['approve_workaround', 'Accept P1 Workaround And Recovery Plan']] : [])] : []),
         ] : []),
         ...(ticket.status !== 'resolved' ? [['resolve', 'Resolve Ticket']] : [['reopen', 'Reopen For Further Work'], ...(role === 'leader' ? [['close', 'Close Ticket']] : [])]),
@@ -248,7 +246,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
         form.transform(data => {
             const payload = { action: ['resolve', 'close'].includes(data.action) ? 'save' : data.action };
             const fields = {
-                acknowledge: ['assessment', 'next_steps'], resume: ['note'],
+                acknowledge: ['assessment', 'next_steps'],
                 update: ['note', 'vendor', 'vendor_reference', 'vendor_notified_at', 'next_update_at', 'linked_ticket_id'],
                 restore: ['workaround', 'recovery_plan'], approve_workaround: ['workaround', 'recovery_plan'],
                 resolve: ['findings', 'resolution_details'],
@@ -304,7 +302,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
                 </>}
                 {action === 'acknowledge' && <>{field('assessment', 'Initial assessment', true)}{field('next_steps', 'Next steps to communicate to requester', true)}</>}
 
-                {['resume', 'update', 'close', 'reopen', 'reply', 'confirm', 'feedback'].includes(action) && field('note', action === 'feedback' ? 'Feedback comments (optional)' : action === 'close' ? 'Closure reason and requester follow-up' : action === 'reopen' ? 'Reason for reopening' : 'Message / reason / findings / next steps', !['confirm', 'feedback'].includes(action))}
+                {['update', 'close', 'reopen', 'reply', 'confirm', 'feedback'].includes(action) && field('note', action === 'feedback' ? 'Feedback comments (optional)' : action === 'close' ? 'Closure reason and requester follow-up' : action === 'reopen' ? 'Reason for reopening' : 'Message / reason / findings / next steps', !['confirm', 'feedback'].includes(action))}
                 {action === 'send_back' && field('note', 'Explain what the creator needs to revise', true)}
                 {action === 'reject' && field('note', 'Rejection reason (optional)')}
                 {/* One required explanation replaces the overlapping generic message and delay reason. */}

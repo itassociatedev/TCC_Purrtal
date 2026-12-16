@@ -113,3 +113,35 @@ test('ticket views isolate employee data and leader reports', function () {
     $this->actingAs(ticketUser('IT TL'))->get(route('tickets.index', ['view' => 'reports']))->assertOk()
         ->assertInertia(fn ($page) => $page->where('reports.Not started', 2));
 });
+
+// Removed timer actions must fail before state, history or notifications can change.
+test('pause and legacy resume actions are rejected for every ticket access level', function () {
+    Notification::fake();
+    $employee=ticketUser('Employee');
+    $ticket=sampleTicket($employee);
+    $sla=app(\App\Services\TicketSla::class);
+    expect($ticket->sla_state)->not->toHaveKey('paused_at');
+    expect($sla->snapshot($ticket))->not->toHaveKey('paused');
+    expect(config('ticket-sla'))->not->toHaveKey('pause_reasons');
+    foreach (['IT TL'=>'leader','IT Member'=>'member','Employee'=>'employee'] as $position=>$role) {
+        $actor=ticketUser($position);
+        $ticket->assigned_to=$actor->id;
+        $ticket->save();
+        foreach (['pause','resume'] as $action) {
+            $before=$ticket->fresh()->getAttributes();
+            $history=$ticket->activities()->count();
+            try {
+                $sla->apply($ticket,$actor,$role,['action'=>$action,'note'=>'Retired action']);
+                $this->fail('Service accepted a retired timer action.');
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                $this->assertArrayHasKey('action',$error->errors());
+            }
+            $response=$this->actingAs($actor)->patch(route('tickets.update',$ticket),['action'=>$action,'note'=>'Retired action']);
+            if ($role==='employee') $response->assertForbidden();
+            else $response->assertSessionHasErrors('action');
+            $this->assertSame($before,$ticket->fresh()->getAttributes());
+            $this->assertSame($history,$ticket->activities()->count());
+        }
+    }
+    Notification::assertNothingSent();
+});

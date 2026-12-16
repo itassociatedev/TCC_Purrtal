@@ -63,7 +63,6 @@ try {
     const cases = [
         ['save', 'leader', {}, { priority: 'high', priority_reason: 'Service impact increased', assigned_to: 7 }, { action: 'save', priority: 'high', assigned_to: 7 }],
         ['acknowledge', 'member', {}, { assessment: 'Checked service', next_steps: 'Investigate' }, { action: 'acknowledge', assessment: 'Checked service' }],
-        ['resume', 'member', { sla: { enabled: true, paused: true } }, { note: 'Vendor available' }, { action: 'resume', note: 'Vendor available' }],
         ['update', 'member', {}, { note: 'Investigating', vendor: 'Sample vendor' }, { action: 'update', vendor: 'Sample vendor' }],
         ['delay', 'member', {}, { delay_reason: 'Parts', actions_taken: 'Contacted vendor', assistance_required: 'Delivery', next_update_at: '2026-10-28T16:00' }, { action: 'delay', delay_reason: 'Parts' }],
         ['restore', 'member', {}, { workaround: 'Backup service', recovery_plan: 'Repair primary' }, { action: 'restore', workaround: 'Backup service' }],
@@ -83,6 +82,7 @@ try {
         const tree = capture(TicketEditor, { ticket: { ...base, ...ticketOverrides }, role,
             members: [{ id: 3, name: 'Member' }, { id: 7, name: 'Other member' }], actor,
             ticketRoute: () => '/tickets/preview/42?preview_user=1', onClose: () => { closed = true; } });
+        assert.ok(!nodes(tree, node => node.type === 'option').some(node => ['pause', 'resume'].includes(node.props.value)), 'Retired timer actions are not offered');
         if (action === 'delay') {
             const textareas = nodes(tree, node => node.type === 'textarea');
             assert.equal(textareas.length, 3, 'Delay requires one reason plus actions and assistance, without a duplicate message');

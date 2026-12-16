@@ -687,7 +687,7 @@ class TicketController extends Controller
             $request->merge(['linked_ticket_id' => $related->id]);
         }
         $data = $request->validate([
-            'action' => ['sometimes', Rule::in(['save', 'reopen', 'acknowledge', 'resume', 'update', 'delay', 'restore', 'approve_workaround', 'reply', 'confirm', 'feedback', 'dismiss_feedback'])],
+            'action' => ['sometimes', Rule::in(['save', 'reopen', 'acknowledge', 'update', 'delay', 'restore', 'approve_workaround', 'reply', 'confirm', 'feedback', 'dismiss_feedback'])],
             'status' => $requesterAction || !in_array($action, ['save', 'reopen']) ? ['prohibited'] : ['sometimes', 'required', Rule::in(['in_progress', 'resolved', 'closed'])],
             'priority' => !$requesterAction && $role === 'leader' ? ['sometimes', 'required', Rule::in(array_keys(TicketPrioritySettings::targets(true)))] : ['prohibited'],
             'assigned_to' => !$requesterAction && $role === 'leader' ? ['sometimes', 'required', 'integer', Rule::exists('users', 'id')->whereIn('id', TicketAccess::members($preview)->where('status', 'Active')->pluck('id'))] : ['prohibited'],

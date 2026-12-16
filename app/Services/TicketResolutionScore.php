@@ -16,17 +16,17 @@ class TicketResolutionScore
             $clock=new SupportClock($policy);$running=CarbonImmutable::parse($ticket->sla_received_at);$remaining=(int)$target;$stoppedAt=null;
             $cutoff=CarbonImmutable::parse($at ?? now());
             if($cutoff->lt($running))return null;
-            // Reconstruct active support segments so revision holds, legacy pauses and reopen gaps
+            // Reconstruct active support segments so revision holds and reopen gaps
             // do not consume the SLA allowance. After a deadline is crossed, lateness is wall-clock time.
             foreach($ticket->activities()->reorder('created_at')->orderBy('id')->get() as $event){
                 $instant=CarbonImmutable::parse($event->created_at);
                 if($instant->gt($cutoff))break;
                 if($instant->lt(CarbonImmutable::parse($ticket->sla_received_at)))continue;
-                if(in_array($event->type,['paused','revision_requested','rejected','approve_workaround','resolved'],true) && $running){
+                if(in_array($event->type,['revision_requested','rejected','approve_workaround','resolved'],true) && $running){
                     $used=$clock->seconds($running,$instant);
                     if($used>=$remaining)return $clock->deadline($running,$remaining);
                     $remaining-=$used;$running=null;$stoppedAt=$instant;
-                }elseif(in_array($event->type,['resumed','revision_submitted','reopened'],true) && !$running){$running=$instant;}
+                }elseif(in_array($event->type,['revision_submitted','reopened'],true) && !$running){$running=$instant;}
             }
             return $clock->deadline($running ?? $stoppedAt ?? $ticket->sla_received_at,$remaining);
         }catch(\Throwable){return null;}
