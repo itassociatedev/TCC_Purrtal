@@ -108,7 +108,7 @@ class AssetBulkAcknowledgeTest extends TestCase
     {
         $employee = User::factory()->create();
         $asset = Asset::create(['name' => 'Laptop', 'asset_tag' => 'MKT-00001', 'condition' => 'Good']);
-        app(AssetAccountabilityService::class)->assign($asset, 'personal', [$employee->id], $employee->id, new AccountabilityContext(null, 'test'));
+        app(AssetAccountabilityService::class)->assign($asset, 'individual', [$employee->id], $employee->id, new AccountabilityContext(null, 'test'));
         $assignment = AssetAssignment::open()->firstOrFail();
 
         $this->assertFalse($assignment->isPendingAcknowledgment());

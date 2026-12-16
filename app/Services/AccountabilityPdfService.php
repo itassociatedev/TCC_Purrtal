@@ -54,7 +54,7 @@ class AccountabilityPdfService
         $this->startPage();
         $this->employeeInformation($user);
 
-        $this->assetSection('Personal Accountability', $personalAssets);
+        $this->assetSection('Individual Accountability', $personalAssets);
         $this->assetSection('Shared Accountability', $sharedAssets);
 
         // Give the statement and approval signature their own page so they never collide

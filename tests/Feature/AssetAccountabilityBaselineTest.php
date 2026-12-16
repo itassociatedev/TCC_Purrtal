@@ -42,14 +42,14 @@ class AssetAccountabilityBaselineTest extends TestCase
 
         $this->actingAs($admin)->post(route('admin.assets.store'), [
             'name' => 'Laptop', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'New',
-            'accountability_type' => 'personal', 'user_id' => $employee->id,
+            'accountability_type' => 'individual', 'user_id' => $employee->id,
         ])->assertSessionHasNoErrors();
 
         $asset = Asset::where('name', 'Laptop')->firstOrFail();
         $this->assertSame($employee->id, $asset->user_id);
         $this->assertSame('Ana Cruz', $asset->assigned_personnel);
         $this->assertSame('Assigned', $asset->asset_status);
-        $this->assertSame([$employee->id => [false, 'personal']], $this->holders($asset));
+        $this->assertSame([$employee->id => [false, 'individual']], $this->holders($asset));
     }
 
     public function test_store_without_an_employee_keeps_the_form_status(): void
@@ -90,11 +90,11 @@ class AssetAccountabilityBaselineTest extends TestCase
         $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00001', 'branch' => 'Makati']);
 
         $this->actingAs($admin)->post(route('admin.assets.accountability', $asset), [
-            'type' => 'personal', 'user_ids' => [$a->id], 'team_leader_id' => $a->id, 'department' => 'Finance',
+            'type' => 'individual', 'user_ids' => [$a->id], 'team_leader_id' => $a->id, 'department' => 'Finance',
         ])->assertSessionHasNoErrors();
         // Personal holders: only who and the type are pinned. The editor used to set is_team_leader
         // on a personal holder while create did not; the service now always stores false for personal.
-        $this->assertSame([$a->id => 'personal'], $this->holderTypes($asset));
+        $this->assertSame([$a->id => 'individual'], $this->holderTypes($asset));
         $this->assertSame('Finance', $asset->fresh()->department);
         $this->assertSame('Assigned', $asset->fresh()->asset_status);
 
@@ -123,7 +123,7 @@ class AssetAccountabilityBaselineTest extends TestCase
         $assets = collect([1, 2])->map(fn ($i) => Asset::create(['name' => "Chair $i", 'asset_tag' => "MKT-0000$i", 'user_id' => $old->id]));
 
         $this->actingAs($admin)->post(route('admin.assets.bulk-transfer'), [
-            'ids' => $assets->pluck('id')->all(), 'accountability_type' => 'personal',
+            'ids' => $assets->pluck('id')->all(), 'accountability_type' => 'individual',
             'user_id' => $new->id, 'user_ids' => [$new->id], 'team_leader_id' => $new->id,
             'branch' => 'Alabang', 'department' => 'Finance',
         ])->assertSessionHasNoErrors();
@@ -134,7 +134,7 @@ class AssetAccountabilityBaselineTest extends TestCase
             $this->assertSame('New Holder', $fresh->assigned_personnel);
             $this->assertSame('Alabang', $fresh->branch);
             $this->assertSame('Finance', $fresh->department);
-            $this->assertSame([$new->id => 'personal'], $this->holderTypes($asset));
+            $this->assertSame([$new->id => 'individual'], $this->holderTypes($asset));
         }
     }
 
@@ -142,7 +142,7 @@ class AssetAccountabilityBaselineTest extends TestCase
     {
         $holder = User::factory()->create();
         $asset = Asset::create(['name' => 'Monitor', 'asset_tag' => 'MKT-00001', 'user_id' => $holder->id, 'asset_status' => 'Assigned']);
-        $asset->accountableUsers()->sync([$holder->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+        $asset->accountableUsers()->sync([$holder->id => ['is_team_leader' => false, 'accountability_type' => 'individual']]);
 
         $this->actingAs($this->admin())->post(route('admin.assets.unassign'), ['ids' => [$asset->id]])
             ->assertSessionHasNoErrors();
@@ -163,7 +163,7 @@ class AssetAccountabilityBaselineTest extends TestCase
         $service = app(\App\Services\AssetAccountabilityService::class);
         $ctx = new \App\Support\AccountabilityContext(null, 'test');
         $personal = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001']);
-        $service->assign($personal, 'personal', [$employee->id], $employee->id, $ctx);
+        $service->assign($personal, 'individual', [$employee->id], $employee->id, $ctx);
         $shared = Asset::create(['name' => 'Team Printer', 'asset_tag' => 'MKT-00002']);
         $service->assign($shared, 'shared', [$employee->id, $leader->id], $leader->id, $ctx);
 
@@ -171,8 +171,8 @@ class AssetAccountabilityBaselineTest extends TestCase
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->component('Profile/Edit')
-                ->has('accountability.personal', 1)
-                ->where('accountability.personal.0.name', 'My Laptop')
+                ->has('accountability.individual', 1)
+                ->where('accountability.individual.0.name', 'My Laptop')
                 ->has('accountability.shared', 1)
                 ->where('accountability.shared.0.name', 'Team Printer'));
     }
@@ -181,7 +181,7 @@ class AssetAccountabilityBaselineTest extends TestCase
     {
         $employee = User::factory()->create(['name' => 'Ana Cruz']);
         $asset = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001', 'user_id' => $employee->id]);
-        $asset->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+        $asset->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'individual']]);
 
         $response = $this->actingAs($employee)->get(route('staff.assets.accountability-pdf'));
 
@@ -193,7 +193,7 @@ class AssetAccountabilityBaselineTest extends TestCase
     {
         $employee = User::factory()->create();
         $asset = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001', 'user_id' => $employee->id]);
-        $asset->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+        $asset->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'individual']]);
 
         $this->actingAs($employee)->get(route('profile.edit'))->assertOk();
     }

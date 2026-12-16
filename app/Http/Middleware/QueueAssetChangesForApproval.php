@@ -91,7 +91,7 @@ class QueueAssetChangesForApproval
                 'condition' => 'required|string|max:255',
                 'asset_status' => 'required|string|max:255',
             ],
-            'admin.assets.accountability' => ['type' => 'required|in:personal,shared'],
+            'admin.assets.accountability' => ['type' => 'required|in:individual,shared'],
             'admin.assets.bulk-transfer', 'admin.assets.unassign' => ['ids' => 'required|array|min:1'],
             'admin.assets.confirm-return' => ['condition_on_return' => 'required|string|max:100'],
             default => [],

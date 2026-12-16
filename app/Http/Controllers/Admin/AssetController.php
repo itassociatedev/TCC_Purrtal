@@ -380,7 +380,7 @@ class AssetController extends Controller
             'user_id' => 'nullable|exists:users,id',
             'user_ids' => 'nullable|array',
             'user_ids.*' => 'integer|distinct|exists:users,id',
-            'accountability_type' => 'nullable|in:personal,shared',
+            'accountability_type' => 'nullable|in:individual,shared',
             'team_leader_id' => 'nullable|integer|exists:users,id',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120', //泙 Validates image
         ], ['qty.max' => 'You can add at most 50 assets at a time.']);
@@ -390,7 +390,7 @@ class AssetController extends Controller
         // remarks, condition and the photo can differ per unit (submitted as units[i]).
         $count = max(1, (int) ($validated['qty'] ?? 1));
         $units = $validated['units'] ?? [];
-        $type = $validated['accountability_type'] ?? 'personal';
+        $type = $validated['accountability_type'] ?? 'individual';
         $userIds = array_values(array_unique(array_map('intval', $validated['user_ids'] ?? [])));
         $leaderId = null;
         if ($type === 'shared') {
@@ -494,10 +494,10 @@ class AssetController extends Controller
 
     private function syncCreatedAssetAccountability(Asset $asset, array $accountability): void
     {
-        $type = $accountability['type'] ?? 'personal';
+        $type = $accountability['type'] ?? 'individual';
         $ids = array_values(array_unique(array_map('intval', $accountability['user_ids'] ?? [])));
         $leaderId = isset($accountability['team_leader_id']) ? (int) $accountability['team_leader_id'] : null;
-        if ($type === 'personal') {
+        if ($type === 'individual') {
             $ids = array_slice($ids, 0, 1);
             $leaderId = $ids[0] ?? null;
         }
@@ -592,7 +592,7 @@ public function update(Request $request, Asset $asset)
         if ($changesHolder) {
             app(AssetAccountabilityService::class)->assign(
                 $asset,
-                'personal',
+                'individual',
                 $newHolderId ? [$newHolderId] : [],
                 $newHolderId,
                 AccountabilityContext::fromRequest($request, 'edit')
@@ -752,15 +752,15 @@ public function update(Request $request, Asset $asset)
             $userId = $archivedAsset->user_id ? (int) $archivedAsset->user_id : null;
             $exists = $userId && User::whereKey($userId)->exists();
 
-            return ['type' => 'personal', 'ids' => $exists ? [$userId] : [], 'leader' => $exists ? $userId : null];
+            return ['type' => 'individual', 'ids' => $exists ? [$userId] : [], 'leader' => $exists ? $userId : null];
         }
 
-        $type = $rows->contains(fn ($row) => ($row['accountability_type'] ?? null) === 'shared') ? 'shared' : 'personal';
+        $type = $rows->contains(fn ($row) => ($row['accountability_type'] ?? null) === 'shared') ? 'shared' : 'individual';
         $ids = $rows->pluck('user_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $leader = $type === 'shared'
             ? (int) ($rows->first(fn ($row) => !empty($row['is_team_leader']))['user_id'] ?? 0) ?: null
             : ($ids[0] ?? null);
-        if ($type === 'personal') {
+        if ($type === 'individual') {
             $ids = array_slice($ids, 0, 1);
         }
 
@@ -820,7 +820,7 @@ public function update(Request $request, Asset $asset)
             'ids' => 'required|array',
             'ids.*' => 'exists:assets,id',
             'user_id' => 'nullable|exists:users,id',
-            'accountability_type' => 'nullable|in:personal,shared',
+            'accountability_type' => 'nullable|in:individual,shared',
             'user_ids' => 'nullable|array',
             'user_ids.*' => 'integer|exists:users,id',
             'team_leader_id' => 'nullable|integer|exists:users,id',
@@ -830,9 +830,9 @@ public function update(Request $request, Asset $asset)
 
         $ids = array_values(array_unique(array_map('intval', $data['user_ids'] ?? [])));
         if (!$ids && !empty($data['user_id'])) $ids = [(int) $data['user_id']];
-        $type = $data['accountability_type'] ?? 'personal';
-        if ($type === 'personal') $ids = array_slice($ids, 0, 1);
-        $leader = !empty($data['team_leader_id']) ? (int) $data['team_leader_id'] : ($type === 'personal' ? ($ids[0] ?? null) : null);
+        $type = $data['accountability_type'] ?? 'individual';
+        if ($type === 'individual') $ids = array_slice($ids, 0, 1);
+        $leader = !empty($data['team_leader_id']) ? (int) $data['team_leader_id'] : ($type === 'individual' ? ($ids[0] ?? null) : null);
         if ($type === 'shared' && (!$ids || !$leader)) {
             return back()->withErrors(['team_leader_id' => 'Select at least one employee and a team leader for shared accountability.']);
         }
@@ -896,7 +896,7 @@ public function update(Request $request, Asset $asset)
         $user = $request->user();
         $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::ASSIGN) && AssetAccess::canSeeAsset($user, $asset));
         $data = $request->validate([
-            'type' => ['required', 'in:personal,shared'],
+            'type' => ['required', 'in:individual,shared'],
             'user_ids' => ['array'],
             'user_ids.*' => ['integer', 'exists:users,id'],
             'team_leader_id' => ['nullable', 'integer', 'exists:users,id'],
@@ -906,7 +906,7 @@ public function update(Request $request, Asset $asset)
         ]);
 
         $ids = array_values(array_unique(array_map('intval', $data['user_ids'] ?? [])));
-        if ($data['type'] === 'personal') {
+        if ($data['type'] === 'individual') {
             $ids = array_slice($ids, 0, 1);
             $leader = $ids[0] ?? null;
         } else {
@@ -942,7 +942,7 @@ public function update(Request $request, Asset $asset)
     {
         $service = app(AssetAccountabilityService::class);
         if ($user) {
-            $service->assign($asset, 'personal', [$user->id], $user->id, $ctx);
+            $service->assign($asset, 'individual', [$user->id], $user->id, $ctx);
 
             return;
         }
@@ -1719,7 +1719,7 @@ public function update(Request $request, Asset $asset)
                 continue;
             }
             foreach ($people as $person) {
-                $type = $person->pivot?->accountability_type ?? $asset->accountability_type ?? 'personal';
+                $type = $person->pivot?->accountability_type ?? $asset->accountability_type ?? 'individual';
                 $employees[$person->id] ??= ['user' => $person, 'personal' => collect(), 'shared' => collect(), 'lead' => []];
                 $employees[$person->id][$type === 'shared' ? 'shared' : 'personal']->push($asset);
                 if ($person->pivot?->is_team_leader) {
