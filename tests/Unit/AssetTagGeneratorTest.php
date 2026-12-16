@@ -13,7 +13,11 @@ it('maps branch names and codes to tag prefixes', function () {
         ->and(AssetTagGenerator::codeForBranch('{"code":"GH","name":"Greenhills"}'))->toBe('GH')
         ->and(AssetTagGenerator::codeForBranch('Quezon City'))->toBeNull()
         ->and(AssetTagGenerator::codeForBranch(null))->toBeNull()
-        ->and(AssetTagGenerator::codeForBranch(''))->toBeNull();
+        ->and(AssetTagGenerator::codeForBranch(''))->toBeNull()
+        // A sub-location that is not configured falls back to its parent branch.
+        ->and(AssetTagGenerator::codeForBranch('PIF (Makati)'))->toBe('MKT')
+        ->and(AssetTagGenerator::codeForBranch('Back Office (Makati)'))->toBe('MBO')
+        ->and(AssetTagGenerator::codeForBranch('Somewhere (Quezon City)'))->toBeNull();
 });
 
 it('uses the next number after the highest tag for the branch', function () {

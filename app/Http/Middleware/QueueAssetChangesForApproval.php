@@ -55,6 +55,14 @@ class QueueAssetChangesForApproval
             return $next($request);
         }
 
+        // The supervisor handed this staff request to this IT Associate/Intern: they confirm it directly.
+        $staffRequest = $routeName === 'admin.assets.confirm-return' ? $route?->parameter('staffRequest') : null;
+        if ($staffRequest instanceof \App\Models\AssetStaffRequest && AssetAccess::activeHandoff($user, $staffRequest)) {
+            return $next($request);
+        }
+
+        $this->validateBeforeQueue($request, $routeName);
+
         $target = $route?->parameter('asset') ?? $route?->parameter('batch') ?? $route?->parameter('archivedAsset') ?? $route?->parameter('staffRequest');
         $targetId = $target instanceof Model ? (int) $target->getKey() : ($target ? (int) $target : null);
 
@@ -62,6 +70,36 @@ class QueueAssetChangesForApproval
         AssetAudit::log('Request', "Submitted asset request #{$change->id} for approval: {$change->summary}.");
 
         return back()->with('success', 'Your request was sent to the IT Supervisor / EVP for approval. Nothing changes until it is approved.');
+    }
+
+    /**
+     * The required fields the controller will check when the request is approved, checked now, so
+     * an incomplete request is refused at once instead of failing in the approver's queue.
+     */
+    private function validateBeforeQueue(Request $request, string $routeName): void
+    {
+        $rules = match ($routeName) {
+            'admin.assets.store' => [
+                'name' => 'required|string|max:255',
+                'condition' => 'required|string|max:255',
+                'asset_status' => 'required|string|max:255',
+                'qty' => 'nullable|integer|min:1|max:50',
+            ],
+            'admin.assets.update' => [
+                'asset_tag' => 'required|string|max:255',
+                'name' => 'required|string|max:255',
+                'condition' => 'required|string|max:255',
+                'asset_status' => 'required|string|max:255',
+            ],
+            'admin.assets.accountability' => ['type' => 'required|in:personal,shared'],
+            'admin.assets.bulk-transfer', 'admin.assets.unassign' => ['ids' => 'required|array|min:1'],
+            'admin.assets.confirm-return' => ['condition_on_return' => 'required|string|max:100'],
+            default => [],
+        };
+
+        if ($rules !== []) {
+            $request->validate($rules, ['qty.max' => 'You can add at most 50 assets at a time.']);
+        }
     }
 
     private function authorizeScope(Request $request, $user, string $routeName): void

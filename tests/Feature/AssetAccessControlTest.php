@@ -139,6 +139,14 @@ class AssetAccessControlTest extends TestCase
         $this->post(route('admin.assets.archive', $alabangAsset), ['proof_photo' => $this->photo()])->assertForbidden();
         $this->assertSame(1, AssetChangeRequest::where('requested_by', $inventory->id)->count());
 
+        // An incomplete request is refused at once instead of failing later in the approver's queue.
+        $this->post(route('admin.assets.store'), ['name' => 'Missing fields', 'branch' => 'Makati'])
+            ->assertSessionHasErrors(['condition', 'asset_status']);
+        $makatiAsset = $this->asset('MKT-00041', ['branch' => 'Makati']);
+        $this->put(route('admin.assets.update', $makatiAsset), ['name' => 'No tag', 'condition' => 'Good', 'asset_status' => 'In Use'])
+            ->assertSessionHasErrors(['asset_tag']);
+        $this->assertSame(1, AssetChangeRequest::where('requested_by', $inventory->id)->count());
+
         // Inventory cannot assign or import, and cannot approve.
         $change = AssetChangeRequest::firstOrFail();
         $this->post(route('admin.assets.approvals.approve', $change))->assertForbidden();

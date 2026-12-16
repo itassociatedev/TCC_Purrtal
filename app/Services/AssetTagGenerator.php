@@ -58,6 +58,12 @@ class AssetTagGenerator
             }
         }
 
+        // A sub-location not set up in Asset Settings, written "PIF (Makati)": use its parent branch,
+        // so the asset still gets that branch's tags and stays visible to that branch's staff.
+        if (preg_match('/\(([^()]+)\)\s*$/', $branch, $parent) && trim($parent[1]) !== '') {
+            return self::codeForBranch(trim($parent[1]));
+        }
+
         return null;
     }
 

@@ -143,7 +143,9 @@ class AssetStaffRequestTest extends TestCase
         $asset = $this->personal($employee);
         $this->actingAs($employee)->postJson(route('staff.assets.issues.store', $asset), ['issue_type' => 'damaged', 'description' => 'Cracked.'])->assertCreated();
         $request = AssetStaffRequest::firstOrFail();
-        $associate = $this->itUser('IT Associate');
+        $associate = $this->itUser('IT Supervisor');
+        // IT associates/interns cannot handle staff requests; only the supervisor, EVP or a delegate.
+        $this->actingAs($this->itUser('IT Associate'))->patch(route('admin.assets.staff-requests.update', $request), ['status' => 'in_progress'])->assertForbidden();
 
         $this->actingAs($associate)->patch(route('admin.assets.staff-requests.update', $request), ['status' => 'in_progress'])->assertSessionHasNoErrors();
         $this->assertSame('in_progress', $request->fresh()->status);
@@ -273,11 +275,51 @@ class AssetStaffRequestTest extends TestCase
             ->assertInertia(fn ($page) => $page
                 ->where('canHandleStaffRequests', true)
                 ->where('openStaffRequestCount', 1)
-                ->where('initialTab', 'staffRequests')
+                ->where('initialTab', 'changes')
                 ->etc());
 
         $this->actingAs($this->itUser('IT Supervisor'))->get(route('admin.assets.index'))
             ->assertOk()
             ->assertInertia(fn ($page) => $page->missing('canHandleStaffRequests')->etc());
+    }
+
+    public function test_supervisor_hands_a_staff_request_to_an_it_associate_who_handles_only_that_one(): void
+    {
+        $employee = User::factory()->create();
+        $supervisor = $this->itUser('IT Supervisor');
+        $associate = $this->itUser('IT Associate');
+        $handed = $this->returnRequest($employee, $this->personal($employee, 'MKT-00011'));
+        $other = $this->returnRequest($employee, $this->personal($employee, 'MKT-00012'));
+
+        // Without a hand-off the associate cannot open or update staff requests.
+        $this->actingAs($associate)->getJson(route('admin.assets.staff-requests.index'))->assertRedirect(route('dashboard'));
+
+        $this->actingAs($supervisor)->post(route('admin.assets.approvals.handoffs.store'), ['type' => 'staff', 'id' => $handed->id, 'to_user_id' => $associate->id])
+            ->assertSessionHasNoErrors();
+        $this->actingAs($supervisor)->getJson(route('admin.assets.staff-requests.index'))
+            ->assertOk()
+            ->assertJsonPath('requests.0.handoff.to.id', $associate->id);
+
+        // The associate sees and updates only the handed-off request.
+        $this->actingAs($associate)->getJson(route('admin.assets.staff-requests.index'))
+            ->assertOk()
+            ->assertJsonCount(1, 'requests')
+            ->assertJsonPath('requests.0.id', $handed->id)
+            ->assertJsonPath('requests.0.can_confirm_directly', true);
+        $this->actingAs($associate)->patch(route('admin.assets.staff-requests.update', $other), ['status' => 'in_progress'])->assertForbidden();
+        $this->actingAs($associate)->patch(route('admin.assets.staff-requests.update', $handed), ['status' => 'in_progress'])->assertSessionHasNoErrors();
+
+        // Confirming the return is direct (no approval request) and closes the hand-off.
+        $this->actingAs($associate)->post(route('admin.assets.confirm-return', $handed), ['condition_on_return' => 'Good'])->assertSessionHasNoErrors();
+        $this->assertSame('resolved', $handed->fresh()->status);
+        $this->assertSame(0, AssetChangeRequest::count());
+        $this->assertDatabaseHas('asset_approval_handoffs', ['asset_staff_request_id' => $handed->id, 'status' => 'completed']);
+        $this->actingAs($associate)->getJson(route('admin.assets.staff-requests.index'))->assertRedirect(route('dashboard'));
+
+        // Taken back: the associate loses it again.
+        $this->actingAs($supervisor)->post(route('admin.assets.approvals.handoffs.store'), ['type' => 'staff', 'id' => $other->id, 'to_user_id' => $associate->id]);
+        $handoff = \App\Models\AssetApprovalHandoff::where('asset_staff_request_id', $other->id)->firstOrFail();
+        $this->actingAs($supervisor)->post(route('admin.assets.approvals.handoffs.take-back', $handoff))->assertSessionHasNoErrors();
+        $this->actingAs($associate)->patch(route('admin.assets.staff-requests.update', $other), ['status' => 'in_progress'])->assertForbidden();
     }
 }

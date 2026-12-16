@@ -9,6 +9,7 @@ use App\Models\AssetApprovalHandoff;
 use App\Support\AssetAudit;
 use App\Models\AssetChangeRequest;
 use App\Models\AssetPhotoSubmission;
+use App\Models\AssetStaffRequest;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Services\AssetChangeApprovalService;
@@ -214,7 +215,9 @@ class AssetApprovalController extends Controller
             // Staff issue reports and return requests (sent from My Assets) are handled here too.
             'canHandleStaffRequests' => $canHandleStaffRequests = AssetStaffRequestController::canHandle($user),
             'openStaffRequestCount' => $canHandleStaffRequests
-                ? \App\Models\AssetStaffRequest::whereIn('status', AssetStaffRequestController::ACTIVE_STATUSES)->count()
+                ? AssetStaffRequest::whereIn('status', AssetStaffRequestController::ACTIVE_STATUSES)
+                    ->when(!AssetStaffRequestController::handlesAll($user), fn ($query) => $query->whereIn('id', AssetAccess::handedOffStaffRequestIds($user) ?: [0]))
+                    ->count()
                 : 0,
             'canConfirmReturnsDirectly' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
             'conditionOptions' => $canHandleStaffRequests
@@ -222,7 +225,6 @@ class AssetApprovalController extends Controller
                 : [],
             'initialTab' => match ($request->query('tab')) {
                 'photos' => 'photos',
-                'staff-requests' => $canHandleStaffRequests ? 'staffRequests' : 'changes',
                 default => 'changes',
             },
             'initialRequestView' => in_array($request->query('view'), ['mine', 'history'], true)
@@ -404,18 +406,22 @@ class AssetApprovalController extends Controller
         abort_unless(AssetAccess::canManageAssetDelegations($supervisor), 403);
 
         $data = $request->validate([
-            'type' => ['required', 'in:change,photo'],
+            'type' => ['required', 'in:change,photo,staff'],
             'id' => ['required', 'integer'],
             'to_user_id' => ['required', 'integer', 'exists:users,id'],
         ]);
         $delegate = User::with('position')->findOrFail($data['to_user_id']);
         abort_unless(AssetAccess::canReceiveHandoff($delegate), 422, 'Tasks can only be handed to an IT Associate or IT Intern.');
 
-        $task = $data['type'] === 'change'
-            ? AssetChangeRequest::findOrFail($data['id'])
-            : AssetPhotoSubmission::findOrFail($data['id']);
-        abort_if($task->status !== 'pending', 422, 'Only pending tasks can be handed off.');
-        $column = $data['type'] === 'change' ? 'asset_change_request_id' : 'asset_photo_submission_id';
+        [$task, $column, $label] = match ($data['type']) {
+            'change' => [$task = AssetChangeRequest::findOrFail($data['id']), 'asset_change_request_id', "asset request #{$task->id}"],
+            'photo' => [$task = AssetPhotoSubmission::findOrFail($data['id']), 'asset_photo_submission_id', "photo submission #{$task->id}"],
+            'staff' => [$task = AssetStaffRequest::findOrFail($data['id']), 'asset_staff_request_id', "staff request #{$task->id}"],
+        };
+        $open = $data['type'] === 'staff'
+            ? in_array($task->status, AssetStaffRequestController::ACTIVE_STATUSES, true)
+            : $task->status === 'pending';
+        abort_unless($open, 422, $data['type'] === 'staff' ? 'Only open staff requests can be handed off.' : 'Only pending tasks can be handed off.');
 
         DB::transaction(function () use ($column, $task, $supervisor, $delegate) {
             // One holder per task: handing it to someone else takes it back from the previous delegate.
@@ -432,7 +438,6 @@ class AssetApprovalController extends Controller
             ]);
         });
 
-        $label = $data['type'] === 'change' ? "asset request #{$task->id}" : "photo submission #{$task->id}";
         AssetAudit::log('Handoff', "Handed {$label} to {$delegate->name} (user #{$delegate->id}).");
 
         return back()->with('success', "Handed off to {$delegate->name}.");
@@ -444,9 +449,11 @@ class AssetApprovalController extends Controller
         abort_if($handoff->status !== AssetApprovalHandoff::ACTIVE, 422, 'This task is no longer handed off.');
 
         $handoff->update(['status' => AssetApprovalHandoff::TAKEN_BACK, 'taken_back_at' => now()]);
-        $label = $handoff->asset_change_request_id
-            ? "asset request #{$handoff->asset_change_request_id}"
-            : "photo submission #{$handoff->asset_photo_submission_id}";
+        $label = match (true) {
+            (bool) $handoff->asset_change_request_id => "asset request #{$handoff->asset_change_request_id}",
+            (bool) $handoff->asset_photo_submission_id => "photo submission #{$handoff->asset_photo_submission_id}",
+            default => "staff request #{$handoff->asset_staff_request_id}",
+        };
         AssetAudit::log('Take back', "Took back {$label} from user #{$handoff->to_user_id}.");
 
         return back()->with('success', 'Task taken back.');
