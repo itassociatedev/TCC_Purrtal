@@ -473,7 +473,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
 
     const stats = useMemo(() => {
-        let totalItems = 0; let totalValue = 0; let needsMaintenance = 0; let totalCurrentValue = 0; let totalAccumulatedDepreciation = 0;
+        let totalItems = 0; let totalRecords = 0; let totalValue = 0; let needsMaintenance = 0; let totalCurrentValue = 0; let totalAccumulatedDepreciation = 0;
         const branchBreakdown = {};
         const conditionBreakdown = { 'Good': 0, 'Broken': 0, 'For Repair': 0, 'Defective': 0, 'For checking': 0, 'Missing': 0, 'Obsolete': 0 };
         const maintenanceConditions = new Set(conditions.map(getSafeStr).filter(condition => !['good', 'excellent', 'fair'].includes(condition)));
@@ -498,6 +498,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             const depData = getDepreciationData(asset);
             
             totalItems += qty;
+            totalRecords += 1;
             totalValue += val;
             totalCurrentValue += depData.current;
             totalAccumulatedDepreciation += depData.accumulated;
@@ -519,7 +520,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
         const assignedCount = uniquePersonnel.size;
 
-        return { totalItems, totalValue, totalCurrentValue, totalAccumulatedDepreciation, assignedCount, needsMaintenance, branchBreakdown, conditionBreakdown };
+        return { totalItems, totalRecords, totalValue, totalCurrentValue, totalAccumulatedDepreciation, assignedCount, needsMaintenance, branchBreakdown, conditionBreakdown };
     }, [safeAssets, safeBranches, activeFilters, conditions]);
 
     const filteredAssets = useMemo(() => {
@@ -1213,7 +1214,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     <div className="grid gap-6 mb-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg></div>
-                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words">{stats.totalItems}</p></div>
+                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words">{stats.totalRecords}</p>{stats.totalItems !== stats.totalRecords && <p className="text-[11px] font-bold text-gray-500">{stats.totalItems} units (counting quantity)</p>}</div>
                         </div>
                         <div className="bg-white rounded-xl shadow-sm border border-emerald-50 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></div>
@@ -1265,7 +1266,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                             <span className="font-bold text-gray-700 text-sm truncate">{branch}</span>
                                         </div>
                                         <div className="flex justify-between items-end mt-1">
-                                            <div><span className="text-xs text-gray-500">Items: </span><span className="font-bold text-gray-900">{itemData.items}</span></div>
+                                            <div><span className="text-xs text-gray-500">Units: </span><span className="font-bold text-gray-900">{itemData.items}</span></div>
                                             <div className="text-right">
                                                 <span className="block text-[9px] text-gray-400 uppercase font-bold">Orig: ₱{itemData.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</span>
                                                 <span className="font-bold text-emerald-600 text-sm leading-none">₱{itemData.currentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</span>

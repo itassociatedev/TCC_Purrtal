@@ -1,5 +1,5 @@
 import { ServerPagination } from '@/Components/PaginationControls';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -7,7 +7,6 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import PhotoReview from '@/Pages/Assets/PhotoReview';
-import AssetStaffRequests from '@/Pages/Admin/AssetStaffRequests';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 
 const localDateTime = date => {
@@ -198,10 +197,10 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers
  * Per-task handoff (IT Supervisor only): give one pending task to an IT Associate or Intern,
  * see who holds it, and take it back. Date-range delegation above still covers every task.
  */
-function HandoffControl({ type, id, holder, associates }) {
+function HandoffControl({ type, id, holder, associates, onDone }) {
     const [to, setTo] = useState('');
     const [busy, setBusy] = useState(false);
-    const options = { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => setBusy(false) };
+    const options = { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => { setBusy(false); onDone?.(); } };
 
     if (holder) {
         return (
@@ -260,7 +259,7 @@ const requestTypes = {
     'admin.assets.accountability': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.bulk-transfer': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.unassign': ['Unassign', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
-    'admin.assets.confirm-return': ['Return', 'bg-violet-50 text-violet-700 ring-violet-200'],
+    'admin.assets.confirm-return': ['Returned', 'bg-violet-50 text-violet-700 ring-violet-200'],
     'admin.assets.import': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
     'admin.assets.import-workbook': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
     'admin.assets.import-batches.reverse': ['Undo import', 'bg-rose-50 text-rose-700 ring-rose-200'],
@@ -374,6 +373,158 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
     );
 }
 
+const ISSUE_LABELS = { damaged: 'Damaged', needs_repair: 'Needs repair', lost: 'Lost', stolen: 'Stolen', other: 'Other' };
+
+/**
+ * An employee's issue report or return request, shown in the same list as asset changes.
+ * It is handled (in progress / resolved / rejected / return confirmed) rather than approved.
+ */
+function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirmByDefault, canHandOff = false, associates = [], onChanged }) {
+    // A request the supervisor handed to an IT Associate/Intern is confirmed by them directly.
+    const canConfirmDirectly = row.can_confirm_directly ?? canConfirmByDefault;
+    const [open, setOpen] = useState(false);
+    const [action, setAction] = useState(null);
+    const [note, setNote] = useState('');
+    const [condition, setCondition] = useState('');
+    const [errors, setErrors] = useState({});
+    const [busy, setBusy] = useState(false);
+    const isReturn = row.kind === 'return';
+    const active = row.status === 'open' || row.status === 'in_progress';
+    const [typeLabel, typeStyle] = isReturn
+        ? ['Return', 'bg-violet-50 text-violet-700 ring-violet-200']
+        : ['Issue', 'bg-rose-50 text-rose-700 ring-rose-200'];
+    const stop = event => event.stopPropagation();
+
+    const options = {
+        preserveScroll: true,
+        preserveState: true,
+        onStart: () => setBusy(true),
+        onSuccess: () => { setAction(null); setNote(''); onChanged(); },
+        onError: serverErrors => setErrors(serverErrors || {}),
+        onFinish: () => setBusy(false),
+    };
+    const setStatus = (status, resolutionNote = null) => router.patch(route('admin.assets.staff-requests.update', row.id), { status, resolution_note: resolutionNote }, options);
+    const begin = next => {
+        setOpen(true);
+        setAction(next);
+        setNote('');
+        setErrors({});
+        setCondition(row.asset_condition && conditionOptions.includes(row.asset_condition) ? row.asset_condition : '');
+    };
+    const submit = () => {
+        if (action === 'confirm') {
+            router.post(route('admin.assets.confirm-return', row.id), { condition_on_return: condition, resolution_note: note || null }, options);
+        } else {
+            setStatus(action, note || null);
+        }
+    };
+
+    return (
+        <div>
+            <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={() => setOpen(value => !value)}>
+                <span />
+                <Chevron open={open} />
+                <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
+                <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-gray-900">
+                        {row.asset_tag || `Asset #${row.asset_id}`}{row.asset_name ? ` — ${row.asset_name}` : ''}
+                    </span>
+                </span>
+                <span className="truncate text-sm text-gray-600" title={row.employee}>{row.employee || 'Unknown'}</span>
+                <span className="text-sm text-gray-500" title={formatDate(row.created_at)}>{timeAgo(row.created_at)}</span>
+                <span onClick={stop} className="flex items-center justify-end gap-2">
+                    {active ? (
+                        <>
+                            {row.status === 'in_progress' && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-200">In progress</span>}
+                            <button type="button" onClick={() => setOpen(value => !value)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50">Handle</button>
+                        </>
+                    ) : (
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset ${row.status === 'resolved' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-gray-100 text-gray-600 ring-gray-200'}`}>{row.status}</span>
+                    )}
+                </span>
+            </div>
+
+            {open && (
+                <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 pl-[3.75rem]">
+                    <div className="flex flex-wrap items-start gap-4">
+                        {row.photo_url && (
+                            <a href={row.photo_url} target="_blank" rel="noreferrer" title="Open full photo">
+                                <img src={row.photo_url} alt="" className="h-24 w-24 rounded-lg border border-gray-200 object-cover" />
+                            </a>
+                        )}
+                        <div className="min-w-[14rem] flex-1 space-y-1 text-sm text-gray-700">
+                            <p className="font-semibold text-gray-900">
+                                {isReturn ? 'Wants to return this asset' : `Issue reported: ${ISSUE_LABELS[row.issue_type] || row.issue_type || 'Other'}`}
+                            </p>
+                            {row.description && <p className="whitespace-pre-line">{row.description}</p>}
+                            <p className="text-xs text-gray-500">
+                                {row.accountability_type ? `${row.accountability_type} accountability` : ''}
+                                {row.asset_condition ? ` · condition: ${row.asset_condition}` : ''}
+                                {row.asset_branch ? ` · ${row.asset_branch}` : ''}
+                                {!row.asset_exists ? ' · asset no longer exists' : ''}
+                            </p>
+                            {(row.handled_by || row.resolution_note) && (
+                                <p className="text-xs text-gray-500">
+                                    {row.handled_by ? `Handled by ${row.handled_by}` : ''}{row.resolved_at ? ` · ${formatDate(row.resolved_at)}` : ''}{row.resolution_note ? ` — ${row.resolution_note}` : ''}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+
+                    {active && canHandOff && (
+                        <div onClick={stop}>
+                            <HandoffControl type="staff" id={row.id} holder={row.handoff} associates={associates} onDone={onChanged} />
+                        </div>
+                    )}
+
+                    {active && !action && (
+                        <div className="flex flex-wrap gap-2">
+                            {row.status === 'open' && (
+                                <button type="button" disabled={busy} onClick={() => setStatus('in_progress')} className="rounded-md border border-sky-200 bg-white px-3 py-1.5 text-sm font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50">Mark in progress</button>
+                            )}
+                            {isReturn
+                                ? <button type="button" disabled={busy || !row.asset_exists} onClick={() => begin('confirm')} className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">Confirm return</button>
+                                : <button type="button" disabled={busy} onClick={() => begin('resolved')} className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">Resolve</button>}
+                            <button type="button" disabled={busy} onClick={() => begin('rejected')} className="rounded-md border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Reject</button>
+                        </div>
+                    )}
+
+                    {active && action && (
+                        <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-3">
+                            {action === 'confirm' && (
+                                <div>
+                                    <label className="block text-xs font-bold text-gray-700">Condition on return</label>
+                                    <select value={condition} onChange={event => setCondition(event.target.value)} className="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm sm:w-64">
+                                        <option value="">Select condition…</option>
+                                        {conditionOptions.map(option => <option key={option} value={option}>{option}</option>)}
+                                    </select>
+                                    {errors.condition_on_return && <p className="mt-1 text-xs text-red-600">{errors.condition_on_return}</p>}
+                                    <p className="mt-1 text-xs text-gray-500">
+                                        The asset is released from {row.employee || 'the employee'} and moved to In Storage.
+                                        {!canConfirmDirectly && ' Your confirmation goes to the IT Supervisor for approval first.'}
+                                    </p>
+                                </div>
+                            )}
+                            <div>
+                                <label className="block text-xs font-bold text-gray-700">{action === 'rejected' ? 'Reason (shown to the employee)' : 'Note (optional)'}</label>
+                                <textarea rows={2} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} className="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm" />
+                                {errors.resolution_note && <p className="mt-1 text-xs text-red-600">{errors.resolution_note}</p>}
+                                {(errors.request || errors.status) && <p className="mt-1 text-xs text-red-600">{errors.request || errors.status}</p>}
+                            </div>
+                            <div className="flex justify-end gap-2">
+                                <button type="button" onClick={() => setAction(null)} className="text-sm text-gray-500 hover:underline">Cancel</button>
+                                <button type="button" disabled={busy} onClick={submit} className={`rounded-md px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50 ${action === 'rejected' ? 'bg-red-600 hover:bg-red-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}>
+                                    {action === 'confirm' ? (canConfirmDirectly ? 'Confirm return' : 'Submit for approval') : action === 'rejected' ? 'Reject request' : 'Mark resolved'}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 export default function AssetApprovals({
     requests,
     pendingChangeIds = [],
@@ -409,6 +560,25 @@ export default function AssetApprovals({
     const requestPage = requestView === 'mine' ? myRequests : requestView === 'history' ? history : requests;
     const visibleRequestRows = requestView === 'mine' ? myRequestRows : requestView === 'history' ? historyRows : requestRows;
     const [notes, setNotes] = useState({});
+    // Employee issue reports and return requests ride in the same list (open ones under Pending, closed ones under History).
+    const [staffRows, setStaffRows] = useState([]);
+    const [staffKey, setStaffKey] = useState(0);
+    useEffect(() => {
+        if (!canHandleStaffRequests || !['queue', 'history'].includes(requestView)) {
+            setStaffRows([]);
+            return undefined;
+        }
+        let cancelled = false;
+        window.axios
+            .get(route('admin.assets.staff-requests.index'), { params: { scope: requestView === 'history' ? 'closed' : 'active' } })
+            .then(({ data }) => { if (!cancelled) setStaffRows(data.requests || []); })
+            .catch(() => { if (!cancelled) setStaffRows([]); });
+        return () => { cancelled = true; };
+    }, [requestView, staffKey, canHandleStaffRequests]);
+    const staffChanged = () => {
+        setStaffKey(key => key + 1);
+        router.reload({ only: ['requests', 'pendingChangeIds', 'openStaffRequestCount'], preserveScroll: true });
+    };
     const [selectedIds, setSelectedIds] = useState([]);
     const queueActive = requestView === 'queue' && canApprove;
     const pagePendingIds = requestRows.filter(change => change.status === 'pending').map(change => change.id);
@@ -480,18 +650,6 @@ export default function AssetApprovals({
                     >
                         Photo Submissions ({pendingCount})
                     </button>
-                    {canHandleStaffRequests && (
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={tab === 'staffRequests'}
-                            onClick={() => setTab('staffRequests')}
-                            className={`border-b-2 px-4 py-3 text-sm font-bold inline-flex items-center gap-2 ${tab === 'staffRequests' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500'}`}
-                        >
-                            Staff Requests
-                            {openStaffRequestCount > 0 && <span className="min-w-[1.25rem] rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] leading-none text-white">{openStaffRequestCount}</span>}
-                        </button>
-                    )}
                 </div>
 
                 {tab === 'changes' && canManageDelegations && (
@@ -579,7 +737,7 @@ export default function AssetApprovals({
                 <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 pt-4">
                         <div className="flex gap-6" aria-label="Asset change request lists">
-                            {[['queue', `Pending${pendingChangeIds.length ? ` (${pendingChangeIds.length})` : ''}`], ['mine', 'My requests'], ['history', 'History']].map(([key, label]) => (
+                            {[['queue', `Pending${pendingChangeIds.length + openStaffRequestCount ? ` (${pendingChangeIds.length + openStaffRequestCount})` : ''}`], ['mine', 'My requests'], ['history', 'History']].map(([key, label]) => (
                                 <button
                                     key={key}
                                     type="button"
@@ -619,7 +777,7 @@ export default function AssetApprovals({
                             </div>
                         )
                     )}
-                    {!(queueActive && pagePendingIds.length > 0) && visibleRequestRows.length > 0 && (
+                    {!(queueActive && pagePendingIds.length > 0) && (visibleRequestRows.length > 0 || staffRows.length > 0) && (
                         <div className={`${rowGrid} border-b border-gray-200 bg-gray-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500`}>
                             <span />
                             <span />
@@ -632,7 +790,7 @@ export default function AssetApprovals({
                     )}
 
                     <div className="divide-y divide-gray-100">
-                        {visibleRequestRows.length === 0 ? (
+                        {visibleRequestRows.length === 0 && staffRows.length === 0 ? (
                             <p className="p-10 text-center text-sm text-gray-500">
                                 {requestView === 'mine'
                                     ? 'You have not submitted any asset changes.'
@@ -640,7 +798,11 @@ export default function AssetApprovals({
                                         ? 'Nothing approved or rejected yet.'
                                         : 'All caught up. Nothing is waiting for approval.'}
                             </p>
-                        ) : visibleRequestRows.map(change => (
+                        ) : <>
+                        {staffRows.map(row => (
+                            <StaffRequestRow key={`staff-${row.id}`} row={row} conditionOptions={conditionOptions} canConfirmDirectly={canConfirmReturnsDirectly} canHandOff={canHandOff} associates={associates} onChanged={staffChanged} />
+                        ))}
+                        {visibleRequestRows.map(change => (
                             <ChangeRow
                                 key={change.id}
                                 change={change}
@@ -654,6 +816,7 @@ export default function AssetApprovals({
                                 onToggle={() => toggleOne(change.id)}
                             />
                         ))}
+                        </>}
                     </div>
                     </div></div>
                     <ServerPagination page={requestPage} pageName={requestView === 'mine' ? 'my_requests_page' : requestView === 'history' ? 'history_page' : 'requests_page'} label="request(s)" />
@@ -672,12 +835,6 @@ export default function AssetApprovals({
                             ? submission => <HandoffControl type="photo" id={submission.id} holder={photoHandoffs[submission.id]} associates={associates} />
                             : null}
                     />
-                )}
-
-                {tab === 'staffRequests' && canHandleStaffRequests && (
-                    <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-                        <AssetStaffRequests conditionOptions={conditionOptions} canConfirmDirectly={canConfirmReturnsDirectly} />
-                    </section>
                 )}
             </div>
         </SidebarLayout>

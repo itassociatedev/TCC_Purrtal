@@ -14,6 +14,7 @@ class AssetApprovalHandoff extends Model
     protected $fillable = [
         'asset_change_request_id',
         'asset_photo_submission_id',
+        'asset_staff_request_id',
         'from_user_id',
         'to_user_id',
         'status',
@@ -32,6 +33,11 @@ class AssetApprovalHandoff extends Model
     public function photoSubmission()
     {
         return $this->belongsTo(AssetPhotoSubmission::class, 'asset_photo_submission_id');
+    }
+
+    public function staffRequest()
+    {
+        return $this->belongsTo(AssetStaffRequest::class, 'asset_staff_request_id');
     }
 
     public function fromUser()
