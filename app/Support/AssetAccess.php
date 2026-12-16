@@ -8,6 +8,7 @@ use App\Models\AssetApprovalHandoff;
 use App\Models\AssetBranchLocation;
 use App\Models\AssetChangeRequest;
 use App\Models\AssetPhotoSubmission;
+use App\Models\AssetStaffRequest;
 use App\Services\AssetTagGenerator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
@@ -241,14 +242,21 @@ class AssetAccess
             ->first();
     }
 
-    /** The active per-task handoff of this change request or photo submission to this user, if any. */
-    public static function activeHandoff($user, AssetChangeRequest|AssetPhotoSubmission $task): ?AssetApprovalHandoff
+    /** The active per-task handoff of this change request, photo submission or staff request to this user, if any. */
+    public static function activeHandoff($user, AssetChangeRequest|AssetPhotoSubmission|AssetStaffRequest $task): ?AssetApprovalHandoff
     {
         if (!$user?->id || !self::isItStaff($user) || !Schema::hasTable('asset_approval_handoffs')) {
             return null;
         }
 
-        $column = $task instanceof AssetChangeRequest ? 'asset_change_request_id' : 'asset_photo_submission_id';
+        $column = match (true) {
+            $task instanceof AssetChangeRequest => 'asset_change_request_id',
+            $task instanceof AssetPhotoSubmission => 'asset_photo_submission_id',
+            default => 'asset_staff_request_id',
+        };
+        if ($column === 'asset_staff_request_id' && !Schema::hasColumn('asset_approval_handoffs', $column)) {
+            return null;
+        }
 
         return AssetApprovalHandoff::query()
             ->where($column, $task->getKey())
@@ -258,6 +266,7 @@ class AssetAccess
             ->first();
     }
 
+    /** Holds a handed-off approval task (asset change or photo). Staff requests are counted apart. */
     public static function hasActiveHandoffs($user): bool
     {
         return $user?->id
@@ -266,7 +275,26 @@ class AssetAccess
             && AssetApprovalHandoff::query()
                 ->where('to_user_id', $user->id)
                 ->where('status', AssetApprovalHandoff::ACTIVE)
+                ->where(fn ($query) => $query->whereNotNull('asset_change_request_id')->orWhereNotNull('asset_photo_submission_id'))
                 ->exists();
+    }
+
+    /** Ids of the staff requests (issue reports, return requests) handed to this IT Associate/Intern. */
+    public static function handedOffStaffRequestIds($user): array
+    {
+        if (!$user?->id || !self::isItStaff($user)
+            || !Schema::hasTable('asset_approval_handoffs')
+            || !Schema::hasColumn('asset_approval_handoffs', 'asset_staff_request_id')) {
+            return [];
+        }
+
+        return AssetApprovalHandoff::query()
+            ->where('to_user_id', $user->id)
+            ->where('status', AssetApprovalHandoff::ACTIVE)
+            ->whereNotNull('asset_staff_request_id')
+            ->pluck('asset_staff_request_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
     }
 
     /** Can this user approve or reject this particular request or photo? */

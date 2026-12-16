@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
+use App\Models\AssetApprovalHandoff;
 use App\Models\AssetAssignment;
 use App\Models\AssetStaffRequest;
 use App\Models\SystemLog;
@@ -26,10 +27,42 @@ class AssetStaffRequestController extends Controller
 {
     public const ACTIVE_STATUSES = ['open', 'in_progress'];
 
-    public static function canHandle($user): bool
+    /**
+     * Same people who decide approvals: IT Supervisor, EVP, or a supervisor's active delegate. An IT
+     * Associate/Intern the supervisor handed a request to handles that request only. Without a row:
+     * may this user handle any staff request (opens the list).
+     */
+    public static function canHandle($user, ?AssetStaffRequest $row = null): bool
     {
-        // Everyone who may assign assets (EVP/executives, IT Supervisor, IT staff).
-        return AssetAccess::allows($user, AssetAccess::ASSIGN);
+        if (self::handlesAll($user)) {
+            return true;
+        }
+
+        return $row
+            ? AssetAccess::activeHandoff($user, $row) !== null
+            : AssetAccess::handedOffStaffRequestIds($user) !== [];
+    }
+
+    /** Sees and handles every staff request, not only handed-off ones. */
+    public static function handlesAll($user): bool
+    {
+        return AssetAccess::canApprove($user) || AssetAccess::activeAssetDelegation($user) !== null;
+    }
+
+    /** A handed-off request is confirmed as returned directly; the supervisor already chose who handles it. */
+    public static function confirmsReturnDirectly($user, AssetStaffRequest $row): bool
+    {
+        return AssetAccess::canDirectly($user, AssetAccess::ASSIGN) || AssetAccess::activeHandoff($user, $row) !== null;
+    }
+
+    private function closeHandoffs(AssetStaffRequest $row): void
+    {
+        if (\Illuminate\Support\Facades\Schema::hasColumn('asset_approval_handoffs', 'asset_staff_request_id')) {
+            AssetApprovalHandoff::query()
+                ->where('asset_staff_request_id', $row->id)
+                ->where('status', AssetApprovalHandoff::ACTIVE)
+                ->update(['status' => AssetApprovalHandoff::COMPLETED]);
+        }
     }
 
     public function index(Request $request)
@@ -37,7 +70,10 @@ class AssetStaffRequestController extends Controller
         abort_unless(self::canHandle($request->user()), 403);
 
         $scope = $request->query('scope') === 'closed' ? 'closed' : 'active';
+        $user = $request->user();
+        $onlyIds = self::handlesAll($user) ? null : AssetAccess::handedOffStaffRequestIds($user);
         $requests = AssetStaffRequest::with(['user:id,name', 'handledBy:id,name', 'assignment:id,asset_tag,accountability_type,is_team_leader'])
+            ->when($onlyIds !== null, fn ($query) => $query->whereIn('id', $onlyIds ?: [0]))
             ->when($scope === 'active',
                 fn ($query) => $query->whereIn('status', self::ACTIVE_STATUSES)->oldest(),
                 fn ($query) => $query->whereNotIn('status', self::ACTIVE_STATUSES)->latest('resolved_at')->limit(100))
@@ -45,9 +81,20 @@ class AssetStaffRequestController extends Controller
 
         $assets = Asset::whereIn('id', $requests->pluck('asset_id')->unique())->get(['id', 'name', 'asset_tag', 'condition', 'asset_status', 'branch'])->keyBy('id');
 
+        // The supervisor sees who holds each handed-off request and can take it back.
+        $handoffs = AssetAccess::canManageAssetDelegations($user)
+            && \Illuminate\Support\Facades\Schema::hasColumn('asset_approval_handoffs', 'asset_staff_request_id')
+            ? AssetApprovalHandoff::with('toUser:id,name')
+                ->whereIn('asset_staff_request_id', $requests->pluck('id'))
+                ->where('status', AssetApprovalHandoff::ACTIVE)
+                ->get()
+                ->keyBy('asset_staff_request_id')
+            : collect();
+
         return response()->json([
-            'requests' => $requests->map(function (AssetStaffRequest $row) use ($assets) {
+            'requests' => $requests->map(function (AssetStaffRequest $row) use ($assets, $handoffs, $user) {
                 $asset = $assets->get($row->asset_id);
+                $handoff = $handoffs->get($row->id);
 
                 return [
                     'id' => $row->id,
@@ -68,6 +115,8 @@ class AssetStaffRequestController extends Controller
                     'handled_by' => $row->handledBy?->name,
                     'resolution_note' => $row->resolution_note,
                     'resolved_at' => $row->resolved_at?->toIso8601String(),
+                    'handoff' => $handoff ? ['id' => $handoff->id, 'to' => $handoff->toUser?->only(['id', 'name'])] : null,
+                    'can_confirm_directly' => self::confirmsReturnDirectly($user, $row),
                 ];
             })->values(),
         ]);
@@ -76,7 +125,7 @@ class AssetStaffRequestController extends Controller
     /** Issue: in_progress / resolved / rejected. Return: in_progress / rejected (resolving is "Confirm return"). */
     public function update(Request $request, AssetStaffRequest $staffRequest)
     {
-        abort_unless(self::canHandle($request->user()), 403);
+        abort_unless(self::canHandle($request->user(), $staffRequest), 403);
 
         $allowed = $staffRequest->kind === 'return' ? ['in_progress', 'rejected'] : ['in_progress', 'resolved', 'rejected'];
         $data = $request->validate([
@@ -98,6 +147,9 @@ class AssetStaffRequestController extends Controller
                 'resolution_note' => $data['resolution_note'] ?? $row->resolution_note,
                 'resolved_at' => $closing ? now() : null,
             ]);
+            if ($closing) {
+                $this->closeHandoffs($row);
+            }
 
             $this->log($request, $row, match ($data['status']) {
                 'in_progress' => 'marked in progress',
@@ -112,9 +164,10 @@ class AssetStaffRequestController extends Controller
     /** IT received the returned asset: release it with the condition on return and close the request. */
     public function confirmReturn(Request $request, AssetStaffRequest $staffRequest)
     {
-        // IT staff reach this only through an approved request (QueueAssetChangesForApproval).
+        // IT staff reach this through an approved request (QueueAssetChangesForApproval), or
+        // directly when the supervisor handed them this request.
         abort_unless($request->attributes->get('asset_change_approval_bypass')
-            || AssetAccess::canDirectly(Auth::user(), AssetAccess::ASSIGN), 403);
+            || self::confirmsReturnDirectly(Auth::user(), $staffRequest), 403);
 
         $data = $request->validate([
             'condition_on_return' => ['required', 'string', 'max:100'],
@@ -154,6 +207,7 @@ class AssetStaffRequestController extends Controller
                 'resolved_at' => now(),
             ]);
 
+            $this->closeHandoffs($row);
             $this->log($request, $row, "confirmed as returned (condition: {$data['condition_on_return']})");
         });
 

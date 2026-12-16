@@ -116,15 +116,22 @@ final class MyAccountability
         return $this->assets->filter(fn (Asset $asset) => $asset->my_accountability['type'] === 'shared')->values();
     }
 
-    /** @return array{personal:int, shared:int, pending:int, open_requests:int} */
+    /** @return array{personal:int, shared:int, open_requests:int, pending?:int} */
     public function summary(): array
     {
-        return [
+        $summary = [
             'personal' => $this->personal()->count(),
             'shared' => $this->shared()->count(),
-            'pending' => $this->assets->filter(fn (Asset $asset) => $asset->my_accountability['pending'])->count(),
-            'open_requests' => AssetStaffRequest::where('user_id', $this->user->id)->whereIn('status', ['open', 'in_progress'])->count(),
         ];
+
+        // Only the retired acknowledgment flow counts assets waiting for acknowledgment.
+        if (config('asset-accountability.acknowledgment_enabled')) {
+            $summary['pending'] = $this->assets->filter(fn (Asset $asset) => $asset->my_accountability['pending'])->count();
+        }
+
+        $summary['open_requests'] = AssetStaffRequest::where('user_id', $this->user->id)->whereIn('status', ['open', 'in_progress'])->count();
+
+        return $summary;
     }
 
     /** The My Assets section of Profile: the list, plus what its details dialog shows. */

@@ -477,7 +477,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
 
     const stats = useMemo(() => {
-        let totalItems = 0; let totalValue = 0; let needsMaintenance = 0; let totalCurrentValue = 0; let totalAccumulatedDepreciation = 0;
+        let totalItems = 0; let totalRecords = 0; let totalValue = 0; let needsMaintenance = 0; let totalCurrentValue = 0; let totalAccumulatedDepreciation = 0;
         const branchBreakdown = {};
         const conditionBreakdown = { 'Good': 0, 'Broken': 0, 'For Repair': 0, 'Defective': 0, 'For checking': 0, 'Missing': 0, 'Obsolete': 0 };
         const maintenanceConditions = new Set(conditions.map(getSafeStr).filter(condition => !['good', 'excellent', 'fair'].includes(condition)));
@@ -502,6 +502,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             const depData = getDepreciationData(asset);
             
             totalItems += qty;
+            totalRecords += 1;
             totalValue += val;
             totalCurrentValue += depData.current;
             totalAccumulatedDepreciation += depData.accumulated;
@@ -523,7 +524,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
         const assignedCount = uniquePersonnel.size;
 
-        return { totalItems, totalValue, totalCurrentValue, totalAccumulatedDepreciation, assignedCount, needsMaintenance, branchBreakdown, conditionBreakdown };
+        return { totalItems, totalRecords, totalValue, totalCurrentValue, totalAccumulatedDepreciation, assignedCount, needsMaintenance, branchBreakdown, conditionBreakdown };
     }, [safeAssets, safeBranches, activeFilters, conditions]);
 
     const filteredAssets = useMemo(() => {
@@ -1218,7 +1219,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     <div className="grid gap-6 mb-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg></div>
-                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words">{stats.totalItems}</p></div>
+                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words">{stats.totalRecords}</p>{stats.totalItems !== stats.totalRecords && <p className="text-[11px] font-bold text-gray-500">{stats.totalItems} units (counting quantity)</p>}</div>
                         </div>
                         <div className="bg-white rounded-xl shadow-sm border border-emerald-50 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></div>
@@ -1270,7 +1271,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                             <span className="font-bold text-gray-700 text-sm truncate">{branch}</span>
                                         </div>
                                         <div className="flex justify-between items-end mt-1">
-                                            <div><span className="text-xs text-gray-500">Items: </span><span className="font-bold text-gray-900">{itemData.items}</span></div>
+                                            <div><span className="text-xs text-gray-500">Units: </span><span className="font-bold text-gray-900">{itemData.items}</span></div>
                                             <div className="text-right">
                                                 <span className="block text-[9px] text-gray-400 uppercase font-bold">Orig: ₱{itemData.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</span>
                                                 <span className="font-bold text-emerald-600 text-sm leading-none">₱{itemData.currentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</span>
@@ -1350,9 +1351,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
                                         {canSelectRows && (
-                                            <th className="px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={paginatedAssets.length > 0 && paginatedAssets.every(asset => selectedAssets.includes(asset.id))} onChange={(e) => e.target.checked ? handleSelectVisible() : paginatedAssets.forEach(asset => setSelectedAssets(prev => prev.filter(id => id !== asset.id)))} /></th>
+                                            <th className="sticky left-0 z-10 bg-gray-100 px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-200"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={paginatedAssets.length > 0 && paginatedAssets.every(asset => selectedAssets.includes(asset.id))} onChange={(e) => e.target.checked ? handleSelectVisible() : paginatedAssets.forEach(asset => setSelectedAssets(prev => prev.filter(id => id !== asset.id)))} /></th>
                                         )}
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
+                                        <th className={`sticky z-10 bg-gray-100 ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4 border-r border-gray-200`}>Asset Name</th>
                                         {visibleColumns.assetTag && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag</th>}
                                         {visibleColumns.photo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Photo</th>}
                                         {visibleColumns.serialNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Serial No.</th>}
@@ -1378,7 +1379,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         {visibleColumns.currentValue && <th className="px-4 py-4 text-right text-xs font-black text-emerald-600 uppercase tracking-tighter whitespace-nowrap bg-emerald-50 pr-4">Current Book Value</th>}
 
                                         {canManageAssets && (
-                                            <th className="px-6 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap bg-gray-50 border-l border-gray-200">Actions</th>
+                                            <th className="sticky right-0 z-10 px-6 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap bg-gray-100 border-l border-gray-200">Actions</th>
                                         )}
                                     </tr>
                                 </thead>
@@ -1396,15 +1397,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                             const depData = getDepreciationData(asset);
                                             const isExpired = isWarrantyExpired(asset?.warranty_expiration);
                                             const isSelected = selectedAssets.includes(asset.id);
+                                            // Pinned cells are opaque so scrolling columns slide underneath them.
+                                            const pinBg = isSelected ? 'bg-indigo-50' : 'bg-white group-hover:bg-indigo-50';
 
                                             return (
-                                            <tr key={asset?.id || index} className={`hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${isSelected ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
+                                            <tr key={asset?.id || index} className={`group hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${isSelected ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
                                                 
                                                 {canSelectRows && (
-                                                    <td className="px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
+                                                    <td className={`sticky left-0 z-[5] ${pinBg} px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-100`}><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
                                                 )}
 
-                                                <td className="px-4 py-4 whitespace-nowrap pl-4"><button type="button" onClick={() => openViewModal(asset)} className="font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button></td>
+                                                <td className={`sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 whitespace-nowrap pl-4 border-r border-gray-100`}><button type="button" onClick={() => openViewModal(asset)} className="font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button></td>
                                                 {visibleColumns.assetTag && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.asset_tag}</td>}
                                                 {visibleColumns.photo && <td className="px-4 py-4 whitespace-nowrap">{String(asset?.image_path || '').trim() ? <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-emerald-50 text-emerald-700 border-emerald-200">With photo</span> : <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-gray-50 text-gray-500 border-gray-200">No photo</span>}</td>}
                                                 {visibleColumns.serialNo && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.serial_no || '-'}</td>}
@@ -1500,7 +1503,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                 )}
                                                 
                                                 {canManageAssets && (
-                                                    <td className="px-6 py-4 whitespace-nowrap text-right font-medium">
+                                                    <td className={`sticky right-0 z-[5] ${pinBg} px-6 py-4 whitespace-nowrap text-right font-medium border-l border-gray-100`}>
                                                         <div className="flex justify-end items-center gap-3">
                                                             {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
                                                             {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
