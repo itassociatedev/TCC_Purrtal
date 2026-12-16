@@ -8,6 +8,7 @@ import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import { getAssetLinks } from '@/Config/navigation'; 
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+import PaginationControls from '@/Components/PaginationControls';
 
 const getArray = (val) => {
     if (Array.isArray(val)) return val;
@@ -340,6 +341,15 @@ export default function AssetMasterlist({ auth, assets }) {
         return processed;
     }, [filteredAssets, selectedAssets, showOnlySelected]);
 
+    // Same paging as the Asset List: 10 rows per page, and while searching or filtering the page grows to fit every match.
+    const [currentPage, setCurrentPage] = useState(1);
+    const isFiltering = Boolean(search || filterCategory || filterDept || filterBranch || filterCondition || filterWarranty || filterPersonnel || dateRangeType !== 'All Time' || showOnlySelected);
+    const pageSize = isFiltering ? Math.max(10, displayedAssets.length) : 10;
+    const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
+    const paginatedAssets = useMemo(() => displayedAssets.slice((currentPage - 1) * pageSize, currentPage * pageSize), [displayedAssets, currentPage, pageSize]);
+    useEffect(() => { setCurrentPage(1); }, [search, filterCategory, filterDept, filterBranch, filterCondition, filterWarranty, filterPersonnel, dateRangeType, showOnlySelected]);
+    useEffect(() => { if (currentPage > totalPages) setCurrentPage(totalPages); }, [currentPage, totalPages]);
+
     const handleToggleSelectAll = () => {
         if (selectedAssets.length > 0) {
             setSelectedAssets([]);
@@ -620,7 +630,7 @@ export default function AssetMasterlist({ auth, assets }) {
                                             </td>
                                         </tr>
                                     ) : (
-                                        displayedAssets.map((asset, index) => {
+                                        paginatedAssets.map((asset, index) => {
                                             const isExpired = isWarrantyExpired(asset?.warranty_expiration);
                                             const isSelected = selectedAssets.includes(asset.id);
                                             const depData = getDepreciationData(asset);
@@ -685,11 +695,9 @@ export default function AssetMasterlist({ auth, assets }) {
                                 </tbody>
                             </table>
                         </div>
-                        {/* 🟢 SCROLL FOOTER */}
-                        <div className="bg-white px-5 py-3 border-t border-gray-200 flex items-center justify-between">
-                            <p className="text-sm text-gray-500 font-medium">
-                                Showing all <span className="font-bold text-gray-900">{displayedAssets.length}</span> results. <span className="text-gray-400 text-xs ml-2">(Scroll vertically to view)</span>
-                            </p>
+                        <div className="bg-white px-5 py-3 border-t border-gray-200 flex flex-wrap gap-3 items-center justify-between">
+                            <p className="text-sm text-gray-500 font-medium">Showing <span className="font-bold text-gray-900">{displayedAssets.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, displayedAssets.length)}</span> of <span className="font-bold text-gray-900">{displayedAssets.length}</span> filtered result(s). <span className="ml-1">{selectedAssets.length} selected.</span></p>
+                            <PaginationControls currentPage={currentPage} totalPages={totalPages} onChange={page => setCurrentPage(Math.max(1, Math.min(totalPages, page)))} />
                         </div>
                     </div>
                     

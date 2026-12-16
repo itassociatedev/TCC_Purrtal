@@ -5,9 +5,10 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import AssetRegisterForm from '@/Pages/Admin/AssetRegisterForm';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
+import PaginationControls from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
 
-export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], rejectedPhotoSubmissions = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
+export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
     // Tier flags from App\Support\AssetAccess; the server checks every action again.
@@ -23,6 +24,11 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
     const canEnter = canEnterAssets || !!access.canOpenEntry;
     const canPhoto = canSubmitPhotos || !!access.canSubmitPhotos;
 
+    // Tabs: Register New Asset and Submit Photo. Both stay mounted so a half-filled form survives a tab switch.
+    const [activeTab, setActiveTab] = useState(canAdd ? 'register' : 'photo');
+    const tabs = [canAdd && { key: 'register', label: 'Register New Asset' }, canPhoto && { key: 'photo', label: 'Submit Photo' }].filter(Boolean);
+    const currentTab = tabs.some(tab => tab.key === activeTab) ? activeTab : (tabs[0]?.key || 'register');
+
     // Form for photo submission
     const [search, setSearch] = useState('');
     const [photoBranch, setPhotoBranch] = useState('');
@@ -36,6 +42,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
         const requestedAsset = assets.find(asset => String(asset.id) === String(requestedAssetId));
         if (!requestedAsset) return;
 
+        setActiveTab('photo');
         setPhotoBranch(requestedAsset.branch || '');
         setSearch(requestedAsset.asset_tag || requestedAsset.name || '');
         form.setData('asset_id', requestedAsset.id);
@@ -53,10 +60,37 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
         (!asset.image_path && !asset.has_approved_photo && !asset.has_pending_photo) ||
         String(asset.id) === String(selectedAssetId)
     )), [assets, selectedAssetId]);
-    const matches = useMemo(() => photoEligibleAssets.filter(asset =>
+    const allMatches = useMemo(() => photoEligibleAssets.filter(asset =>
         (!photoBranch || String(asset.branch || '').trim().toLowerCase() === photoBranch.trim().toLowerCase()) &&
-        `${asset.name} ${asset.asset_tag}`.toLowerCase().includes(search.toLowerCase())
-    ).slice(0, 30), [photoEligibleAssets, search, photoBranch]);
+        `${asset.name} ${asset.asset_tag}`.toLowerCase().includes(search.trim().toLowerCase())
+    ), [photoEligibleAssets, search, photoBranch]);
+
+    // Same paging as the other asset lists: 10 per page, and while searching or filtering the page grows to fit every match.
+    const [photoPage, setPhotoPage] = useState(1);
+    const isFilteringPhotos = Boolean(search.trim() || photoBranch);
+    const photoPageSize = isFilteringPhotos ? Math.max(10, allMatches.length) : 10;
+    const photoTotalPages = Math.max(1, Math.ceil(allMatches.length / photoPageSize));
+    const matches = useMemo(() => allMatches.slice((photoPage - 1) * photoPageSize, photoPage * photoPageSize), [allMatches, photoPage, photoPageSize]);
+    useEffect(() => { setPhotoPage(1); }, [search, photoBranch]);
+    useEffect(() => { if (photoPage > photoTotalPages) setPhotoPage(photoTotalPages); }, [photoPage, photoTotalPages]);
+
+    // Progress: which assets (in the chosen branch, or all) already have a photo, are waiting for IT review, or still need one.
+    const selectedAsset = assets.find(asset => String(asset.id) === String(selectedAssetId));
+    const sameBranch = (asset, name) => String(asset.branch || '').trim().toLowerCase() === String(name || '').trim().toLowerCase();
+    const hasPhoto = asset => Boolean(asset.image_path) || Boolean(asset.has_approved_photo);
+    const progress = useMemo(() => {
+        const scoped = assets.filter(asset => !photoBranch || sameBranch(asset, photoBranch));
+        const withPhoto = scoped.filter(hasPhoto).length;
+        const pending = scoped.filter(asset => !hasPhoto(asset) && asset.has_pending_photo).length;
+        const total = scoped.length;
+        const needed = total - withPhoto - pending;
+        return { total, withPhoto, pending, needed, percent: total ? Math.round(((withPhoto + pending) / total) * 100) : 0 };
+    }, [assets, photoBranch]);
+    const branchProgress = useMemo(() => branchOptions.map(name => {
+        const rows = assets.filter(asset => sameBranch(asset, name));
+        const submitted = rows.filter(asset => hasPhoto(asset) || asset.has_pending_photo).length;
+        return { name, total: rows.length, needed: rows.length - submitted, percent: rows.length ? Math.round((submitted / rows.length) * 100) : 0 };
+    }).filter(branch => branch.total > 0), [assets, branchOptions]);
 
     const choosePhoto = file => {
         form.setData('photo', file);
@@ -94,26 +128,87 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
     return <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={<h2 className="font-semibold text-xl text-gray-800">Asset Entry</h2>}>
         <Head title="Asset Entry" />
         <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            {tabs.length > 1 && (
+                <div role="tablist" aria-label="Asset entry" className="flex gap-1 border-b border-gray-200">
+                    {tabs.map(tab => (
+                        <button
+                            key={tab.key}
+                            type="button"
+                            role="tab"
+                            id={`entry-tab-${tab.key}`}
+                            aria-selected={currentTab === tab.key}
+                            aria-controls={`entry-panel-${tab.key}`}
+                            onClick={() => setActiveTab(tab.key)}
+                            className={`-mb-px flex-1 border-b-2 px-5 py-3 text-center text-sm font-black transition-colors sm:flex-none ${currentTab === tab.key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700'}`}
+                        >{tab.label}</button>
+                    ))}
+                </div>
+            )}
+
             {/* Authorized entry users register new assets inline (same form as Asset Overview). */}
             {canAdd && (
-                <AssetRegisterForm
-                    assets={assets}
-                    departments={departments}
-                    branches={branches}
-                    assetOptions={assetOptions}
-                    users={users}
-                    leaderUserIds={leaderUserIds}
-                />
+                <div role="tabpanel" id="entry-panel-register" aria-labelledby="entry-tab-register" hidden={currentTab !== 'register'}>
+                    <AssetRegisterForm
+                        assets={assets}
+                        departments={departments}
+                        branches={branches}
+                        assetOptions={assetOptions}
+                        users={users}
+                        leaderUserIds={leaderUserIds}
+                    />
+                </div>
             )}
 
             {/* Photo Capture Section */}
-            {canPhoto && <section className="rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm">
+            {canPhoto && <section role="tabpanel" id="entry-panel-photo" aria-labelledby="entry-tab-photo" hidden={currentTab !== 'photo'} className="rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm sm:p-6">
                 <form onSubmit={submit} className="space-y-5">
                     <div>
                         <h1 className="text-lg font-black text-gray-900">Submit an asset photo</h1>
                         <p className="mt-1 text-sm text-gray-500">Use the phone camera or choose an existing image. Photos remain private until IT approves them. Assets with an existing or pending photo are hidden from this selection.</p>
                     </div>
                     {successMessage && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{successMessage}</div>}
+
+                    {/* Progress: what still needs a photo, for the chosen branch (or all). Tap a branch below to work on it. */}
+                    <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+                        <div className="flex flex-wrap items-end justify-between gap-2">
+                            <div>
+                                <p className="text-xs font-black uppercase tracking-wide text-gray-500">Photo progress · {photoBranch || 'All branches'}</p>
+                                <p className="mt-1 text-2xl font-black text-gray-900">{progress.needed} <span className="text-sm font-bold text-gray-500">still need a photo</span></p>
+                            </div>
+                            <p className="text-sm font-bold text-gray-700">{progress.withPhoto + progress.pending} of {progress.total} done ({progress.percent}%)</p>
+                        </div>
+                        <div
+                            role="progressbar"
+                            aria-label="Assets with a photo"
+                            aria-valuemin={0}
+                            aria-valuemax={progress.total}
+                            aria-valuenow={progress.withPhoto + progress.pending}
+                            className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-gray-200"
+                        >
+                            <div className="h-full bg-emerald-500" style={{ width: `${progress.total ? (progress.withPhoto / progress.total) * 100 : 0}%` }} />
+                            <div className="h-full bg-amber-400" style={{ width: `${progress.total ? (progress.pending / progress.total) * 100 : 0}%` }} />
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-bold text-gray-600">
+                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />With photo {progress.withPhoto}</span>
+                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-400" />Waiting for IT review {progress.pending}</span>
+                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-gray-300" />Still needed {progress.needed}</span>
+                        </div>
+                        {!photoBranch && branchProgress.length > 1 && (
+                            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                {branchProgress.map(branch => (
+                                    <button
+                                        type="button"
+                                        key={branch.name}
+                                        onClick={() => { setPhotoBranch(branch.name); form.setData('asset_id', ''); }}
+                                        className="rounded-lg border border-gray-200 bg-white p-3 text-left hover:border-indigo-300 hover:bg-indigo-50"
+                                    >
+                                        <span className="flex items-center justify-between gap-2 text-sm font-black text-gray-900"><span>{branch.name}</span><span className="text-xs font-bold text-gray-500">{branch.needed} left</span></span>
+                                        <span className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-gray-200"><span className="block h-full bg-indigo-500" style={{ width: `${branch.percent}%` }} /></span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
@@ -125,7 +220,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                                     setPhotoBranch(event.target.value);
                                     form.setData('asset_id', '');
                                 }}
-                                className="mt-1 w-full rounded-md border-gray-300"
+                                className="mt-1 w-full rounded-md border-gray-300 py-3 text-base sm:py-2 sm:text-sm"
                             >
                                 <option value="">All branches</option>
                                 {branchOptions.map(branch => <option key={branch} value={branch}>{branch}</option>)}
@@ -133,19 +228,24 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                         </div>
                         <div>
                             <label className="block text-sm font-bold text-gray-700">Search & Select Asset</label>
-                            <TextInput value={search} onChange={event => setSearch(event.target.value)} className="mt-1 w-full" placeholder="Search by asset tag or name" />
+                            <TextInput value={search} onChange={event => setSearch(event.target.value)} className="mt-1 w-full !py-3 !text-base sm:!py-2 sm:!text-sm" placeholder="Search by asset tag or name" />
                         </div>
                     </div>
                     <div>
-                        <div className="mt-2 max-h-48 overflow-y-auto border rounded-md">
+                        <div className="mt-2 rounded-md border sm:max-h-[28rem] sm:overflow-y-auto">
                             {matches.map(asset => (
                                 <button
                                     type="button"
                                     key={asset.id}
                                     onClick={() => form.setData('asset_id', asset.id)}
-                                    className={`block w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 ${String(form.data.asset_id) === String(asset.id) ? 'bg-indigo-50 font-bold' : ''}`}
+                                    aria-pressed={String(form.data.asset_id) === String(asset.id)}
+                                    className={`flex min-h-[3.5rem] w-full items-center justify-between gap-3 border-b border-gray-100 px-3 py-3 text-left text-sm last:border-b-0 hover:bg-indigo-50 ${String(form.data.asset_id) === String(asset.id) ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-500' : ''}`}
                                 >
-                                    {asset.asset_tag} — {asset.name}{asset.branch ? ` · ${asset.branch}` : ''}
+                                    <span className="min-w-0">
+                                        <span className="block truncate font-black text-gray-900">{asset.name}</span>
+                                        <span className="block truncate text-xs text-gray-500"><span className="font-mono font-bold">{asset.asset_tag}</span>{asset.branch ? ` · ${asset.branch}` : ''}</span>
+                                    </span>
+                                    {String(form.data.asset_id) === String(asset.id) && <span className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-black text-white">Selected</span>}
                                 </button>
                             ))}
                             {matches.length === 0 && (
@@ -158,9 +258,14 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                                 </div>
                             )}
                         </div>
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                            <p className="text-sm font-medium text-gray-500">Showing <span className="font-bold text-gray-900">{allMatches.length ? ((photoPage - 1) * photoPageSize) + 1 : 0}–{Math.min(photoPage * photoPageSize, allMatches.length)}</span> of <span className="font-bold text-gray-900">{allMatches.length}</span> asset(s) without a photo.</p>
+                            <PaginationControls currentPage={photoPage} totalPages={photoTotalPages} onChange={page => setPhotoPage(Math.max(1, Math.min(photoTotalPages, page)))} />
+                        </div>
                     </div>
 
                     <div>
+                        {selectedAsset && <p className="mb-2 rounded-lg bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-900">Photo for: <span className="font-mono">{selectedAsset.asset_tag}</span> — {selectedAsset.name}</p>}
                         <label className="block text-sm font-bold text-gray-700">Take a photo or upload one</label>
                         <div className="mt-2"><AssetImageSourceButtons onSelect={choosePhoto} /></div>
                         <p className="mt-1 text-xs text-gray-500">Choose an existing image or take a picture. JPG, PNG, or WebP photos up to 10 MB are accepted.</p>
@@ -168,43 +273,11 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                         {form.errors.photo && <p className="mt-1 text-sm font-bold text-red-600">{form.errors.photo}</p>}
                     </div>
 
-                    <PrimaryButton disabled={form.processing || !form.data.asset_id || !form.data.photo}>{form.processing ? 'Submitting…' : 'Submit for review'}</PrimaryButton>
+                    <div className={`z-10 -mx-4 border-t ${form.data.asset_id && form.data.photo ? 'sticky bottom-0' : ''} border-gray-200 bg-white/95 px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none`}>
+                        <PrimaryButton className="w-full justify-center !py-3 text-sm sm:w-auto sm:!py-2" disabled={form.processing || !form.data.asset_id || !form.data.photo}>{form.processing ? 'Submitting…' : 'Submit for review'}</PrimaryButton>
+                    </div>
                 </form>
             </section>}
-
-            {/* Rejected Photo History */}
-            <section className="rounded-2xl border border-red-100 bg-white p-6 shadow-sm">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <h2 className="text-xl font-black text-gray-900">Rejected photo history</h2>
-                        <p className="mt-1 text-sm text-gray-500">Review your rejected submissions and retake them when needed.</p>
-                    </div>
-                    <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-black text-red-700">{rejectedPhotoSubmissions.length} rejected</span>
-                </div>
-                {rejectedPhotoSubmissions.length === 0 ? (
-                    <p className="mt-4 text-sm text-gray-500">No rejected photo submissions.</p>
-                ) : (
-                    <div className="mt-4 space-y-3">
-                        {rejectedPhotoSubmissions.map(item => (
-                            <div key={item.id} className="rounded-lg border border-red-100 bg-red-50 p-4">
-                                <div className="font-bold text-gray-900">{item.asset?.asset_tag || item.asset_data?.asset_tag || 'New asset'} — {item.asset?.name || item.asset_data?.name}</div>
-                                <p className="mt-1 text-sm text-red-800">{item.rejection_reason || 'No rejection message was provided.'}</p>
-                                <p className="mt-1 text-xs text-gray-500">Submitted by {item.submitter?.name || 'you'} · Reviewed by {item.reviewer?.name || 'IT reviewer'}{item.reviewed_at ? ` · ${new Date(item.reviewed_at).toLocaleString()}` : ''}</p>
-                                {item.asset_id ? <button
-                                    type="button"
-                                    onClick={() => {
-                                        setPhotoBranch(item.asset?.branch || item.asset_data?.branch || '');
-                                        setSearch(item.asset?.asset_tag || item.asset_data?.asset_tag || '');
-                                        form.setData('asset_id', item.asset_id);
-                                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                                    }}
-                                    className="mt-2 inline-flex text-xs font-black text-indigo-700 hover:underline"
-                                >Retake this photo</button> : <p className="mt-2 text-xs font-semibold text-gray-600">Re-enter this asset and resubmit the photo for review.</p>}
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </section>
         </div>
     </SidebarLayout>;
 }

@@ -27,12 +27,11 @@ it('creates a printable asset sticker with the asset details, clinic footer, and
         ->and(substr_count($pdf, ' re'))->toBeGreaterThan(100)
         ->and($pdf)->toEndWith('%%EOF');
 
-    preg_match_all('/0\.020 0\.020 0\.020 RG 0\.80 w [\d.]+ [\d.]+ ([\d.]+) ([\d.]+) re S/', $pdf, $qrFrames, PREG_SET_ORDER);
-    expect(count($qrFrames))->toBe(2);
-    foreach ($qrFrames as $frame) {
-        expect((float) $frame[1])->toBeGreaterThanOrEqual(50)
-            ->and((float) $frame[1])->toBe((float) $frame[2]);
-    }
+    // The QR is printed without a box around it; only each sticker's outer frame (1.20 pt) is drawn.
+    preg_match_all('/0\.020 0\.020 0\.020 RG 0\.80 w [\d.]+ [\d.]+ [\d.]+ [\d.]+ re S/', $pdf, $qrFrames);
+    expect($qrFrames[0])->toBe([]);
+    preg_match_all('/0\.020 0\.020 0\.020 RG 1\.20 w [\d.]+ [\d.]+ [\d.]+ [\d.]+ re S/', $pdf, $outerFrames);
+    expect(count($outerFrames[0]))->toBe(2);
 
     preg_match('/startxref\n(\d+)\n%%EOF/', $pdf, $match);
     expect(substr($pdf, (int) $match[1], 5))->toBe("xref\n");

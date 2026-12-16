@@ -11,6 +11,14 @@ const actionLabels = {
     'admin.assets.archive': 'Archive asset',
     'admin.assets.bulk-archive': 'Archive assets',
     'admin.assets.archived.restore': 'Restore asset',
+    'admin.assets.update': 'Edit asset',
+    'admin.assets.bulk-transfer': 'Transfer assets',
+    'admin.assets.unassign': 'Unassign asset',
+    'admin.assets.accountability': 'Change accountability',
+    'admin.assets.import': 'Import assets',
+    'admin.assets.import-workbook': 'Import workbook',
+    'admin.assets.import-batches.reverse': 'Reverse import',
+    'admin.assets.confirm-return': 'Confirm return',
 };
 
 const statusClass = status => status === 'pending'
@@ -32,8 +40,8 @@ function Empty({ colSpan, children }) {
 const th = 'whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase tracking-tighter text-gray-500';
 const td = 'whitespace-nowrap px-4 py-3';
 
-/** Asset History: what a user added, archived or asked to restore. Executives and the IT Supervisor see everyone's. */
-export default function AssetHistory({ added, archived, requests, seesEverything = false, filters = {} }) {
+/** Asset History: what a user added, archived or asked to restore, and everything of theirs IT rejected. Executives and the IT Supervisor see everyone's. */
+export default function AssetHistory({ added, archived, requests, rejected, rejectedScope = 'all', canSwitchRejectedScope = false, seesEverything = false, filters = {} }) {
     const { auth } = usePage().props;
     const [tab, setTab] = useState(filters.tab || 'archived');
     const [search, setSearch] = useState(filters.search || '');
@@ -44,6 +52,8 @@ export default function AssetHistory({ added, archived, requests, seesEverything
     const addedRows = added?.data || [];
     const archivedRows = archived?.data || [];
     const requestRows = requests?.data || [];
+    const rejectedRows = rejected?.data || [];
+    const canRetakePhotos = Boolean(auth?.user?.asset_access?.canOpenEntry);
     const hasActiveFilters = Boolean(search.trim() || from || to || (tab === 'requests' && (status || action)));
 
     const applyFilters = event => {
@@ -53,6 +63,7 @@ export default function AssetHistory({ added, archived, requests, seesEverything
             params.status = status;
             params.action = action;
         }
+        if (tab === 'rejected' && canSwitchRejectedScope) params.scope = rejectedScope;
         router.get(route('admin.assets.history'), params, {
             preserveState: true,
             preserveScroll: true,
@@ -60,13 +71,16 @@ export default function AssetHistory({ added, archived, requests, seesEverything
         });
     };
 
+    // IT staff send requests and also see everyone's: the switch starts on their own rejections.
+    const switchRejectedScope = scope => router.get(route('admin.assets.history'), { tab: 'rejected', scope, search: search.trim(), from, to }, { preserveState: true, preserveScroll: true, replace: true });
+
     const clearFilters = () => {
         setSearch('');
         setFrom('');
         setTo('');
         setStatus('');
         setAction('');
-        router.get(route('admin.assets.history'), { tab }, {
+        router.get(route('admin.assets.history'), tab === 'rejected' && canSwitchRejectedScope ? { tab, scope: rejectedScope } : { tab }, {
             preserveState: true,
             preserveScroll: true,
             replace: true,
@@ -85,6 +99,7 @@ export default function AssetHistory({ added, archived, requests, seesEverything
         ['archived', `Archived (${archived?.total ?? archivedRows.length})`],
         ['added', `Added (${added?.total ?? addedRows.length})`],
         ['requests', `Requests (${requests?.total ?? requestRows.length})`],
+        ['rejected', `Rejected (${rejected?.total ?? rejectedRows.length})`],
     ];
 
     const changeTab = nextTab => {
@@ -125,6 +140,14 @@ export default function AssetHistory({ added, archived, requests, seesEverything
                         </button>
                     ))}
                 </div>
+
+                {tab === 'rejected' && canSwitchRejectedScope && (
+                    <div role="group" aria-label="Whose rejections" className="inline-flex rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
+                        {[['mine', 'Mine'], ['all', 'Everyone']].map(([value, label]) => (
+                            <button key={value} type="button" aria-pressed={rejectedScope === value} onClick={() => switchRejectedScope(value)} className={`rounded-md px-4 py-1.5 text-sm font-bold ${rejectedScope === value ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>{label}</button>
+                        ))}
+                    </div>
+                )}
 
                 <form onSubmit={applyFilters} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
@@ -230,6 +253,39 @@ export default function AssetHistory({ added, archived, requests, seesEverything
                             </table>
                         )}
 
+                        {tab === 'rejected' && (
+                            <table className="min-w-full divide-y divide-gray-200 text-sm text-gray-700">
+                                <thead className="bg-gray-50">
+                                    <tr>
+                                        {['Type', 'Asset / Details', 'Sent by', 'Rejected', 'Rejected by', 'Reason'].map(label => <th key={label} className={th}>{label}</th>)}
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100">
+                                    {rejectedRows.length === 0 ? <Empty colSpan={6}>{hasActiveFilters ? 'No rejected items match these filters.' : 'Nothing has been rejected.'}</Empty> : rejectedRows.map(item => (
+                                        <tr key={item.key}>
+                                            <td className={`${td} font-bold text-gray-900`}>{item.kind === 'photo' ? 'Photo submission' : (actionLabels[item.action] || item.action)}</td>
+                                            <td className="px-4 py-3">
+                                                {item.kind === 'photo' ? (
+                                                    <>
+                                                        <div className="font-bold text-gray-900">{item.asset_tag ? <span className="font-mono">{item.asset_tag}</span> : 'New asset'}{item.asset_name ? ` — ${item.asset_name}` : ''}</div>
+                                                        <div className="text-xs text-gray-500">{item.summary}</div>
+                                                        {item.asset_id && canRetakePhotos && <Link href={route('admin.assets.entry', { asset_id: item.asset_id })} className="mt-1 inline-flex text-xs font-black text-indigo-700 hover:underline">Retake this photo</Link>}
+                                                    </>
+                                                ) : item.summary}
+                                            </td>
+                                            <td className={td}>{item.submitted_by?.name || '—'}</td>
+                                            <td className={td}>{formatDate(item.rejected_at)}</td>
+                                            <td className={td}>
+                                                <div>{item.reviewed_by?.name || '—'}</div>
+                                                {item.on_behalf_of && item.on_behalf_of.id !== item.reviewed_by?.id && <div className="text-xs text-gray-500">For {item.on_behalf_of.name}</div>}
+                                            </td>
+                                            <td className="px-4 py-3 text-red-800">{item.reason || 'No rejection message was provided.'}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+
                         {tab === 'requests' && (
                             <table className="min-w-full divide-y divide-gray-200 text-sm text-gray-700">
                                 <thead className="bg-gray-50">
@@ -258,6 +314,7 @@ export default function AssetHistory({ added, archived, requests, seesEverything
                     {tab === 'archived' && <Pager page={archived} pageName="archived_page" label="archived asset(s)" />}
                     {tab === 'added' && <Pager page={added} pageName="added_page" label="added asset(s)" />}
                     {tab === 'requests' && <Pager page={requests} pageName="requests_page" label="request(s)" />}
+                    {tab === 'rejected' && <Pager page={rejected} pageName="rejected_page" label="rejected item(s)" />}
                 </section>
             </div>
         </SidebarLayout>

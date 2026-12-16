@@ -126,7 +126,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [showColumnDropdown, setShowColumnDropdown] = useState(false);
     const dropdownRef = useRef(null);
     const [visibleColumns, setVisibleColumns] = useState({
-        assetTag: true, serialNo: true, modelNo: true, color: true, category: true,
+        assetTag: true, photo: true, serialNo: true, modelNo: true, color: true, category: true,
         status: true, condition: true, assignedPersonnel: true, department: true,
         branch: true, area: true, supplier: true, purchasedDate: true, warrantyExp: true,
         depreciationMonths: true, qty: true, unitValue: true, totalValue: true, depreciation: true,  
@@ -136,7 +136,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [tempVisibleColumns, setTempVisibleColumns] = useState(visibleColumns);
 
     const columnLabels = {
-        assetTag: 'Asset Tag', serialNo: 'Serial No.', modelNo: 'Model No.', color: 'Color',
+        assetTag: 'Asset Tag', photo: 'Photo', serialNo: 'Serial No.', modelNo: 'Model No.', color: 'Color',
         category: 'Category', status: 'Status', condition: 'Condition', assignedPersonnel: 'Assigned Personnel',
         department: 'Department', branch: 'Branch', area: 'Area', supplier: 'Supplier',
         purchasedDate: 'Purchased Date', warrantyExp: 'Warranty Exp.', depreciationMonths: 'Depreciation (Months)', 
@@ -175,7 +175,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
         filterWarranty: '', filterPersonnel: '', dateRangeType: 'All Time', customStartDate: '', customEndDate: '',
-        filterAcknowledgment: '', filterClearance: '',
+        filterAcknowledgment: '', filterClearance: '', filterPhoto: '',
     });
     const [activeTab, setActiveTab] = useState('overview');
     const [filters, setFilters] = useState(createFilterState);
@@ -185,7 +185,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
     const {
         search, filterCategory, filterDept, filterBranch, filterCondition, filterWarranty,
-        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance,
+        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance, filterPhoto,
     } = activeFilters;
     
     const [selectedAssets, setSelectedAssets] = useState([]);
@@ -468,7 +468,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 ? (asset?.disabled_holders || []).length > 0
                 : Boolean(asset?.needs_new_leader));
 
-        return matchesSearch && matchesBranch && matchesCategory && matchesDept
+        // Photo: an asset has one once an approved photo is linked to it.
+        const hasPhoto = Boolean(String(asset?.image_path || '').trim());
+        const matchesPhoto = !filters.filterPhoto || (filters.filterPhoto === 'with' ? hasPhoto : !hasPhoto);
+
+        return matchesSearch && matchesBranch && matchesCategory && matchesDept && matchesPhoto
             && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
     };
 
@@ -536,7 +540,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, [filteredAssets, selectedAssets, showOnlySelected]);
 
     // 10 rows per page normally. While searching or filtering, the page grows to fit every match, so there is nothing to page through.
-    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
+    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
     const pageSize = isFiltering ? Math.max(10, displayedAssets.length) : 10;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
@@ -674,6 +678,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             </div>
             <div className="w-full"><InputLabel value="Condition" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCondition} onChange={e => { updateActiveFilter('filterCondition', e.target.value); setCurrentPage(1); }}><option value="">All</option>{conditions.map(condition => <option key={condition} value={condition}>{condition}</option>)}</select></div>
             <div className="w-full"><InputLabel value="Branch" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterBranch} onChange={e => { updateActiveFilter('filterBranch', e.target.value); setCurrentPage(1); }}><option value="">All Branches</option>{branchOptions.map((branch, idx) => { const location = safeBranches.find(item => branchName(item) === branch); return <option key={idx} value={branch}>{branchLabel(location) || branch}</option>; })}</select></div>
+            <div className="w-full"><InputLabel value="Photo" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterPhoto} onChange={e => { updateActiveFilter('filterPhoto', e.target.value); setCurrentPage(1); }}><option value="">All</option><option value="with">With photo</option><option value="without">Without photo</option></select></div>
             <div className="w-full"><InputLabel value="Category" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCategory} onChange={e => { updateActiveFilter('filterCategory', e.target.value); setCurrentPage(1); }}><option value="">All Categories</option>{allCategories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
             {showDepartmentFilter && (
                 <div className="w-full">
@@ -1349,6 +1354,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         )}
                                         <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
                                         {visibleColumns.assetTag && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag</th>}
+                                        {visibleColumns.photo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Photo</th>}
                                         {visibleColumns.serialNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Serial No.</th>}
                                         {visibleColumns.modelNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Model No.</th>}
                                         {visibleColumns.color && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Color</th>}
@@ -1400,6 +1406,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                                                 <td className="px-4 py-4 whitespace-nowrap pl-4"><button type="button" onClick={() => openViewModal(asset)} className="font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button></td>
                                                 {visibleColumns.assetTag && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.asset_tag}</td>}
+                                                {visibleColumns.photo && <td className="px-4 py-4 whitespace-nowrap">{String(asset?.image_path || '').trim() ? <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-emerald-50 text-emerald-700 border-emerald-200">With photo</span> : <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-gray-50 text-gray-500 border-gray-200">No photo</span>}</td>}
                                                 {visibleColumns.serialNo && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.serial_no || '-'}</td>}
                                                 {visibleColumns.modelNo && <td className="px-4 py-4 whitespace-nowrap">{asset?.model_no || '-'}</td>}
                                                 {visibleColumns.color && <td className="px-4 py-4 whitespace-nowrap">{asset?.color || '-'}</td>}
