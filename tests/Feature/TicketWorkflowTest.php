@@ -7,10 +7,13 @@ use Illuminate\Support\Facades\Notification;
 // Shared fixtures keep each scenario focused on permissions and workflow behavior.
 function ticketUser(string $role): User
 {
-        $title = ['IT TL' => 'IT Team Leader', 'IT Member' => 'IT Associate', 'IT Intern' => 'IT Intern'][$role] ?? null;
+    // Positions determine ticket access; every account also needs a real department.
+    $title = ['IT TL' => 'IT Team Leader', 'IT Member' => 'IT Associate', 'IT Intern' => 'IT Intern', 'IT Staff' => 'IT Support'][$role] ?? null;
+    $department = \App\Models\Department::firstOrCreate(['name' => $title ? 'IT' : 'Operations']);
     return User::factory()->create(['role_id' => Role::firstOrCreate(['name' => $title ? 'employee' : $role])->id,
-        'position_id' => $title ? \App\Models\Position::firstOrCreate(['name' => $title])->id : null,
-        'branch_id' => Branch::firstOrCreate(['name' => 'Test Clinic'])->id]);
+        'position_id' => $title ? \App\Models\Position::firstOrCreate(['name' => $title], ['department_id' => $department->id])->id : null,
+        'department_id' => $department->id, 'status' => 'Active',
+        'branch_id' => Branch::firstOrCreate(['name' => 'Makati'])->id]);
 }
 
 function ticketIntakeFields(): array
@@ -22,9 +25,11 @@ function ticketIntakeFields(): array
 
 function sampleTicket(User $creator, array $extra = []): Ticket
 {
-    return Ticket::create(array_merge(['creator_id' => $creator->id, 'employee_name' => $creator->name,
+    $ticket = Ticket::create(array_merge(['creator_id' => $creator->id, 'employee_name' => $creator->name,
         'branch_id' => $creator->branch_id, 'subject' => 'Network problem', 'description' => 'Cannot connect',
-        'category' => 'Network'], $extra));
+        'category' => 'Network', 'priority' => 'medium'], $extra));
+    app(\App\Services\TicketSla::class)->enroll($ticket, $creator, now()->utc());
+    return $ticket->fresh();
 }
 
 test('legacy ticket preview routes are not registered', function () {
@@ -81,14 +86,15 @@ test('leaders assign only IT members and members update only their assignments',
     Notification::assertSentTo($member, TicketNotification::class);
     $this->actingAs($other)->patch(route('tickets.update', $ticket), ['status' => 'resolved'])->assertForbidden();
     $this->actingAs($member)->patch(route('tickets.update', $ticket), ['priority' => 'critical'])->assertSessionHasErrors('priority');
-    $this->patch(route('tickets.update', $ticket), ['status' => 'resolved'])->assertSessionHasNoErrors();
+    $this->patch(route('tickets.update', $ticket), ['action' => 'acknowledge', 'assessment' => 'Issue verified', 'next_steps' => 'Repair workstation'])->assertSessionHasNoErrors();
+    $this->patch(route('tickets.update', $ticket), ['status' => 'resolved', 'findings' => 'Faulty configuration', 'resolution_details' => 'Corrected and tested'])->assertSessionHasNoErrors();
     Notification::assertSentTo($employee, TicketNotification::class);
     $this->patch(route('tickets.update', $ticket), ['status' => 'closed'])->assertForbidden();
     $this->actingAs($leader)->patch(route('tickets.update', $ticket), ['status' => 'closed', 'note' => 'Confirmed with requester'])->assertSessionHasNoErrors();
     expect($ticket->fresh()->closed_at)->not->toBeNull();
     $this->actingAs($employee)->patch(route('tickets.update', $ticket), ['status' => 'in_progress'])->assertForbidden();
     $this->actingAs($other)->patch(route('tickets.update', $ticket), ['status' => 'in_progress'])->assertForbidden();
-    $this->actingAs($member)->patch(route('tickets.update', $ticket), ['status' => 'in_progress'])->assertSessionHasNoErrors();
+    $this->actingAs($member)->patch(route('tickets.update', $ticket), ['action' => 'reopen', 'note' => 'Issue recurred after closure'])->assertSessionHasNoErrors();
     expect($ticket->fresh()->status)->toBe('in_progress');
     expect($ticket->fresh()->closed_at)->toBeNull();
     expect($ticket->fresh()->assigned_to)->toBe($member->id);

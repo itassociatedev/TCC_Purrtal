@@ -321,6 +321,7 @@ function TaskWorkspace() {
   const leadershipBranch = role === 'Chief Vet' ? actor?.branch || vetBranch : omBranch;
   const previewScope = useMemo(() => ({
     actor: actor?.name,
+    actorId: auth.user.id,
     corporateAssigneeNames: actor?.role === 'Corporate Services'
       ? eligibleAssignees(config, { role, roleName: roleLabel, actor: actor.name }).map(person => person.name) : undefined,
     directAssigneeNames:role==='EVP'&&roleLabel==='EVP'?allAssignees.filter(person=>isEvpDirectReport(person)||person.name===actor?.name).map(person=>person.name):undefined,
@@ -332,7 +333,7 @@ function TaskWorkspace() {
     employee: previewEmployee,
     employeeDepartment: currentEmployee.department,
     employeeType: currentEmployee.employeeType
-  }), [allAssignees,actor?.name, role, roleLabel, config.itDepartment, leadershipBranch, tlDepartment, previewEmployee, currentEmployee.employeeType, currentEmployee.department]);
+  }), [auth.user.id, allAssignees,actor?.name, role, roleLabel, config.itDepartment, leadershipBranch, tlDepartment, previewEmployee, currentEmployee.employeeType, currentEmployee.department]);
   const weeklyReportsAllowed = canAccessWeeklyReports(previewScope);
   const weeklyReviewAllowed = canReviewWeeklyReports(previewScope);
   const assignableEmployees = eligibleAssignees(config, previewScope);

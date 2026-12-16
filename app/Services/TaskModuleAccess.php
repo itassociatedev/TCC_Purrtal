@@ -74,7 +74,10 @@ class TaskModuleAccess
         if ($role==='Admin') return $query;
         if ($role==='EVP') {
             $directReports=User::with(['position','role'])->get()->filter(fn($person)=>$this->active($person)&&in_array($this->role($person),['Operations Manager','Chief Vet','Corporate Services','Team Leader']))->pluck('id')->push($user->id);
-            return $query->where(fn($q)=>$q->whereIn('assignee_id',$directReports)->orWhere('payload->handover->recipientId',$user->id));
+            return $query->where(fn($q)=>$q->whereIn('assignee_id',$directReports)->orWhere('payload->handover->recipientId',$user->id)
+                // A designated reviewer must be able to open the work awaiting their decision,
+                // even when its assignee is outside the EVP's ordinary direct-report list.
+                ->orWhere('reviewer_id', $user->id));
         }
         if ($role === 'Corporate Services') {
             $teamIds = User::with(['position','department','branch','branches','role'])->get()

@@ -46,7 +46,8 @@ class TaskModuleWriter
             abort_if(($task['_serverVersion'] ?? null) !== $record->version, 409, 'This task changed in another session. Refresh before saving.');
         }
         $previous = $record?->payload;
-        unset($task['scoring']); // Scoring is server-owned, never a client write field.
+        // These read-only fields are always derived from server records.
+        unset($task['scoring'], $task['_serverReviewerId']);
         $deadlineChanged = !$previous || ($task['due'] ?? null) !== ($previous['due'] ?? null);
         $manualTask = empty($task['recurrence']) && empty($task['repeatSeriesId']);
         if ($deadlineChanged && $manualTask && ($task['due'] ?? '') < now('Asia/Manila')->toDateString()) {

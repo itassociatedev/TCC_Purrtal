@@ -11,9 +11,14 @@ return new class extends Migration
      */
     public function up(): void
     {
-        DB::table('users')
-            ->whereRaw('BINARY status = ?', ['Password reset'])
-            ->update(['status' => 'Password Reset']);
+        // MySQL needs BINARY for an exact case match; SQLite equality is case-sensitive.
+        $users = DB::table('users');
+        if (DB::getDriverName() === 'mysql') {
+            $users->whereRaw('BINARY status = ?', ['Password reset']);
+        } else {
+            $users->where('status', 'Password reset');
+        }
+        $users->update(['status' => 'Password Reset']);
     }
 
     public function down(): void

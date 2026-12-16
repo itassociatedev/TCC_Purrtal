@@ -2,6 +2,10 @@
 
 Workflow reference updated November 21, 2026. See [Leaderboard scoring](task-module-scoring.md) for the versioned rubric, evidence, allocations and tests. This describes the current rules, not a claim that every role has been tested. IT Ticketing is a separate project and appears here only as a navigation destination.
 
+## 16 December 2026 verification and reviewer visibility
+
+An EVP can also read tasks explicitly assigned to them as reviewer, even when the assignee is outside their ordinary direct reports. Server-owned `_serverReviewerId` keeps the frontend filter consistent; client changes to the marker are discarded. Unrelated employee work remains excluded and existing decision permissions remain enforced. Collaborative creation permission does not imply eligibility as final approver: Chief Vets may create but are not final-owner choices. See the [module audit](../Documentation/MODULE_AUDIT_2026-12-16.md) for fixes and passing checks.
+
 ## 1. Module overview
 
 ```mermaid

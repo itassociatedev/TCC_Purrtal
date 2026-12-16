@@ -1,5 +1,9 @@
 # Ticketing change history
 
+## 16 December 2026 — Module regression failures resolved
+
+Fixed fresh-database SQLite migration blockers and refreshed ticket workflow fixtures for position-based access, assigned departments, acknowledgement, resolution documentation and reopening reasons. The six HTTP ticket workflow tests now pass. Task reviewer visibility and client/server final-owner permissions were also corrected; no ticket lifecycle or SLA scoring rules changed. See [audit and fixes](MODULE_AUDIT_2026-12-16.md) for exact files, logic and verification. No application database changes or push.
+
 ## 24 November 2026 - Ticket Time Completion scoring
 
 Superseded priority-only 20/10/5/1 awards with Priority 7/4/2/0 plus Time Completion 3/2/1/0 (maximum 10). Supervisors configure a per-priority on-time score. SLA deadlines preserve support windows/recorded holds, while the user-confirmed late brackets count calendar hours. Permanent resolution freezes all components and metadata. Existing resolved/closed awards are upgraded with before/after audits; missing time evidence never assumes full credit. Updated details, exports, docs and regression coverage. No push.

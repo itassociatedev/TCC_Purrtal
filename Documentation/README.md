@@ -1,5 +1,9 @@
 # TCC Purrtal
 
+## Latest verification
+
+See [16 December module audit and fixes](MODULE_AUDIT_2026-12-16.md) for corrected reviewer access, migration compatibility, updated regression fixtures, the complete file list and final results: 227 JavaScript tests, 92 backend tests and the production build passed. Changes remain local.
+
 ## Task Module documentation
 
 Current Task rubric: maximum 10 raw points (Time 2 + Priority 7 + Returns 1), with all earned points credited to the final completer. Low can earn up to 3. See the scoring reference for the confirmed rules and versioned recalculation.
