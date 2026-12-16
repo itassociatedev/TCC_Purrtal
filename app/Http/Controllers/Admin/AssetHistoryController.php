@@ -6,15 +6,21 @@ use App\Http\Controllers\Controller;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Models\AssetChangeRequest;
+use App\Models\AssetPhotoSubmission;
 use App\Services\AssetTagGenerator;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 /**
  * Asset History tab: the assets a user added, the archives they made or asked for, and their restore
- * requests. Executives and the IT Supervisor see everyone's history and every archived asset.
+ * requests, plus every rejected approval (asset requests and photo submissions) from Asset Management.
+ * Executives and the IT Supervisor see everyone's history and every archived asset; everyone else sees their own.
+ * Rejected tab: executives and the IT Supervisor act directly, so nothing of theirs is ever rejected and they see
+ * everyone's. IT Associates, Interns and Admins send requests and see everyone's too, with a Mine/Everyone switch
+ * (starting on Mine). Inventory and Procurement see only their own.
  */
 class AssetHistoryController extends Controller
 {
@@ -24,11 +30,12 @@ class AssetHistoryController extends Controller
         abort_unless(AssetAccess::allows($user, AssetAccess::VIEW_HISTORY), 403);
         $all = AssetAccess::seesEverything($user);
         $validated = $request->validate([
-            'tab' => ['nullable', Rule::in(['archived', 'added', 'requests'])],
+            'tab' => ['nullable', Rule::in(['archived', 'added', 'requests', 'rejected'])],
             'search' => ['nullable', 'string', 'max:120'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'status' => ['nullable', Rule::in(['pending', 'approved', 'rejected'])],
+            'scope' => ['nullable', Rule::in(['mine', 'all'])],
             'action' => ['nullable', Rule::in(['admin.assets.store', 'admin.assets.archive', 'admin.assets.bulk-archive', 'admin.assets.archived.restore'])],
         ]);
         $filters = [
@@ -131,13 +138,103 @@ class AssetHistoryController extends Controller
                 'reviewed_at' => $change->reviewed_at,
             ]);
 
+        $canSwitchRejectedScope = !$all && AssetAccess::isItStaff($user);
+        $rejectedScope = $all ? 'all' : ($canSwitchRejectedScope ? ($validated['scope'] ?? 'mine') : 'mine');
+        $rejected = $this->rejectedApprovals($request, $user, $rejectedScope === 'mine', $search, $filters);
+
         return Inertia::render('Admin/AssetHistory', [
             'added' => $added,
             'archived' => $archived,
             'requests' => $requests,
+            'rejected' => $rejected,
+            'rejectedScope' => $rejectedScope,
+            'canSwitchRejectedScope' => $canSwitchRejectedScope,
             'seesEverything' => $all,
             'filters' => $filters,
         ]);
+    }
+
+    /**
+     * Everything sent for approval in Asset Management that IT rejected: asset requests (add, edit, archive,
+     * transfer, import ...) and photo submissions, newest first. $onlyMine limits it to what the user sent.
+     */
+    private function rejectedApprovals(Request $request, $user, bool $onlyMine, string $search, array $filters): LengthAwarePaginator
+    {
+        $term = '%'.$search.'%';
+
+        $photos = AssetPhotoSubmission::query()
+            ->with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name', 'reviewedOnBehalfOf:id,name'])
+            ->where('status', 'rejected')
+            ->when($onlyMine, fn ($query) => $query->where('submitted_by', $user->id))
+            ->when($search !== '', fn ($query) => $query->where(function ($match) use ($term) {
+                $match->where('rejection_reason', 'like', $term)
+                    ->orWhere('asset_data', 'like', $term)
+                    ->orWhereHas('asset', fn ($asset) => $asset->where('name', 'like', $term)->orWhere('asset_tag', 'like', $term))
+                    ->orWhereHas('submitter', fn ($person) => $person->where('name', 'like', $term))
+                    ->orWhereHas('reviewer', fn ($person) => $person->where('name', 'like', $term));
+            }))
+            ->when($filters['from'] !== '', fn ($query) => $query->whereDate('reviewed_at', '>=', $filters['from']))
+            ->when($filters['to'] !== '', fn ($query) => $query->whereDate('reviewed_at', '<=', $filters['to']))
+            ->get()
+            ->map(function (AssetPhotoSubmission $submission) {
+                $draft = is_array($submission->asset_data) ? $submission->asset_data : [];
+
+                return [
+                    'key' => 'photo-'.$submission->id,
+                    'kind' => 'photo',
+                    'action' => null,
+                    'asset_id' => $submission->asset_id,
+                    'asset_tag' => $submission->asset?->asset_tag ?? ($draft['asset_tag'] ?? null),
+                    'asset_name' => $submission->asset?->name ?? ($draft['name'] ?? null),
+                    'summary' => $submission->submission_type === 'new_asset' ? 'New asset with photo' : 'Photo for an existing asset',
+                    'reason' => $submission->rejection_reason,
+                    'submitted_by' => $submission->submitter?->only(['id', 'name']),
+                    'reviewed_by' => $submission->reviewer?->only(['id', 'name']),
+                    'on_behalf_of' => $submission->reviewedOnBehalfOf?->only(['id', 'name']),
+                    'rejected_at' => $submission->reviewed_at ?? $submission->updated_at,
+                ];
+            });
+
+        $changes = AssetChangeRequest::query()
+            ->with(['requester:id,name', 'reviewer:id,name', 'approvedFor:id,name'])
+            ->where('status', 'rejected')
+            ->when($onlyMine, fn ($query) => $query->where('requested_by', $user->id))
+            ->when($search !== '', fn ($query) => $query->where(function ($match) use ($term) {
+                $match->where('action', 'like', $term)
+                    ->orWhere('summary', 'like', $term)
+                    ->orWhere('review_note', 'like', $term)
+                    ->orWhereHas('requester', fn ($person) => $person->where('name', 'like', $term))
+                    ->orWhereHas('reviewer', fn ($person) => $person->where('name', 'like', $term));
+            }))
+            ->when($filters['from'] !== '', fn ($query) => $query->whereDate('reviewed_at', '>=', $filters['from']))
+            ->when($filters['to'] !== '', fn ($query) => $query->whereDate('reviewed_at', '<=', $filters['to']))
+            ->get()
+            ->map(fn (AssetChangeRequest $change) => [
+                'key' => 'change-'.$change->id,
+                'kind' => 'request',
+                'action' => $change->action,
+                'asset_id' => null,
+                'asset_tag' => null,
+                'asset_name' => null,
+                'summary' => $change->summary,
+                'reason' => $change->review_note,
+                'submitted_by' => $change->requester?->only(['id', 'name']),
+                'reviewed_by' => $change->reviewer?->only(['id', 'name']),
+                'on_behalf_of' => $change->approvedFor?->only(['id', 'name']),
+                'rejected_at' => $change->reviewed_at ?? $change->updated_at,
+            ]);
+
+        $rows = $photos->concat($changes)->sortByDesc(fn (array $row) => $row['rejected_at']?->getTimestamp() ?? 0)->values();
+        $perPage = 15;
+        $page = LengthAwarePaginator::resolveCurrentPage('rejected_page');
+
+        return (new LengthAwarePaginator(
+            $rows->forPage($page, $perPage)->values(),
+            $rows->count(),
+            $perPage,
+            $page,
+            ['path' => $request->url(), 'pageName' => 'rejected_page'],
+        ))->withQueryString();
     }
 
     /** IT staff may request any restore; Inventory only for their own branch. */

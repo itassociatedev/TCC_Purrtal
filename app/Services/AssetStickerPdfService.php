@@ -74,8 +74,9 @@ class AssetStickerPdfService
         $contentTop = $y + self::LABEL_HEIGHT - 11;
         $textX = $x + 38;
         $artSize = self::LABEL_HEIGHT * 0.36;
-        $qrSize = self::LABEL_HEIGHT * 0.7;
-        $qrX = $x + $labelWidth - $qrSize - 6;
+        // No box is printed around the QR; it just fills the space above the footer, as large as the label allows.
+        $qrSize = self::LABEL_HEIGHT - $footerHeight - 4;
+        $qrX = $x + $labelWidth - $qrSize - 4;
         $textWidth = $qrX - $textX - 6;
 
         $this->fillRect($x, $y, $labelWidth, self::LABEL_HEIGHT, [1, 1, 1]);
@@ -106,10 +107,8 @@ class AssetStickerPdfService
         $this->text($tag, $tagValueX, $tagY, $tagFontSize, false, [0.02, 0.02, 0.02]);
 
         $qrY = $y + $footerHeight + ((self::LABEL_HEIGHT - $footerHeight - $qrSize) / 2);
-        $this->fillRect($qrX, $qrY, $qrSize, $qrSize, [1, 1, 1]);
-        $this->strokeRect($qrX, $qrY, $qrSize, $qrSize, [0.02, 0.02, 0.02], 0.8);
         if (filled($asset->public_image_url ?? null)) {
-            $this->qrCode((string) $asset->public_image_url, $qrX + 1.5, $qrY + 1.5, $qrSize - 3);
+            $this->qrCode((string) $asset->public_image_url, $qrX, $qrY, $qrSize);
         }
 
         $this->centerText('PROPERTY OF THE CAT CLINIC', $x + ($labelWidth / 2), $y + 6, 8.3, true, [0.02, 0.02, 0.02]);
@@ -118,7 +117,8 @@ class AssetStickerPdfService
     private function qrCode(string $value, float $x, float $y, float $size): void
     {
         $matrix = Encoder::encode($value, ErrorCorrectionLevel::M())->getMatrix();
-        $quietZone = 4;
+        // The white label around the code is its quiet zone, so only one blank module is kept inside the square.
+        $quietZone = 1;
         $moduleCount = $matrix->getWidth() + ($quietZone * 2);
         $moduleSize = $size / $moduleCount;
         $path = [];

@@ -9,19 +9,29 @@ import PaginationControls from '@/Components/PaginationControls';
 export default function AssetStickers({ auth, assets = [] }) {
     const assetLinks = getAssetLinks(auth);
     const [search, setSearch] = useState('');
+    const [branchFilter, setBranchFilter] = useState('');
     const [selectedAssets, setSelectedAssets] = useState([]);
     const [currentPage, setCurrentPage] = useState(1);
 
+    const branchOptions = useMemo(
+        () => [...new Set(assets.map(asset => asset?.branch).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b))),
+        [assets],
+    );
+
     const filteredAssets = useMemo(() => {
         const term = search.trim().toLowerCase();
-        if (!term) return assets;
 
-        return assets.filter(asset => [asset?.name, asset?.asset_tag, asset?.branch, asset?.department]
-            .some(value => String(value || '').toLowerCase().includes(term)));
-    }, [assets, search]);
+        return assets.filter(asset => {
+            if (branchFilter && asset?.branch !== branchFilter) return false;
+            if (!term) return true;
+
+            return [asset?.name, asset?.asset_tag, asset?.branch, asset?.department]
+                .some(value => String(value || '').toLowerCase().includes(term));
+        });
+    }, [assets, search, branchFilter]);
 
     // Match the Asset List: show ten rows normally, and keep filtered matches together.
-    const isFiltering = search.trim().length > 0;
+    const isFiltering = search.trim().length > 0 || branchFilter !== '';
     const pageSize = isFiltering ? Math.max(10, filteredAssets.length) : 10;
     const totalPages = Math.max(1, Math.ceil(filteredAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
@@ -30,11 +40,11 @@ export default function AssetStickers({ auth, assets = [] }) {
     }, [filteredAssets, currentPage, pageSize]);
     const visibleIds = paginatedAssets.map(asset => asset.id);
     const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedAssets.includes(id));
-    // The header checkbox covers every asset matching the search (all pages), not just this page.
+    // The header checkbox covers only the rows on this page; Select All covers every match on all pages.
     const allMatchingIds = useMemo(() => filteredAssets.map(asset => asset.id), [filteredAssets]);
     const selectedSet = useMemo(() => new Set(selectedAssets), [selectedAssets]);
     const allMatchingSelected = allMatchingIds.length > 0 && allMatchingIds.every(id => selectedSet.has(id));
-    const someMatchingSelected = !allMatchingSelected && allMatchingIds.some(id => selectedSet.has(id));
+    const someVisibleSelected = !allVisibleSelected && visibleIds.some(id => selectedSet.has(id));
 
     const changePage = (page) => {
         setCurrentPage(Math.max(1, Math.min(totalPages, page)));
@@ -82,9 +92,16 @@ export default function AssetStickers({ auth, assets = [] }) {
                                 <label htmlFor="sticker-search" className="block text-xs font-black uppercase tracking-wider text-gray-500">Search Assets</label>
                                 <input id="sticker-search" type="search" value={search} onChange={event => { setSearch(event.target.value); setCurrentPage(1); }} placeholder="Search by asset name, tag, branch, or department..." className="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" />
                             </div>
+                            <div className="lg:w-56">
+                                <label htmlFor="sticker-branch" className="block text-xs font-black uppercase tracking-wider text-gray-500">Branch</label>
+                                <select id="sticker-branch" value={branchFilter} onChange={event => { setBranchFilter(event.target.value); setCurrentPage(1); }} className="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                                    <option value="">All branches</option>
+                                    {branchOptions.map(branch => <option key={branch} value={branch}>{branch}</option>)}
+                                </select>
+                            </div>
                             <div className="flex flex-wrap items-center gap-3">
-                                <button type="button" onClick={toggleVisibleAssets} disabled={visibleIds.length === 0} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">
-                                    {allVisibleSelected ? 'Deselect Visible' : 'Select Visible'}
+                                <button type="button" onClick={toggleAllMatching} disabled={allMatchingIds.length === 0} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">
+                                    {allMatchingSelected ? 'Deselect All' : 'Select All'}
                                 </button>
                                 <SecondaryButton type="button" onClick={downloadStickers} disabled={selectedAssets.length === 0} className="!border-indigo-600 !bg-indigo-600 !text-white hover:!bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
                                     Download PDF ({selectedAssets.length})
@@ -97,7 +114,7 @@ export default function AssetStickers({ auth, assets = [] }) {
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
                                         <th className="px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200">
-                                            <input type="checkbox" aria-label="Select all assets" title="Select all assets (every page)" checked={allMatchingSelected} ref={el => { if (el) el.indeterminate = someMatchingSelected; }} onChange={toggleAllMatching} disabled={allMatchingIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" />
+                                            <input type="checkbox" aria-label="Select the rows on this page" title="Select the rows shown on this page" checked={allVisibleSelected} ref={el => { if (el) el.indeterminate = someVisibleSelected; }} onChange={toggleVisibleAssets} disabled={visibleIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" />
                                         </th>
                                         <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
                                         <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag / Number</th>
@@ -115,7 +132,7 @@ export default function AssetStickers({ auth, assets = [] }) {
                                             <td className="px-4 py-4 whitespace-nowrap">{asset.department || '-'}</td>
                                         </tr>
                                     ))}
-                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-12 text-center text-sm text-gray-500">No assets match your search.</td></tr>}
+                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-12 text-center text-sm text-gray-500">No assets match your search or branch.</td></tr>}
                                 </tbody>
                             </table>
                         </div>

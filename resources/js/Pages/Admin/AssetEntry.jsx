@@ -7,7 +7,7 @@ import AssetRegisterForm from '@/Pages/Admin/AssetRegisterForm';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import { getAssetLinks } from '@/Config/navigation';
 
-export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], rejectedPhotoSubmissions = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
+export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
     // Tier flags from App\Support\AssetAccess; the server checks every action again.
@@ -23,6 +23,11 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
     const canEnter = canEnterAssets || !!access.canOpenEntry;
     const canPhoto = canSubmitPhotos || !!access.canSubmitPhotos;
 
+    // Tabs: Register New Asset and Submit Photo. Both stay mounted so a half-filled form survives a tab switch.
+    const [activeTab, setActiveTab] = useState(canAdd ? 'register' : 'photo');
+    const tabs = [canAdd && { key: 'register', label: 'Register New Asset' }, canPhoto && { key: 'photo', label: 'Submit Photo' }].filter(Boolean);
+    const currentTab = tabs.some(tab => tab.key === activeTab) ? activeTab : (tabs[0]?.key || 'register');
+
     // Form for photo submission
     const [search, setSearch] = useState('');
     const [photoBranch, setPhotoBranch] = useState('');
@@ -36,6 +41,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
         const requestedAsset = assets.find(asset => String(asset.id) === String(requestedAssetId));
         if (!requestedAsset) return;
 
+        setActiveTab('photo');
         setPhotoBranch(requestedAsset.branch || '');
         setSearch(requestedAsset.asset_tag || requestedAsset.name || '');
         form.setData('asset_id', requestedAsset.id);
@@ -94,20 +100,39 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
     return <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={<h2 className="font-semibold text-xl text-gray-800">Asset Entry</h2>}>
         <Head title="Asset Entry" />
         <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+            {tabs.length > 1 && (
+                <div role="tablist" aria-label="Asset entry" className="flex gap-1 border-b border-gray-200">
+                    {tabs.map(tab => (
+                        <button
+                            key={tab.key}
+                            type="button"
+                            role="tab"
+                            id={`entry-tab-${tab.key}`}
+                            aria-selected={currentTab === tab.key}
+                            aria-controls={`entry-panel-${tab.key}`}
+                            onClick={() => setActiveTab(tab.key)}
+                            className={`-mb-px border-b-2 px-5 py-3 text-sm font-black transition-colors ${currentTab === tab.key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700'}`}
+                        >{tab.label}</button>
+                    ))}
+                </div>
+            )}
+
             {/* Authorized entry users register new assets inline (same form as Asset Overview). */}
             {canAdd && (
-                <AssetRegisterForm
-                    assets={assets}
-                    departments={departments}
-                    branches={branches}
-                    assetOptions={assetOptions}
-                    users={users}
-                    leaderUserIds={leaderUserIds}
-                />
+                <div role="tabpanel" id="entry-panel-register" aria-labelledby="entry-tab-register" hidden={currentTab !== 'register'}>
+                    <AssetRegisterForm
+                        assets={assets}
+                        departments={departments}
+                        branches={branches}
+                        assetOptions={assetOptions}
+                        users={users}
+                        leaderUserIds={leaderUserIds}
+                    />
+                </div>
             )}
 
             {/* Photo Capture Section */}
-            {canPhoto && <section className="rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm">
+            {canPhoto && <section role="tabpanel" id="entry-panel-photo" aria-labelledby="entry-tab-photo" hidden={currentTab !== 'photo'} className="rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm">
                 <form onSubmit={submit} className="space-y-5">
                     <div>
                         <h1 className="text-lg font-black text-gray-900">Submit an asset photo</h1>
@@ -171,40 +196,6 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                     <PrimaryButton disabled={form.processing || !form.data.asset_id || !form.data.photo}>{form.processing ? 'Submitting…' : 'Submit for review'}</PrimaryButton>
                 </form>
             </section>}
-
-            {/* Rejected Photo History */}
-            <section className="rounded-2xl border border-red-100 bg-white p-6 shadow-sm">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <h2 className="text-xl font-black text-gray-900">Rejected photo history</h2>
-                        <p className="mt-1 text-sm text-gray-500">Review your rejected submissions and retake them when needed.</p>
-                    </div>
-                    <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-black text-red-700">{rejectedPhotoSubmissions.length} rejected</span>
-                </div>
-                {rejectedPhotoSubmissions.length === 0 ? (
-                    <p className="mt-4 text-sm text-gray-500">No rejected photo submissions.</p>
-                ) : (
-                    <div className="mt-4 space-y-3">
-                        {rejectedPhotoSubmissions.map(item => (
-                            <div key={item.id} className="rounded-lg border border-red-100 bg-red-50 p-4">
-                                <div className="font-bold text-gray-900">{item.asset?.asset_tag || item.asset_data?.asset_tag || 'New asset'} — {item.asset?.name || item.asset_data?.name}</div>
-                                <p className="mt-1 text-sm text-red-800">{item.rejection_reason || 'No rejection message was provided.'}</p>
-                                <p className="mt-1 text-xs text-gray-500">Submitted by {item.submitter?.name || 'you'} · Reviewed by {item.reviewer?.name || 'IT reviewer'}{item.reviewed_at ? ` · ${new Date(item.reviewed_at).toLocaleString()}` : ''}</p>
-                                {item.asset_id ? <button
-                                    type="button"
-                                    onClick={() => {
-                                        setPhotoBranch(item.asset?.branch || item.asset_data?.branch || '');
-                                        setSearch(item.asset?.asset_tag || item.asset_data?.asset_tag || '');
-                                        form.setData('asset_id', item.asset_id);
-                                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                                    }}
-                                    className="mt-2 inline-flex text-xs font-black text-indigo-700 hover:underline"
-                                >Retake this photo</button> : <p className="mt-2 text-xs font-semibold text-gray-600">Re-enter this asset and resubmit the photo for review.</p>}
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </section>
         </div>
     </SidebarLayout>;
 }

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import InputError from '@/Components/InputError';
-import PageNumberInput from '@/Components/PageNumberInput';
+import PaginationControls from '@/Components/PaginationControls';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
 
@@ -326,13 +326,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                                     Showing <span className="font-bold text-gray-900">{items.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, items.length)}</span>
                                     {' '}of <span className="font-bold text-gray-900">{items.length}</span> options.
                                 </p>
-                                <div className="flex items-center gap-2">
-                                    <button type="button" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Previous</button>
-                                    <span className="flex items-center gap-1 text-xs font-bold text-gray-600">
-                                        Page <PageNumberInput value={currentPage} max={totalPages} onChange={changePage} /> of {totalPages}
-                                    </span>
-                                    <button type="button" disabled={currentPage === totalPages} onClick={() => changePage(currentPage + 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Next</button>
-                                </div>
+                                <PaginationControls currentPage={currentPage} totalPages={totalPages} onChange={changePage} />
                             </div>
                         </div>
                     </section>

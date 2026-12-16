@@ -8,6 +8,7 @@ use App\Models\AssetApprovalHandoff;
 use App\Models\AssetChangeRequest;
 use App\Models\AssetImportBatch;
 use App\Models\AssetImportItem;
+use App\Models\AssetPhotoSubmission;
 use App\Models\Branch;
 use App\Models\Department;
 use App\Models\Position;
@@ -313,6 +314,64 @@ class AssetAccessControlTest extends TestCase
                 ->where('added.data.0.created_by', $supervisor->id));
     }
 
+    public function test_history_rejected_tab_holds_every_rejected_approval_and_follows_who_sent_it(): void
+    {
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $inventory = $this->userWithPosition('Inventory Assistant - Makati', 'Inventory');
+        $otherInventory = $this->userWithPosition('Inventory Assistant - Alabang', 'Inventory', $this->alabang);
+        $asset = $this->asset('MKT-00077', ['branch' => 'Makati']);
+
+        // An asset request and a photo from the same person, plus one request from someone else, all rejected;
+        // a pending request must not appear.
+        AssetChangeRequest::create(['requested_by' => $inventory->id, 'action' => 'admin.assets.update', 'summary' => 'Edit MKT-00077', 'payload' => [], 'status' => 'rejected', 'reviewed_by' => $supervisor->id, 'reviewed_at' => now()->subDay(), 'review_note' => 'Wrong serial number']);
+        AssetChangeRequest::create(['requested_by' => $otherInventory->id, 'action' => 'admin.assets.archive', 'summary' => 'Archive ALB-1', 'payload' => [], 'status' => 'rejected', 'reviewed_by' => $supervisor->id, 'reviewed_at' => now()->subDays(2), 'review_note' => 'Still in use']);
+        AssetChangeRequest::create(['requested_by' => $inventory->id, 'action' => 'admin.assets.update', 'summary' => 'Still waiting', 'payload' => [], 'status' => 'pending']);
+        AssetPhotoSubmission::create(['asset_id' => $asset->id, 'submission_type' => 'existing_asset', 'submitted_by' => $inventory->id, 'reviewed_by' => $supervisor->id, 'temporary_path' => 'x.jpg', 'status' => 'rejected', 'rejection_reason' => 'Photo is blurry', 'reviewed_at' => now()]);
+
+        $this->actingAs($inventory)->get(route('admin.assets.history', ['tab' => 'rejected']))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Admin/AssetHistory')
+                ->has('rejected.data', 2)
+                ->where('rejected.data.0.kind', 'photo')
+                ->where('rejected.data.0.reason', 'Photo is blurry')
+                ->where('rejected.data.0.asset_tag', 'MKT-00077')
+                ->where('rejected.data.1.action', 'admin.assets.update')
+                ->where('rejected.data.1.reason', 'Wrong serial number'));
+
+        $this->actingAs($otherInventory)->get(route('admin.assets.history', ['tab' => 'rejected']))
+            ->assertInertia(fn ($page) => $page->has('rejected.data', 1)->where('rejected.data.0.action', 'admin.assets.archive'));
+
+        $this->actingAs($supervisor)->get(route('admin.assets.history', ['tab' => 'rejected']))
+            ->assertInertia(fn ($page) => $page->has('rejected.data', 3));
+
+        $this->actingAs($supervisor)->get(route('admin.assets.history', ['tab' => 'rejected', 'search' => 'blurry']))
+            ->assertInertia(fn ($page) => $page->has('rejected.data', 1)->where('rejected.data.0.kind', 'photo'));
+    }
+    public function test_rejected_tab_scope_it_staff_switch_while_approvers_and_inventory_do_not(): void
+    {
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $inventory = $this->userWithPosition('Inventory Assistant - Makati', 'Inventory');
+
+        foreach ([[$associate, 'Associate edit'], [$inventory, 'Inventory edit']] as [$sender, $summary]) {
+            AssetChangeRequest::create(['requested_by' => $sender->id, 'action' => 'admin.assets.update', 'summary' => $summary, 'payload' => [], 'status' => 'rejected', 'reviewed_by' => $supervisor->id, 'reviewed_at' => now(), 'review_note' => 'No']);
+        }
+
+        // IT staff start on their own rejections and can switch to everyone's.
+        $this->actingAs($associate)->get(route('admin.assets.history', ['tab' => 'rejected']))
+            ->assertInertia(fn ($page) => $page->where('canSwitchRejectedScope', true)->where('rejectedScope', 'mine')->has('rejected.data', 1)->where('rejected.data.0.summary', 'Associate edit'));
+        $this->actingAs($associate)->get(route('admin.assets.history', ['tab' => 'rejected', 'scope' => 'all']))
+            ->assertInertia(fn ($page) => $page->where('rejectedScope', 'all')->has('rejected.data', 2));
+
+        // The IT Supervisor acts directly, so there is nothing of theirs to filter: everyone's, no switch.
+        $this->actingAs($supervisor)->get(route('admin.assets.history', ['tab' => 'rejected', 'scope' => 'mine']))
+            ->assertInertia(fn ($page) => $page->where('canSwitchRejectedScope', false)->where('rejectedScope', 'all')->has('rejected.data', 2));
+
+        // Inventory only ever sees their own, even if they ask for everyone's.
+        $this->actingAs($inventory)->get(route('admin.assets.history', ['tab' => 'rejected', 'scope' => 'all']))
+            ->assertInertia(fn ($page) => $page->where('canSwitchRejectedScope', false)->where('rejectedScope', 'mine')->has('rejected.data', 1)->where('rejected.data.0.summary', 'Inventory edit'));
+    }
     public function test_my_assets_downloads_my_accountable_assets_as_excel(): void
     {
         $staff = $this->userWithPosition('Veterinarian', 'Clinic');

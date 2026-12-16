@@ -50,7 +50,7 @@ Verify: a forbidden page redirects to the dashboard; a forbidden action returns 
 ## 3. Feature checklist
 
 ### 3.1 Asset Overview (list)
-- [ ] List loads; search by name/tag/branch/department; filters (branch, category, department, condition, warranty, personnel, date range, clearance); column picker.
+- [ ] List loads; search by name/tag/branch/department; filters (branch, category, **photo (with/without)**, department, condition, warranty, personnel, date range, clearance); column picker.
 - [ ] Pagination: Previous / **Page [n] of N** / Next. Typing a page number + Enter jumps. Same control on every list (see 3.12).
 - [ ] Select rows, "Select visible", "show only selected". Selection survives paging.
 - [ ] Export Excel: overview popup (stats, search, paging), download opens with the clinic logo, text cells are not formulas.
@@ -69,6 +69,7 @@ Verify: a forbidden page redirects to the dashboard; a forbidden action returns 
 ### 3.3 Edit / Add (Asset Entry)
 - [ ] Tag is automatic and locked; changing branch changes the tag prefix (preview via next-tag).
 - [ ] Quantity 2 to 50 creates that many separate assets with consecutive tags; above 50 is rejected. Serial, model, color, remarks, condition, photo are per unit.
+- [ ] Asset Entry has two tabs, **Register New Asset** and **Submit Photo**; a half-filled form survives switching tabs; `?asset_id=` opens Submit Photo.
 - [ ] Photo upload (max 5 MB; larger shows an error) goes to photo review.
 - [ ] Inventory in Makati cannot create or edit an Alabang asset (403).
 - [ ] Edit: change fields as direct user (applies) vs request user (pending).
@@ -103,13 +104,14 @@ Photo Submissions: submit a photo as a permitted user; reviewer approves/rejects
 Staff Requests: see 3.9.
 
 ### 3.6 Asset History
-- [ ] Three lists: Added, Archived, Requests. Requests lists only add, archive and restore requests (edits and transfers are in Asset Approvals > History). IT staff and Inventory restore from the Archived list here. Filters work. Same pager (Previous / Page [n] / Next) on each list.
+- [ ] Four lists: Added, Archived, Requests, **Rejected**. Rejected holds every rejected asset request and photo submission (search, From/To dates, 15 per page): Executives and IT Supervisor see everyone's; IT staff get a **Mine / Everyone** switch; Inventory and Procurement see only their own (even with `?scope=all`).
+- [ ] Added, Archived, Requests: Requests lists only add, archive and restore requests (edits and transfers are in Asset Approvals > History). IT staff and Inventory restore from the Archived list here. Filters work. Same pager (Previous / Page [n] / Next) on each list.
 - [ ] Visible only to Executives, IT, Inventory, Procurement.
 
 ### 3.7 Print Asset Stickers
-- [ ] Search; per-row checkboxes; **Select Visible** selects only the current page.
-- [ ] **Header checkbox selects every asset matching the search across all pages** (every active asset with no search: 587 at time of writing); shows a partial state when some are ticked; clicking again clears them. Button shows `Download PDF (n)`.
-- [ ] PDF downloads with QR codes. Scanning a QR opens `APP_URL/a/{qr_code}` public view; assets with a photo show it.
+- [ ] Search and **branch filter**; per-row checkboxes. The **header checkbox selects only the rows on the current page** (partial state when some are ticked).
+- [ ] **Select All / Deselect All** selects every asset matching the search and branch across all pages (every active asset with no filter); button shows `Download PDF (n)`.
+- [ ] PDF downloads with QR codes (about 20% larger than before, no box lines around them; scan a printed sticker with a phone). Scanning a QR opens `APP_URL/a/{qr_code}` public view; assets with a photo show it.
 - [ ] Procurement has no access to this page.
 
 ### 3.8 Archived Assets
