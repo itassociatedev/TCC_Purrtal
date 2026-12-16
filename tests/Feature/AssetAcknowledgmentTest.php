@@ -209,6 +209,15 @@ class AssetAcknowledgmentTest extends TestCase
                 $this->assertNull($assets['MKT-00009']['acknowledgment_status']);
                 $this->assertArrayNotHasKey('open_assignments', $assets['MKT-00006']);
                 $this->assertTrue($page->toArray()['props']['canRecordPaperAcknowledgment']);
+
+                $props = $page->toArray()['props'];
+                $this->assertArrayNotHasKey('rejectedPhotoSubmissions', $props);
+                $this->assertArrayNotHasKey('role', $assets['MKT-00008']['accountable_users'][0]);
+                $this->assertArrayNotHasKey('has_global_access', $assets['MKT-00008']['accountable_users'][0]);
+                $this->assertArrayNotHasKey('email', $assets['MKT-00008']['accountable_users'][0]);
+                $this->assertArrayNotHasKey('role', $props['users'][0]);
+                $this->assertArrayNotHasKey('has_password', $props['users'][0]);
+                $this->assertArrayNotHasKey('email', $props['users'][0]);
             });
     }
 
@@ -229,7 +238,7 @@ class AssetAcknowledgmentTest extends TestCase
 
     // ---- Task 3.4: PDFs (bug E) ----
 
-    public function test_staff_pdf_uses_the_assigned_date_and_prints_no_acknowledgment_only_supervisor_approval(): void
+    public function test_staff_pdf_prints_the_employee_acknowledgment_form_with_blank_handwritten_dates(): void
     {
         $employee = User::factory()->create(['name' => 'Ana Cruz']);
         $row = $this->assign($employee);
@@ -237,11 +246,10 @@ class AssetAcknowledgmentTest extends TestCase
 
         $pdf = $this->actingAs($employee)->get(route('staff.assets.accountability-pdf'))->assertOk()->getContent();
 
-        $this->assertStringContainsString('March 14, 2026', $pdf);
-        $this->assertStringNotContainsString(now()->format('F j, Y'), $pdf);
-        $this->assertStringNotContainsString('Acknowledg', $pdf);
-        $this->assertStringContainsString('Approved by: IT Supervisor', $pdf);
-        $this->assertStringNotContainsString('Employee Signature', $pdf);
+        $this->assertStringNotContainsString('March 14, 2026', $pdf);
+        $this->assertStringContainsString('Acknowledgment', $pdf);
+        $this->assertStringContainsString('Employee Signature:', $pdf);
+        $this->assertStringContainsString('IT Dept. Representative:', $pdf);
     }
 
     public function test_admin_form_pdf_prints_the_issue_date_and_supervisor_approval(): void
