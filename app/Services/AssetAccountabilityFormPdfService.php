@@ -52,7 +52,7 @@ class AssetAccountabilityFormPdfService
 
     private const HEADERS = ['Item', 'Tag', 'Serial Number / Model', 'Condition', 'Remarks'];
 
-    private const ACKNOWLEDGMENT = 'I acknowledge that the above asset(s) are assigned to me and I am responsible for their safekeeping and proper use. I understand that I must report any loss, damage, or transfer of the asset(s) to the IT Department immediately. Upon separation from the company or reassignment, I will return the asset(s) in good condition, subject to final inspection.';
+    private const STATEMENT = 'The above asset(s) are assigned to the employee named above, who is responsible for their safekeeping and proper use. Any loss, damage, or transfer of the asset(s) must be reported to the IT Department immediately. Upon separation from the company or reassignment, the asset(s) must be returned in good condition, subject to final inspection.';
 
     /** Helvetica advance widths (1/1000 em) for ASCII 32..126. */
     private const HELVETICA = [
@@ -325,12 +325,12 @@ class AssetAccountabilityFormPdfService
 
     private function signoff(): void
     {
-        $lines = $this->wrap(self::ACKNOWLEDGMENT, self::RIGHT - self::LEFT, 9);
+        $lines = $this->wrap(self::STATEMENT, self::RIGHT - self::LEFT, 9);
         $height = 19 + count($lines) * 15.5 + 78;
         $this->y -= 8;
         $this->ensureSpace($height);
 
-        $this->heading('Acknowledgment');
+        $this->heading('Accountability Statement');
         foreach ($lines as $line) {
             $this->text($line, self::LEFT, $this->y - 9, 9, false, self::INK);
             $this->y -= 15.5;
@@ -339,7 +339,7 @@ class AssetAccountabilityFormPdfService
         $this->y -= 46;
         $gap = 28.0;
         $column = (self::RIGHT - self::LEFT - $gap) / 2;
-        foreach ([['Employee Signature', self::LEFT], ['IT Dept. Representative', self::LEFT + $column + $gap]] as [$label, $x]) {
+        foreach ([['Approved by: IT Supervisor', self::LEFT]] as [$label, $x]) {
             $this->line($x, $this->y, $x + $column, $this->y, [0.42, 0.478, 0.549], 0.8);
             $this->text($label, $x, $this->y - 11, 8.5, false, self::LABEL);
             $this->text('Date:', $x, $this->y - 33, 8.5, false, self::LABEL);

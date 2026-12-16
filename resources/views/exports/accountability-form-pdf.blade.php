@@ -13,7 +13,7 @@ Date: {{ $generatedAt->format('n/j/y') }}</div>
 <h2>{{ $title }}</h2><table><thead><tr><th>Item</th><th>Tag</th><th>Serial Number / Model</th><th>Condition</th><th>Remarks</th></tr></thead><tbody>
 @forelse($items as $asset)<tr><td>{{ $asset->name }}</td><td>{{ $asset->asset_tag }}</td><td>{{ $asset->serial_no ?: ($asset->model_no ?: '') }}</td><td>{{ $asset->condition ?: '' }}</td><td>{{ $asset->remarks ?: '' }}</td></tr>@empty<tr><td colspan="5">No assets assigned.</td></tr>@endforelse
 </tbody></table>@endforeach
-<h2>Acknowledgment</h2><div class="ack">I acknowledge that the above asset(s) are assigned to me and I am responsible for their safekeeping and proper use. I understand that I must report any loss, damage, or transfer of the asset(s) to the IT Department immediately. Upon separation from the company or reassignment, I will return the asset(s) in good condition, subject to final inspection.</div>
-<div class="signatures"><div class="signature">Employee Signature<br><br>Date: ____________________</div><div class="signature">IT Dept. Representative<br><br>Date: ____________________</div></div>
+<h2>Accountability Statement</h2><div class="ack">The above asset(s) are assigned to the employee named above, who is responsible for their safekeeping and proper use. Any loss, damage, or transfer of the asset(s) must be reported to the IT Department immediately. Upon separation from the company or reassignment, the asset(s) must be returned in good condition, subject to final inspection.</div>
+<div class="signatures"><div class="signature">Approved by: IT Supervisor<br><br>Date: ____________________</div></div>
 <button class="print" onclick="window.print()">Print / Save as PDF</button>
 </body></html>

@@ -112,6 +112,15 @@ class AssetBranchLocationService
             return null;
         }
 
+        // Workbooks and the branch picker label a sub-location "Back Office (Makati)": match on "Back Office".
+        $plain = trim((string) preg_replace('/\s*\([^)]*\)\s*$/', '', $normalized));
+        if ($plain !== '' && $plain !== $normalized) {
+            $code = self::codeForBranch($plain);
+            if ($code) {
+                return $code;
+            }
+        }
+
         $hasLocationTable = self::hasLocationTable();
         $location = $hasLocationTable
             ? AssetBranchLocation::query()

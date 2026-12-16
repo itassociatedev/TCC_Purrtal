@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -33,12 +33,13 @@ const matchesTeam = (user, branch, department) => {
 
 const membersForTeam = (users, branch, department) => users.filter(user => matchesTeam(user, branch, department));
 
-export default function AssetsAccountabilityModal({ show, onClose, asset, users = [], leaderUserIds = [], onSubmit }) {
+export default function AssetsAccountabilityModal({ show, onClose, asset, users = [], leaderUserIds = [], branches = [], departments = [], areasByBranch = {}, onSubmit }) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [search, setSearch] = useState('');
     const [showUserList, setShowUserList] = useState(true);
     const [branch, setBranch] = useState(valueOf(asset?.branch));
     const [department, setDepartment] = useState(valueOf(asset?.department));
+    const [area, setArea] = useState(valueOf(asset?.area));
     const form = useForm({ type: 'personal', user_ids: [], team_leader_id: null });
     const [droppedHolders, setDroppedHolders] = useState([]);
 
@@ -75,6 +76,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
         setDroppedHolders(currentHolders.filter(user => !pickableIds.has(Number(user.id))).map(user => user.name || `Employee #${user.id}`));
         setBranch(nextBranch);
         setDepartment(nextDepartment);
+        setArea(valueOf(asset?.area));
         setSearch('');
         setShowUserList(true);
     }, [show, asset?.id]);
@@ -144,7 +146,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
     const handleSubmit = event => {
         event.preventDefault();
         setIsSubmitting(true);
-        form.post(route('admin.assets.accountability', asset.id), {
+        form.transform(data => ({ ...data, branch, department, area })).post(route('admin.assets.accountability', asset.id), {
             preserveScroll: true,
             onSuccess: () => {
                 setIsSubmitting(false);
@@ -155,13 +157,32 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
         });
     };
 
+    const areaChoices = [...new Set([...(areasByBranch[branch] || []), ...(area ? [area] : [])])].sort();
+    const changeBranch = value => {
+        setBranch(value);
+        if (area && !(areasByBranch[value] || []).includes(area)) setArea('');
+        if (form.data.type === 'shared') replaceWithScopedTeam(value, department);
+    };
+    const changeDepartment = value => {
+        setDepartment(value);
+        if (form.data.type === 'shared') replaceWithScopedTeam(branch, value);
+    };
+    const unassign = () => {
+        setIsSubmitting(true);
+        router.post(route('admin.assets.accountability', asset.id), { type: 'personal', user_ids: [], team_leader_id: null, branch, department, area }, {
+            preserveScroll: true,
+            onSuccess: () => { setIsSubmitting(false); onSubmit?.(); onClose(); },
+            onError: () => setIsSubmitting(false),
+        });
+    };
+
     return (
         <Modal show={show} onClose={onClose} maxWidth="lg">
             <form onSubmit={handleSubmit}>
                 <div className="max-h-[90vh] overflow-y-auto p-6">
                     <div className="mb-4 flex items-center justify-between">
                         <div>
-                            <h2 className="text-xl font-bold text-gray-900">Asset Accountability</h2>
+                            <h2 className="text-xl font-bold text-gray-900">Transfer Asset</h2>
                             <p className="text-xs text-gray-500">{asset?.asset_tag || asset?.name}</p>
                         </div>
                         <SecondaryButton type="button" onClick={onClose}>Close</SecondaryButton>
@@ -200,31 +221,30 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                             </div>
                         </div>
 
-                        {form.data.type === 'shared' && (
-                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                <div>
-                                    <label className="block text-xs font-bold text-gray-600">Branch for auto-selection</label>
-                                    <TextInput
-                                        className="mt-1 w-full"
-                                        value={branch}
-                                        onChange={event => setBranch(event.target.value)}
-                                        onBlur={() => replaceWithScopedTeam(branch, department)}
-                                        placeholder="Branch"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-gray-600">Department for auto-selection</label>
-                                    <TextInput
-                                        className="mt-1 w-full"
-                                        value={department}
-                                        onChange={event => setDepartment(event.target.value)}
-                                        onBlur={() => replaceWithScopedTeam(branch, department)}
-                                        placeholder="Department"
-                                    />
-                                </div>
-                                <p className="text-xs text-gray-500 sm:col-span-2">Changing the branch or department replaces the selected team with matching employees.</p>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <div>
+                                <label className="block text-xs font-bold text-gray-600">Branch</label>
+                                <select className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" value={branch} onChange={event => changeBranch(event.target.value)}>
+                                    <option value="">Select Branch</option>
+                                    {branches.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+                                </select>
                             </div>
-                        )}
+                            <div>
+                                <label className="block text-xs font-bold text-gray-600">Department</label>
+                                <select className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" value={department} onChange={event => changeDepartment(event.target.value)}>
+                                    <option value="">Select Department</option>
+                                    {[...new Set([...departments, ...(department ? [department] : [])])].map(item => <option key={item} value={item}>{item}</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-gray-600">Area</label>
+                                <select className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" value={area} onChange={event => setArea(event.target.value)} disabled={!branch}>
+                                    <option value="">Select Area</option>
+                                    {areaChoices.map(item => <option key={item} value={item}>{item}</option>)}
+                                </select>
+                            </div>
+                            {form.data.type === 'shared' && <p className="text-xs text-gray-500 sm:col-span-3">For a shared asset, changing the branch or department replaces the selected team with matching employees.</p>}
+                        </div>
 
                         <div>
                             <label className="mb-2 block text-sm font-medium text-gray-700">Team Leader</label>
@@ -306,9 +326,10 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                     </div>
 
                     <div className="mt-6 flex justify-end gap-3">
+                        <SecondaryButton type="button" onClick={unassign} disabled={isSubmitting || form.processing} className="mr-auto !text-amber-700">Unassign</SecondaryButton>
                         <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
                         <PrimaryButton disabled={isSubmitting || form.processing}>
-                            {isSubmitting || form.processing ? 'Saving...' : 'Save Accountability'}
+                            {isSubmitting || form.processing ? 'Saving...' : 'Save Transfer'}
                         </PrimaryButton>
                     </div>
                 </div>

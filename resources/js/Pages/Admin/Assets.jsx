@@ -1495,9 +1495,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                 {canManageAssets && (
                                                     <td className="px-6 py-4 whitespace-nowrap text-right font-medium">
                                                         <div className="flex justify-end items-center gap-3">
-                                                            {canAssign && <button onClick={() => openTransferModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Trans</button>}
                                                             {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
-                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-blue-600 hover:text-blue-900 font-bold text-xs">Acc</button>}
+                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
                                                             {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
                                                         </div>
                                                     </td>
@@ -2002,146 +2001,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 </form>
             </Modal>
 
-            <Modal show={isTransferModalOpen} onClose={closeTransferModal} maxWidth="md">
-                <form onSubmit={handleTransferSubmit} className="p-6">
-                    <h2 className="text-xl font-black text-gray-900 mb-6 uppercase tracking-wider">Transfer Asset</h2>
-                    <div className="space-y-4">
-                        <div className="flex flex-wrap gap-5 text-sm font-bold">
-                            <label className="flex items-center gap-2"><input type="radio" checked={data.accountability_type === 'personal'} onChange={() => { setData({ accountability_type: 'personal', user_ids: [], team_leader_id: '', user_id: '' }); setIsSharedEmployeeDropdownOpen(false); }} /> Personal Accountability</label>
-                            <label className="flex items-center gap-2"><input type="radio" checked={data.accountability_type === 'shared'} onChange={() => setData('accountability_type', 'shared')} /> Shared Accountability</label>
-                        </div>
-                        {data.accountability_type === 'shared' && <div className="rounded-md border border-indigo-100 bg-indigo-50/50 p-3">
-                            <div className="flex items-center justify-between"><p className="text-xs font-bold text-gray-600">Shared employees</p><button type="button" className="text-xs font-bold text-red-700 underline" onClick={() => setData('user_ids', data.team_leader_id ? [Number(data.team_leader_id)] : [])}>Clear selected</button></div>
-                            <div className="mt-2 rounded-md border border-indigo-200 bg-white p-2"><p className="mb-1 text-[11px] font-black uppercase tracking-wide text-gray-500">Selected employees ({selectedTransferUsers.length})</p>{selectedTransferUsers.length ? <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">{selectedTransferUsers.map(user => { const isTeamLeader = Number(user.id) === Number(data.team_leader_id); return <span key={user.id} className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-1 text-xs font-bold text-indigo-800">{user.name}{isTeamLeader ? ' • team leader' : <button type="button" onClick={() => setData({ ...data, user_ids: data.user_ids.filter(id => Number(id) !== Number(user.id)), team_leader_id: Number(data.team_leader_id) === Number(user.id) ? '' : data.team_leader_id })} className="font-black text-red-600" aria-label={`Remove ${user.name}`}>×</button>}</span>; })}</div> : <p className="text-xs text-gray-500">No employees selected.</p>}</div>
-                            <div
-                                className="relative mt-2"
-                                onBlur={event => {
-                                    if (!event.currentTarget.contains(event.relatedTarget)) setIsSharedEmployeeDropdownOpen(false);
-                                }}
-                            >
-                                <input
-                                    ref={sharedEmployeeSearchInputRef}
-                                    type="text"
-                                    value={sharedEmployeeSearch}
-                                    onFocus={() => setIsSharedEmployeeDropdownOpen(true)}
-                                    onChange={event => {
-                                        setSharedEmployeeSearch(event.target.value);
-                                        setIsSharedEmployeeDropdownOpen(true);
-                                    }}
-                                    onKeyDown={event => {
-                                        if (event.key === 'Escape') setIsSharedEmployeeDropdownOpen(false);
-                                        if (event.key === 'ArrowDown' && isSharedEmployeeDropdownOpen && sharedEmployeeChoices.length) {
-                                            event.preventDefault();
-                                            document.getElementById('shared-employee-options')?.querySelector('button')?.focus();
-                                        }
-                                        if (event.key === 'Enter') {
-                                            event.preventDefault();
-                                            if (isSharedEmployeeDropdownOpen && sharedEmployeeChoices.length) selectSharedEmployee(sharedEmployeeChoices[0]);
-                                        }
-                                    }}
-                                    aria-label="Search employees to add"
-                                    aria-expanded={isSharedEmployeeDropdownOpen}
-                                    aria-controls={isSharedEmployeeDropdownOpen ? 'shared-employee-options' : undefined}
-                                    aria-autocomplete="list"
-                                    autoComplete="off"
-                                    className="w-full rounded-md border-gray-300 bg-white py-2 pl-3 pr-10 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                                    placeholder="Choose an employee or type to search..."
-                                />
-                                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
-                                    <svg className="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                                        <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
-                                    </svg>
-                                </div>
-                                {isSharedEmployeeDropdownOpen && (
-                                    <div id="shared-employee-options" role="listbox" aria-label="Matching employees" className="absolute z-50 mt-1 max-h-52 w-full overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
-                                        {sharedEmployeeChoices.length ? sharedEmployeeChoices.map(user => (
-                                            <button
-                                                key={user.id}
-                                                type="button"
-                                                role="option"
-                                                aria-selected="false"
-                                                onMouseDown={event => event.preventDefault()}
-                                                onClick={() => selectSharedEmployee(user)}
-                                                className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 focus:bg-indigo-50 focus:text-indigo-700 focus:outline-none"
-                                            >
-                                                {user.name} — {user.position?.name || user.position || 'No position'} ({user.department?.name || user.department || 'No department'})
-                                            </button>
-                                        )) : (
-                                            <p className="px-3 py-2 text-sm text-gray-500">No matching employees.</p>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                            <select className="mt-2 w-full rounded-md border-gray-300 text-sm" value={data.team_leader_id || ''} onChange={e => setData('team_leader_id', e.target.value)}><option value="">Select team leader</option>{transferLeaderCandidates.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
-                        </div>}
-                        {data.accountability_type === 'personal' && <>
-                        <div className="relative">
-                            <InputLabel value="New Assigned Personnel" className="font-black text-xs" />
-                            <div className="relative mt-1">
-                                <input
-                                    type="text"
-                                    className="w-full border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm font-bold py-2 pl-3 pr-10 cursor-pointer bg-white"
-                                    placeholder="Search personnel..."
-                                    value={isUserDropdownOpen ? userSearchTerm : (getSelectedUserName(data.user_id) || '')}
-                                    onClick={() => { setIsUserDropdownOpen(true); setUserSearchTerm(''); }}
-                                    onChange={(e) => { setUserSearchTerm(e.target.value); setIsUserDropdownOpen(true); }}
-                                    onBlur={() => setTimeout(() => setIsUserDropdownOpen(false), 200)}
-                                />
-                                <div className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
-                                    <svg className="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
-                                </div>
-                            </div>
-                            {isUserDropdownOpen && (
-                                <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-auto">
-                                    <ul className="py-1 text-sm font-bold text-gray-700">
-                                        <li className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${!data.user_id ? 'bg-indigo-50 font-black text-indigo-700' : ''}`}
-                                            onMouseDown={(e) => { e.preventDefault(); setData('user_id', ''); setIsUserDropdownOpen(false); }}>
-                                            - None -
-                                        </li>
-                                        {safeUsers.filter(u => u && u.id && getSafeStr(u.name).includes(getSafeStr(userSearchTerm))).map((u) => (
-                                            <li key={u.id} className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${String(data.user_id) === String(u.id) ? 'bg-indigo-50 font-black text-indigo-700' : ''}`}
-                                                onMouseDown={(e) => { e.preventDefault(); setData('user_id', u.id); setIsUserDropdownOpen(false); }}>
-                                                {u.name}
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-                            )}
-                        </div>
-                        </>}
-
-                        <div>
-                            <InputLabel value="New Branch" className="font-black text-xs" />
-                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
-                                <option value="">Select Branch</option>
-                                {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
-                            </select>
-                        </div>
-                        
-                        <div>
-                            <InputLabel value="New Department" className="font-black text-xs" />
-                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.department || ''} onChange={e => setData('department', e.target.value)}>
-                                <option value="">Select Department</option>
-                                {allDepartments.map((dept, idx) => <option key={idx} value={dept}>{dept}</option>)}
-                            </select>
-                        </div>
-                        
-                        <div>
-                            <InputLabel value="Area" className="font-black text-xs" />
-                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.area || ''} onChange={e => setData('area', e.target.value)} disabled={!data.branch}>
-                                <option value="">Select Area</option>
-                                {areaOptionsFor(data.branch, data.area).map(area => <option key={area} value={area}>{area}</option>)}
-                            </select>
-                        </div>
-
-                    </div>
-
-                    <div className="mt-8 flex justify-end gap-3 border-t pt-4">
-                        <SecondaryButton type="button" onClick={unassignTransferAsset} className="mr-auto font-black uppercase tracking-wider text-xs !text-amber-700">Unassign</SecondaryButton><SecondaryButton type="button" onClick={closeTransferModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" disabled={processing} className="font-black uppercase tracking-wider text-xs">Confirm</PrimaryButton>
-                    </div>
-                </form>
-            </Modal>
 
             <Modal show={isImportModalOpen} onClose={closeImportModal} maxWidth="md">
                 <form onSubmit={handleImportSubmit} className="p-6">
@@ -2307,6 +2166,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 asset={selectedAssetForAccountability}
                 users={safeUsers}
                 leaderUserIds={leaderUserIds}
+                branches={safeBranches.map(branch => ({ value: branchName(branch), label: branchLabel(branch) })).filter(item => item.value)}
+                departments={allDepartments}
+                areasByBranch={areasByBranch}
                 onSubmit={() => {
                     // Refresh assets after accountability change
                     router.get(route('admin.assets.index'), {}, { preserveState: true, preserveScroll: true });

@@ -68,18 +68,8 @@ export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) 
                                     {mine.type === 'shared' ? (mine.is_team_leader ? 'Shared — you are the team leader' : `Shared — leader: ${mine.leader_name || 'none yet'}`) : 'Personal'}
                                     {' · '}assigned {formatDate(mine.assigned_at)}
                                 </p>
-                                {(mine.pending || mine.acknowledged_at) && (
-                                    <p className="text-sm text-gray-600">
-                                        {mine.pending
-                                            ? <span className="font-bold text-amber-700">Not acknowledged yet</span>
-                                            : `Acknowledged ${mine.acknowledgment_method === 'paper' ? 'on paper' : 'in the app'} on ${formatDate(mine.acknowledged_at)}`}
-                                    </p>
-                                )}
                             </div>
                             <div className="flex flex-wrap gap-2">
-                                {mine.pending && (
-                                    <button type="button" onClick={() => onAction('acknowledge')} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-amber-700">Acknowledge</button>
-                                )}
                                 <button type="button" disabled={mine.has_open_issue} title={mine.has_open_issue ? 'You already have an open issue report for this asset.' : undefined} onClick={() => onAction('issue')} className="rounded-md border border-rose-200 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-rose-700 hover:bg-rose-50 disabled:opacity-50">Report an issue</button>
                                 {mine.can_request_return && (
                                     <button type="button" disabled={mine.has_open_return} title={mine.has_open_return ? 'You already asked to return this asset.' : undefined} onClick={() => onAction('return')} className="rounded-md border border-violet-200 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-violet-700 hover:bg-violet-50 disabled:opacity-50">Request return</button>
@@ -94,7 +84,7 @@ export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) 
                                     {mine.members.map(member => (
                                         <li key={member.name + String(member.is_team_leader)} className="rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-700">
                                             {member.name}{member.is_you ? ' (you)' : ''}{member.is_team_leader ? ' · leader' : ''}
-                                            {!member.acknowledged && <span className="ml-1 font-bold text-amber-600">· pending</span>}
+                                            
                                         </li>
                                     ))}
                                 </ul>

@@ -8,6 +8,7 @@ import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import PhotoReview from '@/Pages/Assets/PhotoReview';
 import AssetStaffRequests from '@/Pages/Admin/AssetStaffRequests';
+import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 
 const localDateTime = date => {
     const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -17,7 +18,7 @@ const localDateTime = date => {
 const formatDate = value => value ? new Date(value).toLocaleString() : '—';
 
 const requestDetailGroups = [
-    { title: 'Asset', fields: [['name', 'Name'], ['asset_tag', 'Asset tag'], ['category', 'Category'], ['classification', 'Classification']] },
+    { title: 'Asset', fields: [['name', 'Name'], ['asset_tag', 'Asset tag'], ['sticker_code', 'Sticker code'], ['t_number', 'T-number'], ['category', 'Category'], ['classification', 'Classification']] },
     { title: 'Location', fields: [['branch', 'Branch'], ['department', 'Department'], ['area', 'Area']] },
     { title: 'Assignment', fields: [['assigned_personnel', 'Assigned to'], ['accountability_type', 'Accountability'], ['type', 'Accountability']] },
     { title: 'Condition and status', fields: [['condition', 'Condition'], ['asset_status', 'Status']] },
@@ -30,6 +31,8 @@ const hiddenRequestFields = new Set([
     'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'supplier_id', 'units',
     'file', 'image', 'image_path', 'photo_path', 'accountability_form',
     'user', 'supplier', 'created_at', 'updated_at', '_token', '_method',
+    'accountable_users', 'accountableUsers', 'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status',
+    'pending_assignment_ids', 'disabled_holders',
 ]);
 
 const humanizeField = field => field
@@ -72,7 +75,8 @@ const displayDetailValue = (field, value) => {
     return String(value);
 };
 
-function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers = [] }) {
+function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers = [], files = [] }) {
+    const photos = files.filter(file => file.download_url && String(file.mime || '').startsWith('image/'));
     const displayedFields = new Set(requestDetailGroups.flatMap(group => group.fields.map(([field]) => field)));
     const groupedFields = requestDetailGroups.map(group => ({
         ...group,
@@ -93,20 +97,33 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers
             .filter(detail => detail.value),
     })).filter(unit => unit.values.length > 0) : [];
 
-    if (!groupedFields.length && !additionalFields.length && !units.length && !relatedAssets.length && !relatedUsers.length) {
+    if (!groupedFields.length && !additionalFields.length && !units.length && !relatedAssets.length && !relatedUsers.length && !photos.length) {
         return <p className="text-sm text-gray-500">This request has no additional field details.</p>;
     }
 
     return (
         <div className="space-y-4 border-t border-gray-200 p-4">
+            {photos.length > 0 && (
+                <section>
+                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Attached photo{photos.length > 1 ? 's' : ''}</h3>
+                    <div className="flex flex-wrap gap-3">
+                        {photos.map((file, index) => (
+                            <a key={`${file.name}-${index}`} href={file.download_url} target="_blank" rel="noreferrer" title={`${file.name} — open full size`}>
+                                <img src={file.download_url} alt={file.name} className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-white object-contain" />
+                            </a>
+                        ))}
+                    </div>
+                </section>
+            )}
             {relatedAssets.length > 0 && (
                 <section>
                     <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Affected assets</h3>
                     <div className="flex flex-wrap gap-2">
                         {relatedAssets.map(asset => (
-                            <span key={asset.id} className="rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm">
-                                <span className="font-mono font-bold text-indigo-700">{asset.asset_tag || `Asset #${asset.id}`}</span>
-                                {asset.name && <span className="ml-2 text-gray-700">{asset.name}</span>}
+                            <span key={asset.id} className="flex items-center gap-3 rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm">
+                                {assetPhotoUrl(asset) && <img src={assetPhotoUrl(asset)} alt="" onError={event => { event.currentTarget.style.display = 'none'; }} className="h-12 w-12 rounded-md border border-gray-200 object-cover" />}
+                                <span><span className="font-mono font-bold text-indigo-700">{asset.asset_tag || `Asset #${asset.id}`}</span>
+                                {asset.name && <span className="ml-2 text-gray-700">{asset.name}</span>}</span>
                             </span>
                         ))}
                     </div>
@@ -229,6 +246,134 @@ function HandoffControl({ type, id, holder, associates }) {
     );
 }
 
+const statusPill = status => status === 'pending'
+    ? 'bg-amber-50 text-amber-700 ring-amber-200'
+    : status === 'approved' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-red-50 text-red-700 ring-red-200';
+
+/** What kind of change a request is, as a short colour-coded label (readable without reading the sentence). */
+const requestTypes = {
+    'admin.assets.store': ['New', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
+    'admin.assets.update': ['Edit', 'bg-sky-50 text-sky-700 ring-sky-200'],
+    'admin.assets.archive': ['Archive', 'bg-orange-50 text-orange-700 ring-orange-200'],
+    'admin.assets.bulk-archive': ['Archive', 'bg-orange-50 text-orange-700 ring-orange-200'],
+    'admin.assets.archived.restore': ['Restore', 'bg-teal-50 text-teal-700 ring-teal-200'],
+    'admin.assets.accountability': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
+    'admin.assets.bulk-transfer': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
+    'admin.assets.unassign': ['Unassign', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
+    'admin.assets.confirm-return': ['Return', 'bg-violet-50 text-violet-700 ring-violet-200'],
+    'admin.assets.import': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
+    'admin.assets.import-workbook': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
+    'admin.assets.import-batches.reverse': ['Undo import', 'bg-rose-50 text-rose-700 ring-rose-200'],
+};
+
+/** "Edit asset: AST-1D78 — Litter Box" -> "AST-1D78 — Litter Box": the type already has its own label. */
+const requestTarget = summary => {
+    const text = String(summary || '');
+    const index = text.indexOf(': ');
+    return index > -1 ? text.slice(index + 2) : text;
+};
+
+const timeAgo = value => {
+    if (!value) return '—';
+    const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${hours} h ago`;
+    const days = Math.round(hours / 24);
+    return days < 8 ? `${days} d ago` : new Date(value).toLocaleDateString();
+};
+
+const rowGrid = 'grid grid-cols-[1.25rem_1.25rem_5.5rem_minmax(0,1fr)_9rem_6rem_12rem] items-center gap-x-3';
+
+function Chevron({ open }) {
+    return (
+        <svg className={`h-4 w-4 text-gray-400 transition-transform ${open ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+        </svg>
+    );
+}
+
+/** One request = one quiet row. Everything else (details, files, hand-off, reject reason) opens on demand. */
+function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, holder, associates, selected, onToggle }) {
+    const [open, setOpen] = useState(false);
+    const [rejecting, setRejecting] = useState(false);
+    const [note, setNote] = useState('');
+    const [busy, setBusy] = useState(false);
+    const pending = change.status === 'pending';
+    const [typeLabel, typeStyle] = requestTypes[change.action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
+    const send = (decision, body) => router.post(route(`admin.assets.approvals.${decision}`, change.id), body, {
+        preserveScroll: true,
+        onStart: () => setBusy(true),
+        onFinish: () => setBusy(false),
+    });
+    const stop = event => event.stopPropagation();
+
+    return (
+        <div className={selected ? 'bg-indigo-50/50' : ''}>
+            <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={() => setOpen(value => !value)}>
+                <span onClick={stop} className="flex">
+                    {queueActive && pending
+                        ? <input type="checkbox" aria-label={`Select request ${change.id}`} checked={selected} onChange={onToggle} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
+                        : null}
+                </span>
+                <Chevron open={open} />
+                <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
+                <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-gray-900" title={change.summary}>{requestTarget(change.summary)}</span>
+                    {change.failure_message && <span className="block truncate text-xs font-medium text-red-600">Could not be applied</span>}
+                </span>
+                <span className="truncate text-sm text-gray-600" title={change.requester?.name}>{change.requester?.name || 'Former user'}</span>
+                <span className="text-sm text-gray-500" title={formatDate(change.created_at)}>{timeAgo(change.created_at)}</span>
+                <span onClick={stop} className="flex items-center justify-end gap-2">
+                    {pending && canApprove ? (
+                        <>
+                            <button type="button" disabled={busy} onClick={() => { setOpen(true); setRejecting(true); }} className="rounded-md border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Reject</button>
+                            <button type="button" disabled={busy} onClick={() => send('approve', { note: '' })} className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">Approve</button>
+                        </>
+                    ) : (
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset ${statusPill(change.status)}`}>{change.status}</span>
+                    )}
+                </span>
+            </div>
+
+            {open && (
+                <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 pl-[3.75rem]">
+                    <p className="text-sm text-gray-700">{change.summary}</p>
+                    {!pending && (
+                        <p className="text-xs text-gray-500">
+                            {change.status === 'approved' ? 'Approved' : 'Rejected'} by {change.reviewer?.name || 'Former user'}{change.approved_for?.name ? ` for ${change.approved_for.name}` : ''} · {formatDate(change.reviewed_at)}
+                            {change.review_note ? ` · “${change.review_note}”` : ''}
+                        </p>
+                    )}
+                    {change.failure_message && <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">Could not be applied: {change.failure_message}</p>}
+                    {change.files?.length > 0 && (
+                        <p className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                            Files:
+                            {change.files.map((file, index) => file.download_url
+                                ? <a key={`${file.name}-${index}`} href={file.download_url} className="rounded bg-white px-2 py-0.5 font-semibold text-indigo-700 ring-1 ring-gray-200 hover:bg-indigo-50">{file.name}</a>
+                                : <span key={`${file.name}-${index}`} className="rounded bg-white px-2 py-0.5 ring-1 ring-gray-200">{file.name}</span>)}
+                        </p>
+                    )}
+                    <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
+                        <ApprovalRequestDetails payload={change.payload} relatedAssets={change.related_assets} relatedUsers={change.related_users} files={change.files} />
+                    </div>
+                    {pending && canHandOff && showHandoff && (
+                        <HandoffControl type="change" id={change.id} holder={holder} associates={associates} />
+                    )}
+                    {rejecting && pending && canApprove && (
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input autoFocus value={note} onChange={event => setNote(event.target.value)} maxLength="1000" placeholder="Why are you rejecting this? (required)" className="min-w-0 flex-1 rounded-md border-gray-300 text-sm shadow-sm focus:border-red-400 focus:ring-red-400" />
+                            <button type="button" disabled={busy || !note.trim()} onClick={() => send('reject', { note: note.trim() })} className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">Reject request</button>
+                            <button type="button" onClick={() => { setRejecting(false); setNote(''); }} className="text-sm text-gray-500 hover:underline">Cancel</button>
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 export default function AssetApprovals({
     requests,
     pendingChangeIds = [],
@@ -274,7 +419,7 @@ export default function AssetApprovals({
         : [...new Set([...current, ...pagePendingIds])]);
     const bulkAcknowledge = () => {
         if (selectedIds.length === 0) return;
-        if (!window.confirm(`Acknowledge and apply ${selectedIds.length} asset request(s)?`)) return;
+        if (!window.confirm(`Approve and apply ${selectedIds.length} asset request(s)?`)) return;
         router.post(route('admin.assets.approvals.bulk-approve'), { ids: selectedIds }, {
             preserveScroll: true,
             onSuccess: () => setSelectedIds([]),
@@ -431,179 +576,86 @@ export default function AssetApprovals({
                 )}
 
                 {tab === 'changes' && (
-                <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-                    <div className="border-b border-gray-200 p-5">
-                        <h1 className="text-lg font-black text-gray-900">
-                            {requestView === 'mine' ? 'My submissions and feedback' : requestView === 'history' ? 'Asset approval history' : 'Asset change requests'}
-                        </h1>
-                        <p className="mt-1 text-sm text-gray-500">
-                            {requestView === 'history'
-                                ? 'Approved and rejected asset changes, including reviewer feedback.'
-                                : 'Every asset addition, edit, import, assignment and archive made by IT staff, Inventory or Procurement waits here until the IT Supervisor acknowledges it. The IT Supervisor and EVP apply their own changes directly.'}
-                        </p>
-                        <div className="mt-4 flex gap-2" role="tablist" aria-label="Asset change request lists">
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={requestView === 'queue'}
-                                onClick={() => setRequestView('queue')}
-                                className={`rounded-md px-3 py-2 text-sm font-semibold ${requestView === 'queue' ? 'bg-indigo-100 text-indigo-800' : 'text-gray-600 hover:bg-gray-100'}`}
-                            >
-                                Review queue
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={requestView === 'mine'}
-                                onClick={() => setRequestView('mine')}
-                                className={`rounded-md px-3 py-2 text-sm font-semibold ${requestView === 'mine' ? 'bg-indigo-100 text-indigo-800' : 'text-gray-600 hover:bg-gray-100'}`}
-                            >
-                                My submissions
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={requestView === 'history'}
-                                onClick={() => setRequestView('history')}
-                                className={`rounded-md px-3 py-2 text-sm font-semibold ${requestView === 'history' ? 'bg-indigo-100 text-indigo-800' : 'text-gray-600 hover:bg-gray-100'}`}
-                            >
-                                History ({history?.total ?? historyRows.length})
-                            </button>
+                <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 pt-4">
+                        <div className="flex gap-6" aria-label="Asset change request lists">
+                            {[['queue', `Pending${pendingChangeIds.length ? ` (${pendingChangeIds.length})` : ''}`], ['mine', 'My requests'], ['history', 'History']].map(([key, label]) => (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    aria-current={requestView === key ? 'true' : undefined}
+                                    onClick={() => setRequestView(key)}
+                                    className={`-mb-px border-b-2 pb-3 text-sm font-semibold ${requestView === key ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
+                                >
+                                    {label}
+                                </button>
+                            ))}
                         </div>
                         {requestView === 'queue' && !canApprove && (
-                            <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                                You can review request details, but only the IT Supervisor, the EVP, a delegated approver, or someone a task was handed to can approve or reject them.
-                            </p>
+                            <p className="pb-3 text-xs text-amber-700">View only: the IT Supervisor, EVP or a delegate approves these.</p>
                         )}
                     </div>
+
+                    <div className="overflow-x-auto"><div className="min-w-[46rem]">
                     {queueActive && pagePendingIds.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-indigo-50/60 px-5 py-3">
-                            <label className="inline-flex items-center gap-2 text-sm font-bold text-gray-700">
-                                <input type="checkbox" checked={allOnPageSelected} onChange={togglePage} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
-                                Select this page
-                            </label>
-                            {pendingChangeIds.length > pagePendingIds.length && (
-                                <button type="button" onClick={() => setSelectedIds(pendingChangeIds)} className="text-sm font-bold text-indigo-700 underline">
-                                    Select all {pendingChangeIds.length} pending
-                                </button>
-                            )}
-                            {selectedIds.length > 0 && (
-                                <button type="button" onClick={() => setSelectedIds([])} className="text-sm font-semibold text-gray-500 underline">Clear</button>
-                            )}
-                            <span className="text-sm text-gray-600">{selectedIds.length} selected</span>
-                            <PrimaryButton type="button" disabled={selectedIds.length === 0} onClick={bulkAcknowledge} className="ml-auto">
-                                Acknowledge selected ({selectedIds.length})
-                            </PrimaryButton>
+                        selectedIds.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-3 border-b border-indigo-100 bg-indigo-50 px-5 py-2.5">
+                                <span className="text-sm font-semibold text-indigo-900">{selectedIds.length} selected</span>
+                                {pendingChangeIds.length > selectedIds.length && (
+                                    <button type="button" onClick={() => setSelectedIds(pendingChangeIds)} className="text-sm font-medium text-indigo-700 hover:underline">Select all {pendingChangeIds.length}</button>
+                                )}
+                                <button type="button" onClick={() => setSelectedIds([])} className="text-sm text-gray-600 hover:underline">Clear</button>
+                                <PrimaryButton type="button" onClick={bulkAcknowledge} className="ml-auto">Approve {selectedIds.length}</PrimaryButton>
+                            </div>
+                        ) : (
+                            <div className={`${rowGrid} border-b border-gray-200 bg-gray-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500`}>
+                                <input type="checkbox" aria-label="Select all on this page" checked={allOnPageSelected} onChange={togglePage} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
+                                <span />
+                                <span>Type</span>
+                                <span>Request</span>
+                                <span>From</span>
+                                <span>When</span>
+                                <span />
+                            </div>
+                        )
+                    )}
+                    {!(queueActive && pagePendingIds.length > 0) && visibleRequestRows.length > 0 && (
+                        <div className={`${rowGrid} border-b border-gray-200 bg-gray-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500`}>
+                            <span />
+                            <span />
+                            <span>Type</span>
+                            <span>Request</span>
+                            <span>From</span>
+                            <span>When</span>
+                            <span className="text-right">{requestView === 'queue' ? '' : 'Status'}</span>
                         </div>
                     )}
+
                     <div className="divide-y divide-gray-100">
                         {visibleRequestRows.length === 0 ? (
-                            <p className="p-8 text-center text-sm text-gray-500">
+                            <p className="p-10 text-center text-sm text-gray-500">
                                 {requestView === 'mine'
                                     ? 'You have not submitted any asset changes.'
                                     : requestView === 'history'
-                                        ? 'No approved or rejected asset changes yet.'
-                                        : 'No pending asset change requests.'}
+                                        ? 'Nothing approved or rejected yet.'
+                                        : 'All caught up. Nothing is waiting for approval.'}
                             </p>
                         ) : visibleRequestRows.map(change => (
-                            <article key={change.id} className="space-y-4 p-5">
-                                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                                    {queueActive && change.status === 'pending' && (
-                                        <input type="checkbox" aria-label={`Select request ${change.id}`} checked={selectedIds.includes(change.id)} onChange={() => toggleOne(change.id)} className="mt-1 h-4 w-4 shrink-0 rounded border-gray-300 text-indigo-600" />
-                                    )}
-                                    <div className="flex-1">
-                                        <p className="font-bold text-gray-900">{change.summary}</p>
-                                        <p className="mt-1 text-xs text-gray-500">
-                                            Submitted by {change.requester?.name || 'Former user'} · {formatDate(change.created_at)}
-                                        </p>
-                                    </div>
-                                    <span className={`w-fit rounded-full px-2.5 py-1 text-xs font-bold uppercase ${change.status === 'pending' ? 'bg-amber-100 text-amber-800' : change.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
-                                        {change.status}
-                                    </span>
-                                </div>
-
-                                {change.files?.length > 0 && (
-                                    <div className="rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
-                                        <span className="font-semibold">Attachments:</span>
-                                        <ul className="mt-1 space-y-1">
-                                            {change.files.map((file, index) => (
-                                                <li key={`${file.name}-${index}`}>
-                                                    {file.download_url ? (
-                                                        <a href={file.download_url} className="inline-flex items-center gap-2 text-indigo-700 underline hover:text-indigo-900">
-                                                            {String(file.mime || '').startsWith('image/') && (
-                                                                <img src={file.download_url} alt={file.name} className="h-16 w-16 rounded object-cover" />
-                                                            )}
-                                                            {file.name}
-                                                        </a>
-                                                    ) : file.name}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                )}
-
-                                <details className="overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
-                                    <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
-                                        <span>View request details</span>
-                                        <span className="text-xs font-medium text-gray-500">Asset, assignment, and change information</span>
-                                    </summary>
-                                    <ApprovalRequestDetails
-                                        payload={change.payload}
-                                        relatedAssets={change.related_assets}
-                                        relatedUsers={change.related_users}
-                                    />
-                                </details>
-
-                                {change.failure_message && (
-                                    <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
-                                        Approval could not be applied: {change.failure_message}
-                                    </p>
-                                )}
-                                {change.status === 'rejected' && (
-                                    <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
-                                        Supervisor feedback: {change.review_note || 'No feedback was recorded.'}
-                                    </p>
-                                )}
-                                {change.status === 'approved' && change.review_note && (
-                                    <p className="rounded-md bg-gray-50 px-3 py-2 text-sm text-gray-700">
-                                        Review note: {change.review_note}
-                                    </p>
-                                )}
-                                {change.status !== 'pending' && (
-                                    <p className="text-xs text-gray-500">
-                                        Reviewed by {change.reviewer?.name || 'Former user'}{change.approved_for?.name ? ` on behalf of ${change.approved_for.name}` : ''} · {formatDate(change.reviewed_at)}
-                                    </p>
-                                )}
-
-                                {change.status === 'pending' && canHandOff && requestView === 'queue' && (
-                                    <HandoffControl type="change" id={change.id} holder={changeHandoffs[change.id]} associates={associates} />
-                                )}
-
-                                {change.status === 'pending' && canApprove && (
-                                    <div className="space-y-3 rounded-md border border-indigo-100 bg-indigo-50/50 p-3">
-                                        <label className="block text-sm font-semibold text-gray-700">
-                                            Review note (required when rejecting)
-                                            <textarea
-                                                value={notes[change.id] || ''}
-                                                onChange={event => setNotes(current => ({ ...current, [change.id]: event.target.value }))}
-                                                rows="2"
-                                                maxLength="1000"
-                                                className="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                                            />
-                                        </label>
-                                        <div className="flex flex-wrap justify-end gap-2">
-                                            <SecondaryButton type="button" disabled={!(notes[change.id] || '').trim()} onClick={() => review(change, 'reject')} className="!text-red-700">
-                                                Reject
-                                            </SecondaryButton>
-                                            <PrimaryButton type="button" onClick={() => review(change, 'approve')}>
-                                                Approve and apply
-                                            </PrimaryButton>
-                                        </div>
-                                    </div>
-                                )}
-                            </article>
+                            <ChangeRow
+                                key={change.id}
+                                change={change}
+                                queueActive={queueActive}
+                                canApprove={canApprove}
+                                canHandOff={canHandOff}
+                                showHandoff={requestView === 'queue'}
+                                holder={changeHandoffs[change.id]}
+                                associates={associates}
+                                selected={selectedIds.includes(change.id)}
+                                onToggle={() => toggleOne(change.id)}
+                            />
                         ))}
                     </div>
+                    </div></div>
                     <ServerPagination page={requestPage} pageName={requestView === 'mine' ? 'my_requests_page' : requestView === 'history' ? 'history_page' : 'requests_page'} label="request(s)" />
                 </section>
                 )}

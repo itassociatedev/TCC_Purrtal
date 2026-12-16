@@ -57,15 +57,14 @@ class AccountabilityPdfService
         $this->assetSection('Personal Accountability', $personalAssets);
         $this->assetSection('Shared Accountability', $sharedAssets);
 
-        // Give the acknowledgment and signatures their own page so they never collide
+        // Give the statement and approval signature their own page so they never collide
         // with long asset tables or get stranded below the printable area.
         $this->newPage();
-        $this->sectionHeading('Acknowledgment');
-        $acknowledgment = 'I acknowledge that the above asset(s) are assigned to me and I am responsible for their safekeeping and proper use. I understand that I must report any loss, damage, or transfer of the asset(s) to the IT Department immediately. Upon separation from the company or reassignment, I will return the asset(s) in good condition, subject to final inspection.';
-        $this->paragraph($acknowledgment, self::LEFT, 10, self::RIGHT - self::LEFT, 15, [0.17, 0.22, 0.25]);
+        $this->sectionHeading('Accountability Statement');
+        $statement = 'The above asset(s) are assigned to the employee named above, who is responsible for their safekeeping and proper use. Any loss, damage, or transfer of the asset(s) must be reported to the IT Department immediately. Upon separation from the company or reassignment, the asset(s) must be returned in good condition, subject to final inspection.';
+        $this->paragraph($statement, self::LEFT, 10, self::RIGHT - self::LEFT, 15, [0.17, 0.22, 0.25]);
         $this->y -= 28;
-        $this->signatureField('Employee Signature', 'Date', 340);
-        $this->signatureField('IT Department Representative', 'Date', 285);
+        $this->signatureField('Approved by: IT Supervisor', 'Date', 340);
 
         $this->finishPage();
 

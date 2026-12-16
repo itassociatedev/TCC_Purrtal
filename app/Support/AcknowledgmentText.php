@@ -32,12 +32,7 @@ final class AcknowledgmentText
     /** The remarks cell with the acknowledgment line added on its own sentence. */
     public static function remarksWith(?string $remarks, ?AssetAssignment $row): string
     {
-        $remarks = trim((string) $remarks);
-        $ack = self::forRow($row);
-        if ($ack === '') {
-            return $remarks;
-        }
-
-        return $remarks === '' ? $ack : $remarks.' / '.$ack;
+        // Acknowledgment is retired: remarks print as written (the supervisor's approval replaces it).
+        return trim((string) $remarks);
     }
 }

@@ -31,9 +31,8 @@ it('renders the empty state and acknowledgment without assigned assets', functio
 
     expect($pdf)->toStartWith('%PDF-1.4')
         ->toContain('No assets assigned')
-        ->toContain('Acknowledgment')
-        ->toContain('Employee Signature')
-        ->toContain('IT Department Representative')
+        ->toContain('Accountability Statement')
+        ->toContain('Approved by: IT Supervisor')
         ->toContain('%%EOF');
 });
 
@@ -44,7 +43,7 @@ it('includes every asset and creates continuation pages for large lists', functi
     expect($pdf)->toContain('GH-00001')
         ->toContain('GH-00045')
         ->toContain('PAGE 2')
-        ->toContain('Acknowledgment');
+        ->toContain('Accountability Statement');
 });
 
 it('wraps long remarks and escapes PDF delimiters', function () {
@@ -58,5 +57,5 @@ it('wraps long remarks and escapes PDF delimiters', function () {
     expect($pdf)->toContain('parentheses')
         ->toContain('LONG-END')
         ->toContain('Shared asset')
-        ->toContain('IT Department Representative');
+        ->toContain('Approved by: IT Supervisor');
 });

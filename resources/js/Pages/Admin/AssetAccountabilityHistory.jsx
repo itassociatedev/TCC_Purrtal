@@ -110,16 +110,7 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
                                             </dd>
                                         </div>
                                     )}
-                                    {row.acknowledged_at && (
-                                    <div>
-<dt className="inline font-bold">Acknowledged: </dt>
-                                        <dd className="inline">
-                                            {row.acknowledged_at
-                                                ? `${formatDate(row.acknowledged_at)}${row.acknowledgment_method ? ` (${row.acknowledgment_method === 'in_app' ? 'in app' : row.acknowledgment_method})` : ''}`
-                                                : 'Not yet'}
-                                        </dd>
-                                    </div>
-                                    )}
+                                    
                                     {canMarkPaper && current && !row.acknowledged_at && (
                                         <div className="sm:col-span-2">
                                             <button

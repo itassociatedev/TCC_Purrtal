@@ -22,6 +22,12 @@ use RuntimeException;
 
 class AssetApprovalController extends Controller
 {
+    /** Request data the approval page never shows (full user records, QR secrets, list-only flags). */
+    private const HIDDEN_PAYLOAD_KEYS = [
+        'accountable_users', 'accountableUsers', 'user', 'supplier', 'open_assignments', 'openAssignments',
+        'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status', 'pending_assignment_ids', 'disabled_holders',
+    ];
+
     /** The asset a change request is about. A confirm-return request targets a staff request, not an asset. */
     private static function targetAssetId(AssetChangeRequest $change): ?int
     {
@@ -41,7 +47,7 @@ class AssetApprovalController extends Controller
             'id' => $change->id,
             'action' => $change->action,
             'summary' => $change->summary,
-            'payload' => $change->payload,
+            'payload' => collect($change->payload ?? [])->except(self::HIDDEN_PAYLOAD_KEYS)->all(),
             'files' => collect(array_values($change->files ?? []))->map(fn (array $file, int $index) => [
                 'name' => $file['name'] ?? 'Uploaded file',
                 'mime' => $file['mime'] ?? null,
@@ -76,7 +82,7 @@ class AssetApprovalController extends Controller
             })->unique()->values();
             $assetsById = $assetIds->isEmpty()
                 ? collect()
-                : Asset::whereIn('id', $assetIds)->get(['id', 'asset_tag', 'name'])->keyBy('id');
+                : Asset::whereIn('id', $assetIds)->get(['id', 'asset_tag', 'name', 'image_path'])->keyBy('id');
             $usersById = $userIds->isEmpty()
                 ? collect()
                 : User::whereIn('id', $userIds)->get(['id', 'name'])->keyBy('id');
@@ -101,6 +107,7 @@ class AssetApprovalController extends Controller
                         'id' => $id,
                         'asset_tag' => $assetsById->get($id)?->asset_tag,
                         'name' => $assetsById->get($id)?->name,
+                        'image_path' => $assetsById->get($id)?->image_path,
                     ])->values(),
                     'related_users' => $relatedUserIds->map(fn (int $id) => [
                         'id' => $id,
@@ -279,7 +286,7 @@ class AssetApprovalController extends Controller
     }
 
     /**
-     * Acknowledge many requests at once. Each one is checked and applied on its own, so one that
+     * Approve many requests at once. Each one is checked and applied on its own, so one that
      * fails (or that this user may not decide) does not stop the rest.
      */
     public function bulkApprove(Request $request, AssetChangeApprovalService $service)
@@ -310,15 +317,15 @@ class AssetApprovalController extends Controller
             });
 
         if ($approved === 0 && $failures === []) {
-            return back()->withErrors(['approval' => 'Nothing to acknowledge: the selected requests are no longer pending.']);
+            return back()->withErrors(['approval' => 'Nothing to approve: the selected requests are no longer pending.']);
         }
         if ($failures !== []) {
             $response = back()->withErrors(['approval' => count($failures).' request(s) could not be applied: '.implode(' | ', array_slice($failures, 0, 5))]);
 
-            return $approved > 0 ? $response->with('success', "Acknowledged and applied {$approved} request(s).") : $response;
+            return $approved > 0 ? $response->with('success', "Approved and applied {$approved} request(s).") : $response;
         }
 
-        return back()->with('success', "Acknowledged and applied {$approved} request(s)".($skipped ? " ({$skipped} skipped)." : '.'));
+        return back()->with('success', "Approved and applied {$approved} request(s)".($skipped ? " ({$skipped} skipped)." : '.'));
     }
 
     /** Applies one pending request and marks it approved. Returns null on success, else the reason it failed. */
