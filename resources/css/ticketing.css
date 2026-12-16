@@ -691,3 +691,10 @@ html[data-clinic-theme=dark] .ticket-faq-badge.published{color:#bbf7d0;backgroun
 /* Keep the selected editor item neutral instead of using the darker tinted hover surface. */
 .ticket-faq-library-item.is-selected{background:#f1f2f4;border-color:#c5cbd3;box-shadow:inset 3px 0 #929caa}
 html[data-clinic-theme=dark] .ticket-faq-library-item.is-selected{background:#3b414b;border-color:#78818f;box-shadow:inset 3px 0 #aab2be;color:#f1f5f9}
+
+/* Override the shared black pressed-button theme only for selected light-mode FAQ cards. */
+html:not([data-clinic-theme=dark]) .clinic-shell .ticketing.ticket-faq-admin button.ticket-faq-library-item[aria-pressed=true]{background:#f3f4f6!important;color:#1f2937!important;border-color:#d1d5db!important;box-shadow:inset 3px 0 #9ca3af}
+html:not([data-clinic-theme=dark]) .clinic-shell .ticketing.ticket-faq-admin button.ticket-faq-library-item[aria-pressed=true]:hover{background:#eef0f2!important}
+
+/* Native checked rendering avoids text-input backgrounds hiding the publication checkmark. */
+.ticketing.ticket-faq-admin .ticket-faq-publish input[type=checkbox]{appearance:auto;-webkit-appearance:checkbox;flex:0 0 18px;width:18px;height:18px;padding:0;margin:0;background-image:none;accent-color:#4f46e5;cursor:pointer}

@@ -17,7 +17,9 @@ export default function FaqAdmin({faqs,categories}) {
     const reset=()=>{setEditing(null);form.setData(blank);form.clearErrors();setPreview(false);};
     const open=f=>{
         setEditing(f?.id||null);setPreview(false);setSaved(false);form.clearErrors();
-        form.setData(f?Object.fromEntries(Object.keys(blank).map(k=>[k,f[k]??blank[k]])):blank);
+        // Load publication from the selected record; new questions remain drafts.
+        const values=f?Object.fromEntries(Object.keys(blank).map(k=>[k,f[k]??blank[k]])):{...blank};
+        form.setData({...values,published:f?.published===true||f?.published===1||f?.published==='1'});
         editor.current?.scrollIntoView({behavior:'auto',block:'start'});
         questionInput.current?.focus({preventScroll:true});
     };
@@ -49,7 +51,7 @@ export default function FaqAdmin({faqs,categories}) {
                         <label>Affected Equipment or Service<input maxLength={255} value={form.data.affected_asset} onChange={e=>form.setData('affected_asset',e.target.value)}/>{error('affected_asset')}</label>
                         <label>Starting Ticket Description<textarea rows={3} maxLength={10000} value={form.data.ticket_description} onChange={e=>form.setData('ticket_description',e.target.value)}/><small>Leave blank to use a reference to this FAQ. Employees can edit the description before submitting.</small>{error('ticket_description')}</label>
                     </fieldset>
-                    <div className="ticket-faq-visibility"><label className="ticket-faq-publish"><input type="checkbox" checked={form.data.published} onChange={e=>form.setData('published',e.target.checked)}/><strong>Publish This FAQ</strong></label><p>{form.data.published?'Visible to employees in IT Help.':'Saved as a draft, hidden from employees.'}</p>{error('published')}</div>
+                    <div className="ticket-faq-visibility"><label className="ticket-faq-publish"><input type="checkbox" checked={Boolean(form.data.published)} onChange={e=>form.setData('published',e.target.checked)}/><strong>Publish This FAQ</strong></label><p>{form.data.published?'Visible to employees in IT Help.':'Saved as a draft, hidden from employees.'}</p>{error('published')}</div>
                     <footer className="ticket-faq-editor-actions"><button className="ticket-primary" disabled={form.processing}>{form.processing?'Saving…':'Save FAQ'}</button><button type="button" className="ticket-secondary" disabled={form.processing} onClick={()=>{reset();setSaved(false);}}>Cancel</button></footer>
                 </form>
             </section>

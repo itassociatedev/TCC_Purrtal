@@ -14,11 +14,11 @@ class TicketFaqController extends Controller
     public function show(TicketFaq $faq) {
         abort_unless($faq->published, 404);
         return Inertia::render('Tickets/FaqAnswer', ['faq'=>$faq->only(['id','category','question','answer']),
-            'questions'=>TicketFaq::where('published',true)->orderBy('category')->orderBy('question')->get(['id','category','question'])]);
+            'questions'=>TicketFaq::where('published',true)->inCategoryOrder()->get(['id','category','question'])]);
     }
     public function index(Request $request) {
         $this->supervisor($request);
-        return Inertia::render('Tickets/FaqAdmin', ['faqs'=>TicketFaq::orderBy('category')->orderBy('question')->get(), 'categories'=>config('ticketing.categories')]);
+        return Inertia::render('Tickets/FaqAdmin', ['faqs'=>TicketFaq::inCategoryOrder()->get(), 'categories'=>config('ticketing.categories')]);
     }
     private function data(Request $request): array {
         return $request->validate(['category'=>['required',Rule::in(config('ticketing.categories'))],

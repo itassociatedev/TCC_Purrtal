@@ -45,4 +45,13 @@ class TicketFaqTest extends TestCase {
         $this->assertSame('Supervisor guidance',$faq->fresh()->answer);
         $this->assertFalse($faq->fresh()->published);
     }
+    public function test_faqs_follow_category_sequence_then_question_order(): void {
+        foreach (array_reverse(config('ticketing.categories')) as $category) {
+            TicketFaq::create(array_replace($this->data(),['category'=>$category,'question'=>'Z question']));
+            TicketFaq::create(array_replace($this->data(),['category'=>$category,'question'=>'A question']));
+        }
+        $ordered=TicketFaq::inCategoryOrder()->get();
+        $this->assertSame(config('ticketing.categories'),$ordered->pluck('category')->unique()->values()->all());
+        foreach ($ordered->groupBy('category') as $questions) $this->assertSame(['A question','Z question'],$questions->pluck('question')->all());
+    }
 }

@@ -608,3 +608,13 @@ Developer email-preview/test and demo-reset Artisan commands and dummy-account/t
 No database, account, ticket, task, migration history or existing test records were deleted or changed by this cleanup. Before live use, the owner must choose an approved production dataset, verify account access and credentials, set production environment/secrets and TASK_SERVER_ENABLED=true, run reviewed migrations, build assets and configure the scheduler/queues/mail. The beta push is code publication, not a production deployment.
 
 Validation note: 33 focused PHP tests (144 assertions) and 41 JavaScript checks passed during cleanup. The legacy TicketWorkflowTest integration suite is blocked before assertions by the unrelated SQLite purchase_request_items/products migration (`no such column: products.name`). Its former preview scenarios now assert that legacy routes are unavailable. Resolve that existing test schema issue before treating the full portal regression suite as green.
+
+FAQ category ordering follows the shared ticket category configuration: Hardware, Software, Network, Account & Access, Other. The help menu, answer-page question data and admin library use TicketFaq::inCategoryOrder(); questions remain alphabetical within each category.
+
+The selected FAQ library card in light mode uses a light gray surface (#f3f4f6) with dark text. A FAQ-scoped selector overrides the shared black pressed-button appearance; other buttons and dark mode retain their existing styles.
+
+Opening an existing FAQ explicitly initializes Publish This FAQ from its saved boolean publication status. Published entries are checked; drafts and new entries are unchecked. The checkbox uses native checked rendering so shared text-input styles cannot hide its checkmark.
+
+FAQ selection correction: the shared updated-design selected-button rule used !important, which defeated the earlier local gray style. FAQ library cards are now excluded from that black-button rule, and their light-mode selected/hover colors explicitly override shared button styling.
+
+The Ticketing leaderboard includes only accounts with status Active and an eligible IT position. Inactive/disabled accounts are excluded from rows, podiums, chart shares, totals and exports. Active IT staff with zero resolutions remain listed. Ticket/history records are not modified; reactivated accounts can participate again.

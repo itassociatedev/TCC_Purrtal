@@ -135,4 +135,22 @@ class TicketPriorityScoringTest extends TestCase {
             try{$controller->update($r,$priority);$this->fail('Invalid time points accepted.');}catch(\Illuminate\Validation\ValidationException $e){$this->assertArrayHasKey('time_completion_points',$e->errors());}
         }
     }
+    public function test_leaderboard_excludes_inactive_staff_and_their_totals(): void {
+        $this->resolve($this->ticket());
+        $board=app(TicketLeaderboard::class)->summary(true);
+        $this->assertSame(1,$board['total_resolved']);
+        foreach (['Disabled','Inactive',null] as $status) {
+            $this->member->status=$status;$this->member->saveQuietly();
+            $board=app(TicketLeaderboard::class)->summary(true);
+            $this->assertSame([$this->leader->id],array_column($board['members'],'id'));
+            $this->assertSame(0,$board['total_resolved']);
+            $this->assertSame(0,$board['total_points']);
+            $this->assertSame(0,$board['members'][0]['resolved']);
+        }
+        $this->member->status='Active';$this->member->saveQuietly();
+        $board=app(TicketLeaderboard::class)->summary(true);
+        $this->assertCount(2,$board['members']);
+        $this->assertSame(1,$board['total_resolved']);
+        $this->assertGreaterThan(0,$board['total_points']);
+    }
 }

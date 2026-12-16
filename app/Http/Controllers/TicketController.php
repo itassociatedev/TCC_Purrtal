@@ -357,7 +357,7 @@ class TicketController extends Controller
         $faq = $request->routeIs('tickets.create') && ctype_digit((string)$request->query('faq', ''))
             ? \App\Models\TicketFaq::where('published',true)->find($request->query('faq')) : null;
         return Inertia::render('Tickets/Index', [
-            'faqQuestions' => \App\Models\TicketFaq::where('published',true)->orderBy('category')->orderBy('question')->get(['id','category','question']),
+            'faqQuestions' => \App\Models\TicketFaq::where('published',true)->inCategoryOrder()->get(['id','category','question']),
             'faqPrefill' => $faq ? ['subject'=>$faq->question,'category'=>$faq->category,'affected_asset'=>$faq->affected_asset ?? '',
                 'description'=>$faq->ticket_description ?: 'Issue persists after following FAQ: '.$faq->question] : null,
 
