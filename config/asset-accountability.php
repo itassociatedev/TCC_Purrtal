@@ -10,6 +10,13 @@ return [
      */
     'backfill_requires_acknowledgment' => (bool) env('ASSET_BACKFILL_REQUIRES_ACKNOWLEDGMENT', true),
 
+    /*
+     * Employee / paper acknowledgment of assigned assets is retired (Nico, 2026-12-15): employees only
+     * see their personal and shared assets, and the IT Supervisor bulk-approves everyone else's asset
+     * changes in Asset Approvals. Set true to bring the old per-holder acknowledgment flow back.
+     */
+    'acknowledgment_enabled' => (bool) env('ASSET_ACKNOWLEDGMENT_ENABLED', false),
+
     /* Issue types an employee can pick when reporting a problem with an asset. */
     'issue_types' => ['damaged', 'needs_repair', 'lost', 'stolen', 'other'],
 ];

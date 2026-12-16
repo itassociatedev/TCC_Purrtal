@@ -43,7 +43,7 @@ const leaderPriority = (user) => {
     return 3;
 };
 
-export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false }) {
+export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -126,7 +126,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [showColumnDropdown, setShowColumnDropdown] = useState(false);
     const dropdownRef = useRef(null);
     const [visibleColumns, setVisibleColumns] = useState({
-        assetTag: true, serialNo: true, modelNo: true, color: true, category: true,
+        assetTag: true, photo: true, serialNo: true, modelNo: true, color: true, category: true,
         status: true, condition: true, assignedPersonnel: true, department: true,
         branch: true, area: true, supplier: true, purchasedDate: true, warrantyExp: true,
         depreciationMonths: true, qty: true, unitValue: true, totalValue: true, depreciation: true,  
@@ -136,7 +136,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [tempVisibleColumns, setTempVisibleColumns] = useState(visibleColumns);
 
     const columnLabels = {
-        assetTag: 'Asset Tag', serialNo: 'Serial No.', modelNo: 'Model No.', color: 'Color',
+        assetTag: 'Asset Tag', photo: 'Photo', serialNo: 'Serial No.', modelNo: 'Model No.', color: 'Color',
         category: 'Category', status: 'Status', condition: 'Condition', assignedPersonnel: 'Assigned Personnel',
         department: 'Department', branch: 'Branch', area: 'Area', supplier: 'Supplier',
         purchasedDate: 'Purchased Date', warrantyExp: 'Warranty Exp.', depreciationMonths: 'Depreciation (Months)', 
@@ -175,7 +175,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
         filterWarranty: '', filterPersonnel: '', dateRangeType: 'All Time', customStartDate: '', customEndDate: '',
-        filterAcknowledgment: '', filterClearance: '',
+        filterAcknowledgment: '', filterClearance: '', filterPhoto: '',
     });
     const [activeTab, setActiveTab] = useState('overview');
     const [filters, setFilters] = useState(createFilterState);
@@ -185,7 +185,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
     const {
         search, filterCategory, filterDept, filterBranch, filterCondition, filterWarranty,
-        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance,
+        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance, filterPhoto,
     } = activeFilters;
     
     const [selectedAssets, setSelectedAssets] = useState([]);
@@ -468,7 +468,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 ? (asset?.disabled_holders || []).length > 0
                 : Boolean(asset?.needs_new_leader));
 
-        return matchesSearch && matchesBranch && matchesCategory && matchesDept
+        // Photo: an asset has one once an approved photo is linked to it.
+        const hasPhoto = Boolean(String(asset?.image_path || '').trim());
+        const matchesPhoto = !filters.filterPhoto || (filters.filterPhoto === 'with' ? hasPhoto : !hasPhoto);
+
+        return matchesSearch && matchesBranch && matchesCategory && matchesDept && matchesPhoto
             && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
     };
 
@@ -536,7 +540,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, [filteredAssets, selectedAssets, showOnlySelected]);
 
     // 10 rows per page normally. While searching or filtering, the page grows to fit every match, so there is nothing to page through.
-    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
+    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
     const pageSize = isFiltering ? Math.max(10, displayedAssets.length) : 10;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
@@ -674,6 +678,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             </div>
             <div className="w-full"><InputLabel value="Condition" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCondition} onChange={e => { updateActiveFilter('filterCondition', e.target.value); setCurrentPage(1); }}><option value="">All</option>{conditions.map(condition => <option key={condition} value={condition}>{condition}</option>)}</select></div>
             <div className="w-full"><InputLabel value="Branch" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterBranch} onChange={e => { updateActiveFilter('filterBranch', e.target.value); setCurrentPage(1); }}><option value="">All Branches</option>{branchOptions.map((branch, idx) => { const location = safeBranches.find(item => branchName(item) === branch); return <option key={idx} value={branch}>{branchLabel(location) || branch}</option>; })}</select></div>
+            <div className="w-full"><InputLabel value="Photo" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterPhoto} onChange={e => { updateActiveFilter('filterPhoto', e.target.value); setCurrentPage(1); }}><option value="">All</option><option value="with">With photo</option><option value="without">Without photo</option></select></div>
             <div className="w-full"><InputLabel value="Category" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCategory} onChange={e => { updateActiveFilter('filterCategory', e.target.value); setCurrentPage(1); }}><option value="">All Categories</option>{allCategories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
             {showDepartmentFilter && (
                 <div className="w-full">
@@ -695,12 +700,14 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             <option value="">All</option><option value="Valid">Valid Warranty</option><option value="Expired">Expired</option>
                         </select>
                     </div>
+                    {acknowledgmentEnabled && (
                     <div className="w-44">
                         <InputLabel htmlFor="filter-acknowledgment" value="Acknowledgment" className="font-black tracking-tighter text-xs" />
                         <select id="filter-acknowledgment" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterAcknowledgment} onChange={e => { updateActiveFilter('filterAcknowledgment', e.target.value); setCurrentPage(1); }}>
                             <option value="">All</option><option value="pending">Pending acknowledgment</option><option value="acknowledged">Acknowledged</option>
                         </select>
                     </div>
+                    )}
                     {canRecordPaperAcknowledgment && (
                         <div className="w-52">
                             <InputLabel htmlFor="filter-clearance" value="Clearance" className="font-black tracking-tighter text-xs" />
@@ -1331,7 +1338,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                     {canSelectRows && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
+                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
                     )}
@@ -1347,6 +1354,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         )}
                                         <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
                                         {visibleColumns.assetTag && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag</th>}
+                                        {visibleColumns.photo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Photo</th>}
                                         {visibleColumns.serialNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Serial No.</th>}
                                         {visibleColumns.modelNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Model No.</th>}
                                         {visibleColumns.color && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Color</th>}
@@ -1354,7 +1362,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         {visibleColumns.status && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Status</th>}
                                         {visibleColumns.condition && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Condition</th>}
                                         {visibleColumns.assignedPersonnel && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Assigned Personnel</th>}
-                                        {visibleColumns.acknowledgment && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</th>}
+                                        {acknowledgmentEnabled && visibleColumns.acknowledgment && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</th>}
                                         {visibleColumns.department && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</th>}
                                         {visibleColumns.branch && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</th>}
                                         {visibleColumns.area && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Area</th>}
@@ -1398,6 +1406,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                                                 <td className="px-4 py-4 whitespace-nowrap pl-4"><button type="button" onClick={() => openViewModal(asset)} className="font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button></td>
                                                 {visibleColumns.assetTag && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.asset_tag}</td>}
+                                                {visibleColumns.photo && <td className="px-4 py-4 whitespace-nowrap">{String(asset?.image_path || '').trim() ? <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-emerald-50 text-emerald-700 border-emerald-200">With photo</span> : <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-gray-50 text-gray-500 border-gray-200">No photo</span>}</td>}
                                                 {visibleColumns.serialNo && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.serial_no || '-'}</td>}
                                                 {visibleColumns.modelNo && <td className="px-4 py-4 whitespace-nowrap">{asset?.model_no || '-'}</td>}
                                                 {visibleColumns.color && <td className="px-4 py-4 whitespace-nowrap">{asset?.color || '-'}</td>}
@@ -1433,7 +1442,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                         <ClearanceBadges asset={asset} />
                                                     </td>
                                                 )}
-                                                {visibleColumns.acknowledgment && (
+                                                {acknowledgmentEnabled && visibleColumns.acknowledgment && (
                                                     <td className="px-4 py-4 whitespace-nowrap">
                                                         <AcknowledgmentBadge status={asset?.acknowledgment_status} />
                                                     </td>
@@ -1493,9 +1502,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                 {canManageAssets && (
                                                     <td className="px-6 py-4 whitespace-nowrap text-right font-medium">
                                                         <div className="flex justify-end items-center gap-3">
-                                                            {canAssign && <button onClick={() => openTransferModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Trans</button>}
                                                             {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
-                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-blue-600 hover:text-blue-900 font-bold text-xs">Acc</button>}
+                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
                                                             {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
                                                         </div>
                                                     </td>
@@ -1880,7 +1888,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             </div>
                         </div>
 
-                        <AssetAccountabilityHistory assetId={viewingAsset?.id} canMarkPaper={canRecordPaperAcknowledgment} />
+                        <AssetAccountabilityHistory assetId={viewingAsset?.id} canMarkPaper={acknowledgmentEnabled && canRecordPaperAcknowledgment} />
 
                         <div className="mt-8 flex justify-end gap-3">
                             {viewingAsset?.image_path && (
@@ -2000,146 +2008,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 </form>
             </Modal>
 
-            <Modal show={isTransferModalOpen} onClose={closeTransferModal} maxWidth="md">
-                <form onSubmit={handleTransferSubmit} className="p-6">
-                    <h2 className="text-xl font-black text-gray-900 mb-6 uppercase tracking-wider">Transfer Asset</h2>
-                    <div className="space-y-4">
-                        <div className="flex flex-wrap gap-5 text-sm font-bold">
-                            <label className="flex items-center gap-2"><input type="radio" checked={data.accountability_type === 'personal'} onChange={() => { setData({ accountability_type: 'personal', user_ids: [], team_leader_id: '', user_id: '' }); setIsSharedEmployeeDropdownOpen(false); }} /> Personal Accountability</label>
-                            <label className="flex items-center gap-2"><input type="radio" checked={data.accountability_type === 'shared'} onChange={() => setData('accountability_type', 'shared')} /> Shared Accountability</label>
-                        </div>
-                        {data.accountability_type === 'shared' && <div className="rounded-md border border-indigo-100 bg-indigo-50/50 p-3">
-                            <div className="flex items-center justify-between"><p className="text-xs font-bold text-gray-600">Shared employees</p><button type="button" className="text-xs font-bold text-red-700 underline" onClick={() => setData('user_ids', data.team_leader_id ? [Number(data.team_leader_id)] : [])}>Clear selected</button></div>
-                            <div className="mt-2 rounded-md border border-indigo-200 bg-white p-2"><p className="mb-1 text-[11px] font-black uppercase tracking-wide text-gray-500">Selected employees ({selectedTransferUsers.length})</p>{selectedTransferUsers.length ? <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">{selectedTransferUsers.map(user => { const isTeamLeader = Number(user.id) === Number(data.team_leader_id); return <span key={user.id} className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-1 text-xs font-bold text-indigo-800">{user.name}{isTeamLeader ? ' • team leader' : <button type="button" onClick={() => setData({ ...data, user_ids: data.user_ids.filter(id => Number(id) !== Number(user.id)), team_leader_id: Number(data.team_leader_id) === Number(user.id) ? '' : data.team_leader_id })} className="font-black text-red-600" aria-label={`Remove ${user.name}`}>×</button>}</span>; })}</div> : <p className="text-xs text-gray-500">No employees selected.</p>}</div>
-                            <div
-                                className="relative mt-2"
-                                onBlur={event => {
-                                    if (!event.currentTarget.contains(event.relatedTarget)) setIsSharedEmployeeDropdownOpen(false);
-                                }}
-                            >
-                                <input
-                                    ref={sharedEmployeeSearchInputRef}
-                                    type="text"
-                                    value={sharedEmployeeSearch}
-                                    onFocus={() => setIsSharedEmployeeDropdownOpen(true)}
-                                    onChange={event => {
-                                        setSharedEmployeeSearch(event.target.value);
-                                        setIsSharedEmployeeDropdownOpen(true);
-                                    }}
-                                    onKeyDown={event => {
-                                        if (event.key === 'Escape') setIsSharedEmployeeDropdownOpen(false);
-                                        if (event.key === 'ArrowDown' && isSharedEmployeeDropdownOpen && sharedEmployeeChoices.length) {
-                                            event.preventDefault();
-                                            document.getElementById('shared-employee-options')?.querySelector('button')?.focus();
-                                        }
-                                        if (event.key === 'Enter') {
-                                            event.preventDefault();
-                                            if (isSharedEmployeeDropdownOpen && sharedEmployeeChoices.length) selectSharedEmployee(sharedEmployeeChoices[0]);
-                                        }
-                                    }}
-                                    aria-label="Search employees to add"
-                                    aria-expanded={isSharedEmployeeDropdownOpen}
-                                    aria-controls={isSharedEmployeeDropdownOpen ? 'shared-employee-options' : undefined}
-                                    aria-autocomplete="list"
-                                    autoComplete="off"
-                                    className="w-full rounded-md border-gray-300 bg-white py-2 pl-3 pr-10 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                                    placeholder="Choose an employee or type to search..."
-                                />
-                                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
-                                    <svg className="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                                        <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
-                                    </svg>
-                                </div>
-                                {isSharedEmployeeDropdownOpen && (
-                                    <div id="shared-employee-options" role="listbox" aria-label="Matching employees" className="absolute z-50 mt-1 max-h-52 w-full overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
-                                        {sharedEmployeeChoices.length ? sharedEmployeeChoices.map(user => (
-                                            <button
-                                                key={user.id}
-                                                type="button"
-                                                role="option"
-                                                aria-selected="false"
-                                                onMouseDown={event => event.preventDefault()}
-                                                onClick={() => selectSharedEmployee(user)}
-                                                className="block w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 focus:bg-indigo-50 focus:text-indigo-700 focus:outline-none"
-                                            >
-                                                {user.name} — {user.position?.name || user.position || 'No position'} ({user.department?.name || user.department || 'No department'})
-                                            </button>
-                                        )) : (
-                                            <p className="px-3 py-2 text-sm text-gray-500">No matching employees.</p>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                            <select className="mt-2 w-full rounded-md border-gray-300 text-sm" value={data.team_leader_id || ''} onChange={e => setData('team_leader_id', e.target.value)}><option value="">Select team leader</option>{transferLeaderCandidates.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
-                        </div>}
-                        {data.accountability_type === 'personal' && <>
-                        <div className="relative">
-                            <InputLabel value="New Assigned Personnel" className="font-black text-xs" />
-                            <div className="relative mt-1">
-                                <input
-                                    type="text"
-                                    className="w-full border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm font-bold py-2 pl-3 pr-10 cursor-pointer bg-white"
-                                    placeholder="Search personnel..."
-                                    value={isUserDropdownOpen ? userSearchTerm : (getSelectedUserName(data.user_id) || '')}
-                                    onClick={() => { setIsUserDropdownOpen(true); setUserSearchTerm(''); }}
-                                    onChange={(e) => { setUserSearchTerm(e.target.value); setIsUserDropdownOpen(true); }}
-                                    onBlur={() => setTimeout(() => setIsUserDropdownOpen(false), 200)}
-                                />
-                                <div className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
-                                    <svg className="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
-                                </div>
-                            </div>
-                            {isUserDropdownOpen && (
-                                <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-auto">
-                                    <ul className="py-1 text-sm font-bold text-gray-700">
-                                        <li className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${!data.user_id ? 'bg-indigo-50 font-black text-indigo-700' : ''}`}
-                                            onMouseDown={(e) => { e.preventDefault(); setData('user_id', ''); setIsUserDropdownOpen(false); }}>
-                                            - None -
-                                        </li>
-                                        {safeUsers.filter(u => u && u.id && getSafeStr(u.name).includes(getSafeStr(userSearchTerm))).map((u) => (
-                                            <li key={u.id} className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${String(data.user_id) === String(u.id) ? 'bg-indigo-50 font-black text-indigo-700' : ''}`}
-                                                onMouseDown={(e) => { e.preventDefault(); setData('user_id', u.id); setIsUserDropdownOpen(false); }}>
-                                                {u.name}
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-                            )}
-                        </div>
-                        </>}
-
-                        <div>
-                            <InputLabel value="New Branch" className="font-black text-xs" />
-                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
-                                <option value="">Select Branch</option>
-                                {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
-                            </select>
-                        </div>
-                        
-                        <div>
-                            <InputLabel value="New Department" className="font-black text-xs" />
-                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.department || ''} onChange={e => setData('department', e.target.value)}>
-                                <option value="">Select Department</option>
-                                {allDepartments.map((dept, idx) => <option key={idx} value={dept}>{dept}</option>)}
-                            </select>
-                        </div>
-                        
-                        <div>
-                            <InputLabel value="Area" className="font-black text-xs" />
-                            <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.area || ''} onChange={e => setData('area', e.target.value)} disabled={!data.branch}>
-                                <option value="">Select Area</option>
-                                {areaOptionsFor(data.branch, data.area).map(area => <option key={area} value={area}>{area}</option>)}
-                            </select>
-                        </div>
-
-                    </div>
-
-                    <div className="mt-8 flex justify-end gap-3 border-t pt-4">
-                        <SecondaryButton type="button" onClick={unassignTransferAsset} className="mr-auto font-black uppercase tracking-wider text-xs !text-amber-700">Unassign</SecondaryButton><SecondaryButton type="button" onClick={closeTransferModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" disabled={processing} className="font-black uppercase tracking-wider text-xs">Confirm</PrimaryButton>
-                    </div>
-                </form>
-            </Modal>
 
             <Modal show={isImportModalOpen} onClose={closeImportModal} maxWidth="md">
                 <form onSubmit={handleImportSubmit} className="p-6">
@@ -2305,6 +2173,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 asset={selectedAssetForAccountability}
                 users={safeUsers}
                 leaderUserIds={leaderUserIds}
+                branches={safeBranches.map(branch => ({ value: branchName(branch), label: branchLabel(branch) })).filter(item => item.value)}
+                departments={allDepartments}
+                areasByBranch={areasByBranch}
                 onSubmit={() => {
                     // Refresh assets after accountability change
                     router.get(route('admin.assets.index'), {}, { preserveState: true, preserveScroll: true });

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
-import PageNumberInput from '@/Components/PageNumberInput';
+import PaginationControls from '@/Components/PaginationControls';
 
 const getArray = value => Array.isArray(value) ? value : Array.isArray(value?.data) ? value.data : [];
 
@@ -141,13 +141,7 @@ export default function ArchivedAssets({ auth, assets, canRestore = false }) {
                                 Showing <span className="font-bold text-gray-900">{filteredAssets.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, filteredAssets.length)}</span>
                                 {' '}of <span className="font-bold text-gray-900">{filteredAssets.length}</span> filtered result(s).
                             </p>
-                            <div className="flex items-center gap-2">
-                                <button type="button" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Previous</button>
-                                <span className="flex items-center gap-1 text-xs font-bold text-gray-600">
-                                    Page <PageNumberInput value={currentPage} max={totalPages} onChange={changePage} /> of {totalPages}
-                                </span>
-                                <button type="button" disabled={currentPage === totalPages} onClick={() => changePage(currentPage + 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Next</button>
-                            </div>
+                            <PaginationControls currentPage={currentPage} totalPages={totalPages} onChange={changePage} />
                         </div>
                     </div>
                 </div>

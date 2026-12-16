@@ -46,6 +46,7 @@ class AssetAcknowledgmentController extends Controller
 
     private function validated(Request $request, array $extra = []): array
     {
+        abort_unless(config('asset-accountability.acknowledgment_enabled', false), 404);
         abort_unless(AssetAccess::canDirectly($request->user(), AssetAccess::ASSIGN), 403, 'Only IT supervisors and asset managers can record paper acknowledgments.');
 
         $data = $request->validate($extra + [

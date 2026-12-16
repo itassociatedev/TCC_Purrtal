@@ -21,5 +21,5 @@ it('starts each employee on a new page and numbers pages across the whole pdf', 
     expect($pdf)->toStartWith('%PDF-1.4')
         ->and($pages)->toBeGreaterThanOrEqual(4)
         ->and($pdf)->toContain("of $pages)")
-        ->and(substr_count($pdf, '(Acknowledgment)'))->toBe(2);
+        ->and(substr_count($pdf, '(Accountability Statement)'))->toBe(2);
 });

@@ -114,7 +114,7 @@ class AdminMiddleware
             'admin.assets.staff-requests.index', 'admin.assets.staff-requests.update' => AssetStaffRequestController::canHandle($user),
             'admin.assets.assignments.acknowledge-paper', 'admin.assets.assignments.acknowledge-paper-bulk' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
             'admin.assets.approvals.index', 'admin.assets.approvals.files.download',
-            'admin.assets.approvals.approve', 'admin.assets.approvals.reject' => AssetAccess::canViewAssetApprovals($user),
+            'admin.assets.approvals.approve', 'admin.assets.approvals.bulk-approve', 'admin.assets.approvals.reject' => AssetAccess::canViewAssetApprovals($user),
             'admin.assets.approvals.delegations.store', 'admin.assets.approvals.delegations.revoke',
             'admin.assets.approvals.handoffs.store', 'admin.assets.approvals.handoffs.take-back' => AssetAccess::canManageAssetDelegations($user),
             default => false,

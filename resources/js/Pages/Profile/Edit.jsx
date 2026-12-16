@@ -16,18 +16,11 @@ const formatDate = (value) => {
     return Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-function AcknowledgmentBadge({ pending }) {
-    return pending
-        ? <span className="px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest bg-amber-50 text-amber-700 border-amber-200">Pending</span>
-        : <span className="px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest bg-emerald-50 text-emerald-700 border-emerald-200">Acknowledged</span>;
-}
-
 export default function Edit({ mustVerifyEmail, status, accountability = {}, issueTypes }) {
 
     const dashboardLinks = getDashboardLinks();
     const summary = accountability.summary || { personal: 0, shared: 0, pending: 0, open_requests: 0 };
     const lists = { personal: accountability.personal || [], shared: accountability.shared || [] };
-    const pendingAssets = [...lists.personal, ...lists.shared].filter(asset => asset.pending);
     const hasAssets = lists.personal.length + lists.shared.length > 0;
     const [tab, setTab] = useState('personal');
     const [pages, setPages] = useState({ personal: 1, shared: 1 });
@@ -37,7 +30,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
     // Kept by id, so the dialogs show fresh data after an action. The shown asset stays set while a dialog closes.
     const allAssets = [...lists.personal, ...lists.shared];
     const [details, setDetails] = useState({ open: false, id: null });
-    const [action, setAction] = useState({ open: false, mode: 'acknowledge', id: null });
+    const [action, setAction] = useState({ open: false, mode: 'issue', id: null });
     const assetById = (id) => allAssets.find(asset => asset.id === id) || null;
     const openAction = (mode, asset) => setAction({ open: true, mode, id: asset.id });
 
@@ -97,32 +90,14 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                                 </div>
                             </header>
 
-                            <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                                {[['Personal', summary.personal], ['Shared', summary.shared], ['Pending acknowledgment', summary.pending], ['Open requests', summary.open_requests]].map(([label, value]) => (
+                            <dl className="mt-6 grid grid-cols-3 gap-3">
+                                {[['Personal', summary.personal], ['Shared', summary.shared], ['Open requests', summary.open_requests]].map(([label, value]) => (
                                     <div key={label} className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
                                         <dt className="text-[11px] font-black uppercase tracking-tighter text-gray-500">{label}</dt>
                                         <dd className="text-2xl font-black text-gray-900">{value}</dd>
                                     </div>
                                 ))}
                             </dl>
-
-                            {pendingAssets.length > 0 && (
-                                <div role="status" className="profile-pending-banner mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
-                                    <p className="text-sm font-bold text-amber-800">
-                                        You have {pendingAssets.length} asset{pendingAssets.length === 1 ? '' : 's'} to acknowledge.
-                                    </p>
-                                    <ul className="mt-2 divide-y divide-amber-100">
-                                        {pendingAssets.map(asset => (
-                                            <li key={asset.assignment_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                                                <span className="text-sm text-gray-800"><span className="font-bold">{asset.name}</span> <span className="font-mono text-xs text-gray-500">{asset.asset_tag}</span></span>
-                                                <button type="button" onClick={() => openAction('acknowledge', asset)} className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-amber-700">
-                                                    Acknowledge
-                                                </button>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-                            )}
 
                             <div className="mt-6 flex gap-2 border-b border-gray-200" role="tablist" aria-label="Accountability type">
                                 {[['personal', 'Personal'], ['shared', 'Shared']].map(([key, label]) => (
@@ -151,7 +126,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                                                 {asset.type === 'shared' && asset.is_team_leader && (
                                                     <span className="px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest bg-indigo-50 text-indigo-700 border-indigo-200">You are the leader</span>
                                                 )}
-                                                <AcknowledgmentBadge pending={asset.pending} />
+                                                
                                             </div>
                                         </button>
                                     </li>

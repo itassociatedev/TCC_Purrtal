@@ -23,6 +23,13 @@ class AssetAcknowledgmentTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Employee acknowledgment is retired by default; these tests cover the legacy flow behind its switch.
+        config(['asset-accountability.acknowledgment_enabled' => true]);
+    }
+
     private function admin(): User
     {
         return User::factory()->create(['role_id' => Role::create(['name' => 'Admin'])->id, 'position_id' => AssetTestPositions::idFor('Admin')]);
@@ -222,7 +229,7 @@ class AssetAcknowledgmentTest extends TestCase
 
     // ---- Task 3.4: PDFs (bug E) ----
 
-    public function test_staff_pdf_uses_the_assigned_date_and_prints_the_acknowledgment(): void
+    public function test_staff_pdf_uses_the_assigned_date_and_prints_no_acknowledgment_only_supervisor_approval(): void
     {
         $employee = User::factory()->create(['name' => 'Ana Cruz']);
         $row = $this->assign($employee);
@@ -232,12 +239,12 @@ class AssetAcknowledgmentTest extends TestCase
 
         $this->assertStringContainsString('March 14, 2026', $pdf);
         $this->assertStringNotContainsString(now()->format('F j, Y'), $pdf);
-        // The remarks cell wraps the line after "Mar".
-        $this->assertStringContainsString('(Acknowledged electronically on Mar) Tj', $pdf);
-        $this->assertStringContainsString('(15, 2026) Tj', $pdf);
+        $this->assertStringNotContainsString('Acknowledg', $pdf);
+        $this->assertStringContainsString('Approved by: IT Supervisor', $pdf);
+        $this->assertStringNotContainsString('Employee Signature', $pdf);
     }
 
-    public function test_admin_form_pdf_prints_the_issue_date_and_paper_acknowledgment(): void
+    public function test_admin_form_pdf_prints_the_issue_date_and_supervisor_approval(): void
     {
         $employee = User::factory()->create(['name' => 'Ben Dy']);
         $row = $this->assign($employee);
@@ -247,9 +254,8 @@ class AssetAcknowledgmentTest extends TestCase
 
         $this->assertStringContainsString('Date issued:', $pdf);
         $this->assertStringContainsString('(2/1/26) Tj', $pdf);
-        // The remarks cell wraps the date onto its own line.
-        $this->assertStringContainsString('(Acknowledged on paper on) Tj', $pdf);
-        $this->assertStringContainsString('(Feb 2, 2026) Tj', $pdf);
+        $this->assertStringNotContainsString('Acknowledg', $pdf);
+        $this->assertStringContainsString('Approved by: IT Supervisor', $pdf);
     }
 
     // ---- Task 3.5: notification ----

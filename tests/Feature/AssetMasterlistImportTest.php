@@ -65,6 +65,17 @@ class AssetMasterlistImportTest extends TestCase
         $this->assertNull($asset->remarks, 'checker notes are not asset remarks');
     }
 
+    public function test_a_sub_location_written_with_its_branch_in_brackets_still_gets_a_numbered_tag(): void
+    {
+        $makati = \App\Models\Branch::firstOrCreate(['name' => 'Makati'], ['code' => 'MKT']);
+        \App\Models\AssetBranchLocation::firstOrCreate(['code' => 'MBO'], ['branch_id' => $makati->id, 'name' => 'Back Office']);
+        $this->import([$this->row('A-1', 'T-1', 'Cabinet Shelves', [6 => 'Back Office (Makati)']), $this->row('A-2', 'T-2', 'Monitor', [6 => 'Back Office (Makati)'])]);
+
+        $tags = Asset::orderBy('id')->pluck('asset_tag')->all();
+        $this->assertSame(['MBO-00001', 'MBO-00002'], $tags);
+        $this->assertStringNotContainsString('AST-', implode(',', $tags));
+    }
+
     public function test_importing_the_list_again_updates_and_keeps_what_the_list_leaves_blank(): void
     {
         $this->import([$this->row('A-1', 'T-1', 'Aircon'), $this->row('A-2', 'T-2', 'Stool')]);
