@@ -84,34 +84,44 @@ class AssetController extends Controller
                 : redirect()->route('staff.assets.index');
         }
 
-        // Pickers (accountability editor, bulk transfer, edit form) never offer disabled employees.
-        $users = User::notDisabled()->with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
+        // Pickers never offer disabled employees, and need only these fields.
+        $users = User::notDisabled()
+            ->without('role')
+            ->select(['id', 'name', 'department_id', 'position_id', 'branch_id', 'status'])
+            ->with([
+                'department:id,name',
+                'position:id,name',
+                'branch:id,name,code',
+                'branches:id,name,code',
+            ])
+            ->orderBy('name')
+            ->get()
+            ->each(fn (User $employee) => $employee->makeHidden(['has_password', 'has_global_access']));
         $leaderUserIds = $users
             ->filter(fn ($employee) => preg_match('/(team leader|(?:^|\s)tl(?:\s|$)|supervisor|manager|head|director|chief|president)/i', $employee->position?->name ?? ''))
             ->pluck('id')
             ->values()
             ->all();
 
-        $rejectedPhotos = AssetPhotoSubmission::with(['asset:id,name,asset_tag', 'submitter:id,name', 'reviewer:id,name', 'reviewedOnBehalfOf:id,name'])
-            ->where('status', 'rejected');
-        // Rejected photo history: executives and IT see everyone's; others only their own.
-        if (!AssetAccess::seesEverything($user) && !AssetAccess::isItStaff($user)) {
-            $rejectedPhotos->where('submitted_by', $user->id);
-        }
-
-        $rejectedPhotoSubmissions = $rejectedPhotos->latest()->get();
-        $this->attachDraftAssetData($rejectedPhotoSubmissions);
-
         $assets = Asset::active()
             ->visibleTo($user)
             ->with([
-                'user', 'supplier', 'accountableUsers.department', 'accountableUsers.position',
-                'openAssignments:id,asset_id,user_id,user_name,source,released_at,acknowledged_at,is_team_leader',
-                'openAssignments.user:id,status',
+                'user' => fn ($query) => $query->without('role')->select(['id', 'name']),
+                'accountableUsers' => fn ($query) => $query->without('role')->select(['users.id', 'users.name']),
+                'openAssignments' => fn ($query) => $query->select([
+                    'id', 'asset_id', 'user_id', 'user_name', 'source', 'released_at',
+                    'acknowledged_at', 'is_team_leader',
+                ]),
+                'openAssignments.user' => fn ($query) => $query->without('role')->select(['users.id', 'users.status']),
             ])
             ->latest()
             ->get()
             ->each(function (Asset $asset) {
+                $asset->user?->makeHidden(['has_password', 'has_global_access']);
+                $asset->accountableUsers->each(
+                    fn (User $employee) => $employee->makeHidden(['has_password', 'has_global_access'])
+                );
+
                 // Acknowledgment badge: null (no holder), acknowledged, pending, or mixed (shared, some pending).
                 $rows = $asset->openAssignments;
                 $pending = $rows->filter(fn ($row) => $row->isPendingAcknowledgment());
@@ -137,8 +147,6 @@ class AssetController extends Controller
             'branches' => $this->branchOptions($user),
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
-            'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
-            'canReviewPhotos' => AssetAccess::canApprove($user),
             'canArchiveAssets' => AssetAccess::allows($user, AssetAccess::ARCHIVE),
             'access' => AssetAccess::capabilities($user),
         ]);

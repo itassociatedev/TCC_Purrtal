@@ -30,10 +30,24 @@ it('renders the empty state and acknowledgment without assigned assets', functio
     $pdf = app(AccountabilityPdfService::class)->render(accountabilityPdfUser(), collect(), collect());
 
     expect($pdf)->toStartWith('%PDF-1.4')
-        ->toContain('No assets assigned')
-        ->toContain('Accountability Statement')
-        ->toContain('Approved by: IT Supervisor')
-        ->toContain('%%EOF');
+        ->toContain('Personal Accountability')
+        ->toContain('Shared Accountability')
+        ->toContain('Acknowledgment')
+        ->toContain('Employee Signature:')
+        ->toContain('IT Dept. Representative:')
+        ->toContain('Date:')
+        ->toContain('%%EOF')
+        ->and(substr_count($pdf, ' re S'))->toBe(10);
+});
+
+it('renders a row only for each listed asset', function () {
+    $pdf = app(AccountabilityPdfService::class)->render(
+        accountabilityPdfUser(),
+        collect([accountabilityPdfAsset(1)]),
+        collect(),
+    );
+
+    expect(substr_count($pdf, ' re S'))->toBe(15);
 });
 
 it('includes every asset and creates continuation pages for large lists', function () {
@@ -42,8 +56,9 @@ it('includes every asset and creates continuation pages for large lists', functi
 
     expect($pdf)->toContain('GH-00001')
         ->toContain('GH-00045')
-        ->toContain('PAGE 2')
-        ->toContain('Accountability Statement');
+        ->toContain('Personal Accountability')
+        ->toContain('Shared Accountability')
+        ->and(substr_count($pdf, '/Type /Page '))->toBeGreaterThanOrEqual(2);
 });
 
 it('wraps long remarks and escapes PDF delimiters', function () {
@@ -57,5 +72,12 @@ it('wraps long remarks and escapes PDF delimiters', function () {
     expect($pdf)->toContain('parentheses')
         ->toContain('LONG-END')
         ->toContain('Shared asset')
-        ->toContain('Approved by: IT Supervisor');
+        ->toContain('Personal Accountability')
+        ->toContain('Shared Accountability')
+        ->toContain('Employee Signature:')
+        ->toContain('IT Dept. Representative:');
+
+    expect(strpos($pdf, 'Personal Accountability'))->toBeLessThan(strpos($pdf, 'GH-00001'));
+    expect(strpos($pdf, 'GH-00001'))->toBeLessThan(strpos($pdf, 'Shared Accountability'));
+    expect(strpos($pdf, 'Shared Accountability'))->toBeLessThan(strpos($pdf, 'GH-00002'));
 });
