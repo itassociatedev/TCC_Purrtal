@@ -13,7 +13,8 @@ class TicketFaqSeeder extends Seeder {
     unset($row['source_cell']);
     $key = ['category'=>$row['category'],'question'=>$row['question']];
     // Repeat installs never overwrite supervisor-authored answers or publication choices.
-    TicketFaq::firstOrCreate($key, $row);
+    // A deleted seeded answer must not reappear on a later installation/seed run.
+    TicketFaq::withTrashed()->firstOrCreate($key, $row);
    }
   });
  }

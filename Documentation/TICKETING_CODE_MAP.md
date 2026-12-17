@@ -6,6 +6,10 @@ See [current system guide](TICKETING.md), [SLA reference](SLA_IMPLEMENTATION.md)
 
 ## Current additions and integration boundaries
 
+- `TicketFaqTroubleshooting.jsx` gates the FAQ-prefilled support button using the approved checklist and version-specific page state. `TicketFaq` includes checklist content in the approval field allowlist; the 2026-12-17 checklist migration adds its enabled flag/steps. `FaqAdmin.jsx` edits steps and `FaqApprovals.jsx` compares proposals. HTTP and component regressions cover validation, approval, locking and reset behavior.
+
+- `TicketFaqController`, `TicketFaq`, `TicketFaqEditRequest`, the 2026-12-17 migration, `FaqAdmin.jsx`, `FaqApprovals.jsx` and `ticketFaqNavigation.mjs` implement IT member proposals and supervisor approval/deletion. Soft deletion preserves audits; versioned row locks prevent stale writes. Publication remains supervisor-only. See [FAQ workflow](FAQ_APPROVALS.md).
+
 - `TicketPriorityController`, `TicketPriority`, `TicketPrioritySettings`, `TicketSlaSettings.jsx` and the 2026-11-12 priority migration implement supervisor-only hour-based settings. Routes support create/update, removal (delete unused/archive used) and restoration. No color-management endpoint exists.
 - `Index.jsx` gets dynamic priority labels for selectors/filters/cards; `TicketSlaPerformance.jsx` uses the same labels for breach rows. Custom ticket priority text has no dedicated color; custom dashboard cards default blue.
 - `TicketSubmissionAcknowledgement.jsx` displays a one-time receipt with configured operating hours and All my tickets guidance. It does not acknowledge the SLA. The upper-right role badge has been removed.

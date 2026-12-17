@@ -13,6 +13,8 @@ Current Task rubric: maximum 10 raw points (Time 2 + Priority 7 + Returns 1), wi
 
 ## Ticketing system documentation
 
+- [FAQ editing and approvals](FAQ_APPROVALS.md): IT staff edit requests, supervisor approval/publishing/deletion, optional troubleshooting checklists, schema, concurrency and tests.
+
 24 November update: per-priority leaderboard points and descriptions; awards freeze the priority/score at resolution, with audited historical backfill and separate resolution counts. See the ticketing guide and code map.
 
 Current implementation reference, audited 19 November 2026:

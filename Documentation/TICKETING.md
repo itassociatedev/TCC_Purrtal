@@ -579,10 +579,10 @@ The resolved-ticket leaderboard detail displays Time Completion points, deadline
 ## Guided FAQs (26 November 2026)
 - All signed-in ticketing users can open the floating **Need IT Help?** menu, choose a category, and choose a published question. Back returns to categories; answer pages provide related-question navigation and dashboard return.
 - Answers are plain text, preserving line breaks without executing HTML. **Still not working?** opens `/tickets/create?faq=ID` with the published question/category, affected asset and configured issue description. Employee identity, department, allowed locations, priority and impact keep their existing validation. Employees review and finish the form before submitting.
-- `/tickets/admin/faqs` is linked from Ticketing Admin. Server-side position checks restrict listing, creating and editing to the IT Team Leader position (IT Supervisor). Unpublishing hides a question and makes its answer URL return 404; historical tickets remain unchanged.
-- `ticket_faqs` stores category, question, answer, affected_asset, ticket_description, published and timestamps. Categories use `config/ticketing.php`. New published records automatically appear in the category menu. No external chatbot or AI service is used.
-- Install: `php artisan migrate`; optionally run `php artisan db:seed --class=TicketFaqSeeder` for 50 workbook-based questions with editable answer drafts. The seeder does not overwrite existing answers. Review starter guidance before production use.
-- Code: TicketFaq model, TicketFaqController, 2026_11_26_000001 migration, TicketFaqSeeder, TicketFaqChat, Tickets/FaqAnswer and Tickets/FaqAdmin. Existing TicketController/Index handle safe prefills; TicketAdminDashboard links management; ticketing.css includes responsive/dark styles.
+- `/tickets/admin/faqs` is available to active IT positions. IT members submit content edits for supervisor approval; only the IT Supervisor may create, publish/unpublish, delete, or approve/reject requests. See [FAQ approvals](FAQ_APPROVALS.md) for the current workflow, concurrency guards, routes and audit trail. Unpublished/deleted answer URLs return 404; historical tickets remain unchanged.
+- `ticket_faqs` stores category, question, answer, affected_asset, ticket_description, published, version, deleted_at and timestamps. Proposed edits are stored separately in `ticket_faq_edit_requests`. Categories use `config/ticketing.php`. New published records automatically appear in the category menu. No external chatbot or AI service is used.
+- Install: `php artisan migrate`; optionally run `php artisan db:seed --class=TicketFaqSeeder` for 50 workbook-based questions with editable answer drafts. The seeder does not overwrite existing answers or restore deleted seeded FAQs. Review starter guidance before production use.
+- Code: TicketFaq model, TicketFaqController, 2026_11_26_000001 migration, TicketFaqSeeder, TicketFaqChat, Tickets/FaqAnswer, Tickets/FaqAdmin, Tickets/FaqApprovals, TicketFaqEditRequest and the 2026-12-17 approval migration. Existing TicketController/Index handle safe prefills; TicketAdminDashboard links management; ticketing.css includes responsive/dark styles.
 - Tests: `tests/Feature/TicketFaqTest.php` covers position authorization, category validation and unpublished/missing answer access.
 
 ### Workbook FAQ reference
@@ -617,3 +617,13 @@ Opening an existing FAQ explicitly initializes Publish This FAQ from its saved b
 FAQ selection correction: the shared updated-design selected-button rule used !important, which defeated the earlier local gray style. FAQ library cards are now excluded from that black-button rule, and their light-mode selected/hover colors explicitly override shared button styling.
 
 The Ticketing leaderboard includes only accounts with status Active and an eligible IT position. Inactive/disabled accounts are excluded from rows, podiums, chart shares, totals and exports. Active IT staff with zero resolutions remain listed. Ticket/history records are not modified; reactivated accounts can participate again.
+
+
+## FAQ approval and deletion update (17 December 2026)
+
+See [FAQ editing, approvals and deletion](FAQ_APPROVALS.md) for the full position-based workflow and reviewed file list. Active IT staff can submit proposed content without changing live answers. Supervisors approve/reject requests, retain publishing authority and can delete with confirmation. Version checks prevent stale writes; deletion preserves audit history.
+
+
+### Optional FAQ troubleshooting checklist (17 December 2026)
+
+FAQ editors can enable a checklist and enter up to 20 troubleshooting steps (1,000 characters per step). Enabled checklists gate the answer page’s FAQ-prefilled ticket button until all boxes are checked; unchecking relocks it. Checklist changes from IT members require supervisor approval. Existing FAQs remain unlocked until a checklist is enabled. Completion is temporary to that FAQ version/page visit. See [FAQ workflow](FAQ_APPROVALS.md#optional-troubleshooting-checklists--17-december-2026) for storage, validation and behavior.

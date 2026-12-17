@@ -1,3 +1,4 @@
+import {ticketSidebarNavigation} from '@/Components/ticketSidebarNavigation.jsx';
 import TicketFaqChat from '@/Components/TicketFaqChat';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
@@ -21,26 +22,6 @@ const ticketColumns = [
 ];
 
 const labels = { not_started: 'Not started', in_progress: 'In progress', resolved: 'Resolved', closed: 'Closed', revision_requested: 'Pending revision', rejected: 'Rejected' };
-
-// Thin outline icons match the reference: muted blue normally, black when active.
-// Inline SVG stays crisp at sidebar size and needs no image or icon dependency.
-function TicketSidebarIcon({ kind, active }) {
-    const paths = {
-        admin: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6',
-        handover: 'M3 8h16m-4-4 4 4-4 4M21 16H5m4-4-4 4 4 4',
-        // Spiral notebook and pencil from the Pending revisions reference.
-        revisions: 'M5.5 4.5H5A2 2 0 0 0 3 6.5v13A2 2 0 0 0 5 21.5h10a2 2 0 0 0 2-2V16m0-4.5v-5a2 2 0 0 0-2-2h-.5M6.5 4.5H8m1 0h2m1 0h1.5M5.5 5V3.5a.5.5 0 0 1 1 0V5a.5.5 0 0 1-1 0Zm2.5 0V3.5a.5.5 0 0 1 1 0V5a.5.5 0 0 1-1 0Zm3 0V3.5a.5.5 0 0 1 1 0V5a.5.5 0 0 1-1 0Zm2.5 0V3.5a.5.5 0 0 1 1 0V5a.5.5 0 0 1-1 0ZM5.8 8.5h8.4m-8.4 3h8.4m-8.4 3h6m-6 3h5m2.7.2.5-2.2 6-6a1 1 0 0 1 1.4 0l.4.4a1 1 0 0 1 0 1.4l-6 6-2.3.4Zm.5-2.2 1.8 1.8m3.3-6.8 1.8 1.8',
-        locations: 'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0ZM12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
-        leaderboard: 'M8 3h8v7a4 4 0 0 1-8 0V3ZM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v5m-4 2h8',
-        dashboard: 'M3 10 12 3l9 7v11h-7v-7h-4v7H3V10Z',
-        create: 'M12 5H5v16h14v-7M15 3l6 6M10 14l2-5 6-6 3 3-6 6-5 2Z',
-        all: 'm3 6 1 1 2-3M9 6h12M3 12l1 1 2-3M9 12h12M3 18l1 1 2-3M9 18h12',
-        open: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
-        closed: 'M3 3h18v5H3V3Zm2 5v13h14V8M9 12h6',
-        assigned: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
-    };
-    return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" style={{ color: active ? '#111111' : '#5262a1', flexShrink: 0 }}><path d={paths[kind] || paths.all} /></svg>;
-}
 
 // Shared actions keep desktop rows and mobile tiles aligned with the same review eligibility.
 export function TicketRowActions({ticket,action,onOpen,onReview}) {
@@ -205,7 +186,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
             ['update', 'Send Progress Update / Vendor Details'],
             ['delay', 'Document SLA Risk / Delay And Revised Estimate'],
             ...(ticket.sla_state?.workaround_accepted_at ? [['reopen', 'Resume Original Timer After Failed Workaround']] : []),
-            ...(!['resolved', 'Closed'].includes(ticket.status) ? [['restore', 'Restore Service Temporarily'], ...(role === 'leader' && ticket.priority === 'critical' ? [['approve_workaround', 'Accept P1 Workaround And Recovery Plan']] : [])] : []),
+            ...(!['resolved', 'closed'].includes(ticket.status) ? [['restore', 'Restore Service Temporarily'], ...(role === 'leader' && ticket.priority === 'critical' ? [['approve_workaround', 'Accept P1 Workaround And Recovery Plan']] : [])] : []),
         ] : []),
         ...(ticket.status !== 'resolved' ? [['resolve', 'Resolve Ticket']] : [['reopen', 'Reopen For Further Work'], ...(role === 'leader' ? [['close', 'Close Ticket']] : [])]),
     ]) : [];
@@ -215,7 +196,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
         if (saveIndex !== -1) actions.splice(saveIndex, 1);
         actions.unshift(['handover_assign', 'Assign / Priority / Status']);
     }
-    if (role === 'leader' && ticket.member_submission && !['closed', 'Rejected'].includes(ticket.status)) {
+    if (role === 'leader' && ticket.member_submission && !['closed', 'rejected'].includes(ticket.status)) {
         if (!onReviewHold) actions.push(['send_back', 'Send Back For Revision']);
         actions.push(['reject', 'Reject Ticket']);
     }
@@ -565,16 +546,15 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
             preserveState: true, preserveScroll: true, only: ['tickets', 'filters'],
         });
     };
-    // Show only the views allowed by the flowchart; backend checks enforce the same boundary.
-    // Sidebar page labels use a capital first letter for every word.
-    const views = employee ? [['dashboard', 'Dashboard'], ...(canViewLeaderboard ? [['leaderboard', 'Leaderboard']] : []), ['all', 'All My Tickets']] : ticketRole === 'leader' ? [['dashboard', 'Dashboard'], ['leaderboard', 'Leaderboard'], ['admin', 'Admin'], ['all', 'All Tickets'], ['assigned', 'Assigned To Me']] : [['dashboard', 'Dashboard'], ['assigned', 'Assigned To Me'], ['revisions', 'Pending Revisions'], ['all', 'All Tickets']];
+    // Main ticket and FAQ pages use one position-specific sidebar definition and icon set.
     const adminView = ['admin', 'locations', 'handover', 'sla_settings'].includes(filters.view);
-    // Creation links to its own page.
-    const sidebarLinks = views.map(([view, label]) => {
-        const active = !creationPage && (view === 'admin' ? adminView : filters.view === view);
-        return { label, href: ticketRoute('index', { view, branch_filter: '', location_filter: '', assignee_filter: '', status_filter: 'all', closed_period: '' }), active, icon: () => <TicketSidebarIcon kind={view} active={active} /> };
+    const sidebarLinks = ticketSidebarNavigation({
+        role: ticketRole, canViewLeaderboard,
+        active: creationPage ? 'create' : adminView ? 'admin' : filters.view,
+        href: (view, name) => view === 'create' ? ticketRoute('create')
+            : ['faq', 'faq_approvals'].includes(view) ? route(name)
+            : ticketRoute('index', {view, branch_filter:'', location_filter:'', assignee_filter:'', status_filter:'all', closed_period:''}),
     });
-    if (employee || member || leader) sidebarLinks.splice(1, 0, { label: employee ? 'Create Ticket' : 'Create Ticket', href: ticketRoute('create'), active: creationPage, icon: () => <TicketSidebarIcon kind="create" active={creationPage} /> });
     // Both groups use the same denominator and authorized drill-down scope.
     const renderDashboardCards = cards => <div className="employee-ticket-stats">{cards.map(([key, label, color, caption, reportCount]) => {
         const count = reportCount ?? dashboardSummary?.[key] ?? 0;
@@ -709,7 +689,7 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                 {revisions && selected && <TicketRevisionForm key={selected.id} ticket={selected} onClose={() => setSelected(null)} />}
                 {!creationPage && !dashboard && !ranking && <section className="ticket-card ticket-list">
                     <div className="ticket-card-heading ticket-list-heading">
-                        <div><h2>{views.find(([v]) => v === filters.view)?.[1]}</h2><p>{`${tickets.total} request${tickets.total === 1 ? '' : 's'} · Track and review support tickets`}</p></div>
+                        <div><h2>{sidebarLinks.find(link => link.active)?.label || 'Tickets'}</h2><p>{`${tickets.total} request${tickets.total === 1 ? '' : 's'} · Track and review support tickets`}</p></div>
                         {(member || leader) && <TicketWorkbookControls leader={leader} pending={pendingImport} ticketRoute={ticketRoute} view={filters.view} search={search} />}
                     </div>
                     <>
