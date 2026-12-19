@@ -83,6 +83,9 @@ Where this differs from the older sections below, this section wins. It covers t
 - **Upload to OneDrive before opening a database transaction**, never inside it, so a slow upload does not block other people.
 - **"Report an asset" on the Create Ticket page** is not a real category. The form sends `asset_id`; the server saves a
   Hardware ticket and links it to the asset through `AssetTickets::request()`, the same code My Assets uses.
+- **Missing Details** (`AssetMissingDetailsController`, run the `asset_detail_marks` migration) fills blanks on many assets at once. It never
+  replaces a value someone else entered. "None or not known" and "keep individual" are stored in `asset_detail_marks`, not on `assets`,
+  because archiving and import undo copy or compare every `assets` column.
 - **One holder change at a time per asset.** `AssetAccountabilityService` locks the asset first (`lockHolders()`). A second
   change waits, then is refused if the holder changed meanwhile. Pass it an asset you just loaded, not an old copy.
 - **The asset list is built by `App\Support\AssetListRows`** from plain query rows (8,000 assets: 4.9 s and 193 MB before, 0.6 s and 92 MB now; PHP allows 128 MB by default).

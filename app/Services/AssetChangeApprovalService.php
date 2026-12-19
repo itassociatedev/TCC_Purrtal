@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AssetArchiveController;
 use App\Http\Controllers\Admin\AssetImportController;
 use App\Http\Controllers\Admin\AssetController;
 use App\Http\Controllers\Admin\AssetImportBatchController;
+use App\Http\Controllers\Admin\AssetMissingDetailsController;
 use App\Http\Controllers\Admin\AssetSettingsController;
 use App\Models\Asset;
 use App\Models\AssetBranchLocation;
@@ -43,6 +44,7 @@ class AssetChangeApprovalService
         'admin.assets.import-batches.reverse' => 'Reverse saved import',
         'admin.assets.archived.restore' => 'Restore archived asset',
         'admin.assets.confirm-return' => 'Confirm asset return',
+        AssetMissingDetailsController::FILL_ACTION => 'Fill missing details',
         'admin.assets.settings.options.store' => 'Add dropdown option',
         'admin.assets.settings.options.update' => 'Rename dropdown option',
         'admin.assets.settings.options.destroy' => 'Remove dropdown option',
@@ -176,6 +178,12 @@ class AssetChangeApprovalService
     private function summary(string $action, ?int $targetId, array $payload, Request $request): string
     {
         $label = self::ACTION_LABELS[$action];
+        if ($action === AssetMissingDetailsController::FILL_ACTION) {
+            $entries = collect($payload['entries']);
+            $count = $entries->flatMap(fn ($entry) => $entry['ids'])->unique()->count();
+
+            return $label.': '.$count.' '.Str::plural('asset', $count).' ('.$entries->pluck('field')->unique()->map(fn ($field) => AssetMissingDetailsController::FIELDS[$field] ?? 'Keep individual')->implode(', ').')';
+        }
         if ($action === 'admin.assets.confirm-return') {
             $staffRequest = $targetId ? \App\Models\AssetStaffRequest::with('user:id,name')->find($targetId) : null;
             $returned = $staffRequest ? Asset::find($staffRequest->asset_id) : null;
@@ -280,6 +288,7 @@ class AssetChangeApprovalService
             'admin.assets.bulk-transfer' => $assets->bulkTransfer($request),
             'admin.assets.bulk-archive' => app(AssetArchiveController::class)->bulkArchive($request),
             'admin.assets.unassign' => $assets->unassign($request),
+            AssetMissingDetailsController::FILL_ACTION => app(AssetMissingDetailsController::class)->fill($request),
             'admin.assets.accountability' => $assets->syncAccountability($request, $targetAsset),
             'admin.assets.import' => app(AssetImportController::class)->import($request),
             'admin.assets.import-workbook' => app(AssetImportController::class)->importSpreadsheet($request),

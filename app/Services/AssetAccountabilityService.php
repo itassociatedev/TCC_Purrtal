@@ -25,6 +25,9 @@ class AssetAccountabilityService
 {
     public const LOG_MODULE = 'Accountability Management Module';
 
+    /** Source of assets shared from the Missing Details page, often hundreds at a time. */
+    public const SHARED_IN_BULK = 'missing_details_shared';
+
     /**
      * Share the asset with its whole team (see SharedTeam). The people come from the asset's branch and department,
      * never from the form; a leader who may not lead that team is replaced by the one who should.
@@ -336,8 +339,8 @@ class AssetAccountabilityService
         if ($ctx->actor && $ctx->actor->id === $user->id) {
             return; // Assigned it to themselves.
         }
-        if ($ctx->source === 'staff_change') {
-            return; // Joining a department can add many shared assets at once; My Assets lists them.
+        if (in_array($ctx->source, ['staff_change', self::SHARED_IN_BULK], true)) {
+            return; // Can add many shared assets at once; My Assets lists them.
         }
 
         try {

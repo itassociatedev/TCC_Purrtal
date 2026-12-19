@@ -795,6 +795,14 @@ export const getAssetLinks = (auth) => {
         });
     }
 
+    if (access.canEdit) {
+        links.push({
+            label: 'Missing Details',
+            href: route('admin.assets.missing-details'),
+            active: route().current('admin.assets.missing-details'),
+        });
+    }
+
     if (access.canViewApprovals) {
         links.push({
             label: 'Asset Approvals',

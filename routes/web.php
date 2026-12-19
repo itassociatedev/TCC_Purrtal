@@ -492,6 +492,8 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/import-template', [\App\Http\Controllers\Admin\AssetImportController::class, 'downloadTemplate'])->name('.assets.template');
     Route::post('/assets/log-export', [\App\Http\Controllers\Admin\AssetExportController::class, 'logExport'])->name('.assets.log-export');
 
+    Route::get('/assets/missing-details', [\App\Http\Controllers\Admin\AssetMissingDetailsController::class, 'index'])->name('.assets.missing-details');
+    Route::post('/assets/missing-details', [\App\Http\Controllers\Admin\AssetMissingDetailsController::class, 'fill'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.missing-details.fill');
     Route::get('/assets/settings', [AssetSettingsController::class, 'index'])->name('.assets.settings');
     Route::post('/assets/settings/options', [AssetSettingsController::class, 'storeOption'])->name('.assets.settings.options.store');
     Route::put('/assets/settings/options/{option}', [AssetSettingsController::class, 'updateOption'])->name('.assets.settings.options.update');

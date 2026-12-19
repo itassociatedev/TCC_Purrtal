@@ -89,9 +89,9 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers
         .map(([field, value]) => ({ label: humanizeField(field), value: displayDetailValue(field, value) }))
         .filter(detail => detail.value);
     const units = Array.isArray(payload.units) ? payload.units.map((unit, index) => ({
-        title: `Asset ${index + 1}`,
+        title: unit?.title || `Asset ${index + 1}`,
         values: Object.entries(unit || {})
-            .filter(([field, value]) => !hiddenRequestFields.has(field) && value !== null && value !== '')
+            .filter(([field, value]) => field !== 'title' && !hiddenRequestFields.has(field) && value !== null && value !== '')
             .map(([field, value]) => ({ label: humanizeField(field), value: displayDetailValue(field, value) }))
             .filter(detail => detail.value),
     })).filter(unit => unit.values.length > 0) : [];
@@ -173,8 +173,8 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers
                 <section>
                     <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Individual unit details</h3>
                     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                        {units.map(unit => (
-                            <div key={unit.title} className="rounded-lg border border-gray-200 bg-white p-4">
+                        {units.map((unit, index) => (
+                            <div key={index} className="rounded-lg border border-gray-200 bg-white p-4">
                                 <h4 className="mb-3 font-bold text-gray-800">{unit.title}</h4>
                                 <dl className="space-y-2">
                                     {unit.values.map(detail => (
@@ -253,6 +253,7 @@ const statusPill = status => status === 'pending'
 const requestTypes = {
     'admin.assets.store': ['New', 'bg-emerald-50 text-emerald-700 ring-emerald-200'],
     'admin.assets.update': ['Edit', 'bg-sky-50 text-sky-700 ring-sky-200'],
+    'admin.assets.missing-details.fill': ['Details', 'bg-sky-50 text-sky-700 ring-sky-200'],
     'admin.assets.archive': ['Archive', 'bg-orange-50 text-orange-700 ring-orange-200'],
     'admin.assets.bulk-archive': ['Archive', 'bg-orange-50 text-orange-700 ring-orange-200'],
     'admin.assets.archived.restore': ['Restore', 'bg-teal-50 text-teal-700 ring-teal-200'],

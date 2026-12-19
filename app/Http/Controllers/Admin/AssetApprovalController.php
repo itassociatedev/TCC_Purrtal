@@ -88,7 +88,9 @@ class AssetApprovalController extends Controller
             'id' => $change->id,
             'action' => $change->action,
             'summary' => $change->summary,
-            'payload' => collect($change->payload ?? [])->except(self::HIDDEN_PAYLOAD_KEYS)->all(),
+            'payload' => $change->action === AssetMissingDetailsController::FILL_ACTION
+                ? ['units' => AssetMissingDetailsController::describe($change->payload['entries'] ?? [])]
+                : collect($change->payload ?? [])->except(self::HIDDEN_PAYLOAD_KEYS)->all(),
             'files' => collect(array_values($change->files ?? []))->map(fn (array $file, int $index) => [
                 'name' => $file['name'] ?? 'Uploaded file',
                 'mime' => $file['mime'] ?? null,

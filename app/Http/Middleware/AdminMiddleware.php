@@ -105,6 +105,7 @@ class AdminMiddleware
             // The overview sends people without list access to Asset Entry or their Profile.
             'admin.assets.index' => true,
             'admin.assets.entry' => AssetAccess::canOpenEntry($user),
+            'admin.assets.missing-details' => AssetAccess::allows($user, AssetAccess::EDIT),
             'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),
             'admin.assets.shared-team' => AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN),
             'admin.assets.export-excel', 'admin.assets.log-export' => AssetAccess::allows($user, AssetAccess::EXPORT),
