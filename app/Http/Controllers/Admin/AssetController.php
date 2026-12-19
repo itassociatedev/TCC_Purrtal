@@ -48,17 +48,10 @@ class AssetController extends Controller
         return array_values(array_filter($branches, fn ($branch) => in_array(strtoupper((string) ($branch['code'] ?? '')), $codes, true)));
     }
 
-    public function index()
+    /** Employee pickers never offer disabled accounts, and need only these fields. */
+    private function pickerUsers()
     {
-        $user = Auth::user();
-        if (!AssetAccess::allows($user, AssetAccess::VIEW_LIST)) {
-            return AssetAccess::canOpenEntry($user)
-                ? redirect()->route('admin.assets.entry')
-                : redirect()->route('staff.assets.index');
-        }
-
-        // Pickers never offer disabled employees, and need only these fields.
-        $users = User::notDisabled()
+        return User::notDisabled()
             ->without('role')
             ->select(['id', 'name', 'department_id', 'position_id', 'branch_id', 'status'])
             ->with([
@@ -70,6 +63,18 @@ class AssetController extends Controller
             ->orderBy('name')
             ->get()
             ->each(fn (User $employee) => $employee->makeHidden(['has_password', 'has_global_access']));
+    }
+
+    public function index()
+    {
+        $user = Auth::user();
+        if (!AssetAccess::allows($user, AssetAccess::VIEW_LIST)) {
+            return AssetAccess::canOpenEntry($user)
+                ? redirect()->route('admin.assets.entry')
+                : redirect()->route('staff.assets.index');
+        }
+
+        $users = $this->pickerUsers();
 
         $assets = Asset::active()
             ->visibleTo($user)
@@ -134,8 +139,7 @@ class AssetController extends Controller
         $rejectedPhotoSubmissions = $rejectedPhotos->latest()->get();
         $this->attachDraftAssetData($rejectedPhotoSubmissions);
 
-        // Pickers (accountability editor, bulk transfer, edit form) never offer disabled employees.
-        $users = User::notDisabled()->with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
+        $users = $this->pickerUsers();
         $assets = Asset::select('id', 'name', 'asset_tag', 'image_path', 'branch')
             ->visibleTo($user)
             ->withExists([
