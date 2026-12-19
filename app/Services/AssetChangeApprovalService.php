@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Http\Controllers\Admin\AssetArchiveController;
+use App\Http\Controllers\Admin\AssetImportController;
 use App\Http\Controllers\Admin\AssetController;
 use App\Http\Controllers\Admin\AssetImportBatchController;
 use App\Models\Asset;
@@ -243,8 +244,8 @@ class AssetChangeApprovalService
             'admin.assets.bulk-archive' => app(AssetArchiveController::class)->bulkArchive($request),
             'admin.assets.unassign' => $assets->unassign($request),
             'admin.assets.accountability' => $assets->syncAccountability($request, $targetAsset),
-            'admin.assets.import' => $assets->import($request),
-            'admin.assets.import-workbook' => $assets->importSpreadsheet($request),
+            'admin.assets.import' => app(AssetImportController::class)->import($request),
+            'admin.assets.import-workbook' => app(AssetImportController::class)->importSpreadsheet($request),
             'admin.assets.confirm-return' => app(\App\Http\Controllers\Admin\AssetStaffRequestController::class)->confirmReturn(
                 $request,
                 \App\Models\AssetStaffRequest::findOrFail($change->target_id)

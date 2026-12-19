@@ -476,13 +476,13 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
     Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.unassign');
     Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.accountability');
-    Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetController::class, 'import'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import');
-    Route::post('/assets/import-workbook', [\App\Http\Controllers\Admin\AssetController::class, 'importSpreadsheet'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-workbook');
+    Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetImportController::class, 'import'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import');
+    Route::post('/assets/import-workbook', [\App\Http\Controllers\Admin\AssetImportController::class, 'importSpreadsheet'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-workbook');
     Route::get('/assets/import-batches', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'index'])->name('.assets.import-batches');
     Route::get('/assets/import-batches/{batch}/download', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'download'])->name('.assets.import-batches.download');
     Route::post('/assets/import-batches/{batch}/reverse', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'reverse'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-batches.reverse');
-    Route::post('/assets/log-template', [\App\Http\Controllers\Admin\AssetController::class, 'logTemplateDownload'])->name('.assets.log-template');
-    Route::get('/assets/import-template', [\App\Http\Controllers\Admin\AssetController::class, 'downloadTemplate'])->name('.assets.template');
+    Route::post('/assets/log-template', [\App\Http\Controllers\Admin\AssetImportController::class, 'logTemplateDownload'])->name('.assets.log-template');
+    Route::get('/assets/import-template', [\App\Http\Controllers\Admin\AssetImportController::class, 'downloadTemplate'])->name('.assets.template');
     Route::post('/assets/log-export', [\App\Http\Controllers\Admin\AssetController::class, 'logExport'])->name('.assets.log-export');
 
     Route::get('/assets/settings', [AssetSettingsController::class, 'index'])->name('.assets.settings');
