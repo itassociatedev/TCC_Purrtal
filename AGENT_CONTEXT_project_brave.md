@@ -28,10 +28,11 @@ Where this differs from the older sections below, this section wins. It covers t
   rights on Access Control. `UsersImport` also refuses to change the importer's own position. Keep these checks when
   resolving merge conflicts, and do not fix them again.
 
-**Running tests: turn OneDrive off first**
+**Running tests: six of them use the real OneDrive on purpose**
 
-Six tests archive assets without faking OneDrive. With OneDrive enabled in `.env`, they can **upload test photos to the
-real clinic OneDrive**. Always run with it off:
+Jamiero decided this on 2026-12-19: **do not fake or mock OneDrive in the six tests below.** With OneDrive enabled in
+`.env`, they upload small test photos to the real clinic OneDrive and do not delete them (file names contain
+`-archive-proof-`). Run them that way only when the user means to. For everyday runs, turn OneDrive off:
 
 ```powershell
 $env:ONEDRIVE_ENABLED='false'; php vendor/bin/pest
@@ -40,14 +41,14 @@ $env:ONEDRIVE_ENABLED='false'; php vendor/bin/pest
 If PHP says `could not find driver`, run
 `php -d extension=pdo_sqlite -d extension=sqlite3 vendor/pestphp/pest/bin/pest` instead.
 
-With OneDrive off these six fail, which is expected until they are fixed:
+With OneDrive off these six fail, which is expected:
 
 - `AssetAccessControlTest`: the associate archive, supervisor restore and inventory restore tests (3)
 - `AssetAccountabilityHistoryTest`: archive and restore keep history, restore rebuilds a shared group (2)
 - `AssetQrCodeTest`: the code survives archive and restore (1)
 
-The fix is to fake OneDrive in those tests. Do not loosen the check in `AssetArchiver`. Check with Jamiero before
-starting, so it is not done twice. Other failing tests: `HANDOVER_failing_tests_other_modules.md`.
+Do not loosen the check in `AssetArchiver` to make them pass. Other failing tests:
+`HANDOVER_failing_tests_other_modules.md`.
 
 **Not in this branch:** `d6c061b` (simpler serial number heading on the accountability PDF) is on
 `project-brave-ivan` and `project-brave-merge` only.
