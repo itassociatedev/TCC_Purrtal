@@ -31,10 +31,10 @@ class AssetTaskController extends Controller
         SystemLog::create(['user_id' => $user->id, 'action' => 'Export', 'module' => 'Asset Management Module', 'description' => 'Exported '.$ids->count().' asset(s) to the Excel masterlist.', 'ip_address' => $request->ip(), 'user_agent' => $request->userAgent()]);
         AssetTask::put($user->id, $data['task'], ['type' => 'export', 'state' => 'queued', 'label' => 'Excel file, '.$ids->count().' asset(s)']);
         if (AssetTask::workerRunning()) {
-            RunAssetExport::dispatch($user->id, $ids->all(), $data['task'], $request->root());
+            RunAssetExport::dispatch($user->id, $ids->all(), $data['task'], (string) config('app.url'));
         } else {
             set_time_limit(600);
-            RunAssetExport::dispatchSync($user->id, $ids->all(), $data['task'], $request->root());
+            RunAssetExport::dispatchSync($user->id, $ids->all(), $data['task'], (string) config('app.url'));
         }
 
         return response()->json(['task' => $data['task']]);

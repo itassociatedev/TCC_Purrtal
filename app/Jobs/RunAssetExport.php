@@ -9,7 +9,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 class RunAssetExport implements ShouldQueue
@@ -20,7 +19,7 @@ class RunAssetExport implements ShouldQueue
     public int $timeout = 1700;
 
     /** @param array<int, int> $ids already checked against what the user may see */
-    public function __construct(public int $userId, public array $ids, public string $task, public string $root)
+    public function __construct(public int $userId, public array $ids, public string $task, public string $appUrl)
     {
         $this->onConnection('assets');
     }
@@ -29,7 +28,8 @@ class RunAssetExport implements ShouldQueue
     {
         ini_set('memory_limit', '1G');
         Auth::onceUsingId($this->userId);
-        URL::forceRootUrl($this->root); // Photo links must use the address the user is on, not APP_URL.
+        // Photo links are built from APP_URL; a worker started on its own may have another one than the web server.
+        config(['app.url' => $this->appUrl]);
         AssetTask::put($this->userId, $this->task, ['state' => 'running']);
 
         $assets = Asset::with(['user', 'supplier', 'accountableUsers', 'photoSubmissions'])->whereIn('id', $this->ids)->get()

@@ -44,10 +44,11 @@ it('builds the Excel file in the background for every selected id', function () 
     Queue::fake();
     $admin = assetAdmin();
     AssetTask::workerSeen();
+    config(['app.url' => 'https://purrtal.test']);
     $ids = collect(['MKT-00001', 'MKT-00002'])->map(fn ($tag) => Asset::create(['name' => 'Laptop', 'asset_tag' => $tag, 'branch' => 'Makati'])->id);
 
     $this->actingAs($admin)->postJson(route('admin.assets.tasks.export'), ['task' => 'task000000002', 'ids' => $ids->implode(',')])->assertOk();
-    Queue::assertPushed(RunAssetExport::class, fn ($job) => $job->ids === $ids->all() && ((bool) app()->call([$job, 'handle']) || true));
+    Queue::assertPushed(RunAssetExport::class, fn ($job) => $job->ids === $ids->all() && $job->appUrl === 'https://purrtal.test' && ((bool) app()->call([$job, 'handle']) || true));
 
     $this->get(route('admin.assets.tasks.download', 'task000000002'))->assertOk()->assertDownload();
     $this->actingAs(assetAdmin())->get(route('admin.assets.tasks.download', 'task000000002'))->assertNotFound();
