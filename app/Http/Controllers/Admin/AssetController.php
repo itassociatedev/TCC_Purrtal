@@ -30,6 +30,7 @@ use App\Models\ArchivedAsset;
 use App\Models\AssetAssignment;
 use App\Models\AssetPhotoSubmission;
 use App\Services\AssetArchiver;
+use App\Services\OneDriveAssetPhotoService;
 use App\Support\AssetAccess;
 use App\Support\AssetAudit;
 use App\Support\AssetImportHeaderMatcher;
@@ -188,9 +189,20 @@ class AssetController extends Controller
             403
         );
         $path = (string) $archivedAsset->archive_proof_path;
-        abort_unless($path !== '' && Storage::disk('local')->exists($path), 404);
+        if ($path !== '' && Storage::disk('local')->exists($path)) {
+            return response()->file(Storage::disk('local')->path($path));
+        }
 
-        return response()->file(Storage::disk('local')->path($path));
+        abort_unless(filled($archivedAsset->archive_proof_onedrive_item_id), 404);
+        $file = app(OneDriveAssetPhotoService::class)->download($archivedAsset->archive_proof_onedrive_item_id);
+        $contentType = strtolower(trim(explode(';', $file['content_type'])[0]));
+        abort_unless(in_array($contentType, ['image/jpeg', 'image/png', 'image/webp'], true), 502, 'OneDrive returned an unsupported archive proof image.');
+
+        return response($file['contents'], 200, [
+            'Content-Type' => $contentType,
+            'Cache-Control' => 'private, max-age=300',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function entry()
@@ -656,16 +668,43 @@ public function update(Request $request, Asset $asset)
         );
 
         $archiver = app(AssetArchiver::class);
+        $proofAssetTag = $asset->asset_tag;
+        $proofAssetBranch = $asset->branch;
         $proofPath = $archiver->storeProof($request->file('proof_photo'));
         try {
-            DB::transaction(function () use ($asset, $archiver, $proofPath, $request) {
+            $proofUpload = $archiver->uploadProof($asset, $proofPath);
+        } catch (\Throwable $exception) {
+            Storage::disk('local')->delete($proofPath);
+            Log::warning('Asset archive proof could not be saved to OneDrive.', [
+                'asset_id' => $asset->id,
+                'exception' => $exception->getMessage(),
+            ]);
+
+            return back()->withErrors(['proof_photo' => 'The proof photo could not be saved to OneDrive. The asset was not archived.']);
+        }
+
+        try {
+            DB::transaction(function () use ($asset, $archiver, $proofPath, $proofUpload, $request, $proofAssetTag, $proofAssetBranch) {
                 $asset = Asset::query()->lockForUpdate()->findOrFail($asset->id);
                 abort_if($asset->archived_at, 404);
+                abort_if(
+                    $asset->asset_tag !== $proofAssetTag || $asset->branch !== $proofAssetBranch,
+                    409,
+                    'The asset branch or tag changed while its archive proof was being uploaded. Please retry.'
+                );
 
-                $archiver->archive($asset, Auth::id(), $proofPath, AssetArchiver::REASON_ARCHIVED, $request->attributes->get('asset_change_requested_by'));
+                $archiver->archive(
+                    $asset,
+                    Auth::id(),
+                    $proofPath,
+                    AssetArchiver::REASON_ARCHIVED,
+                    $request->attributes->get('asset_change_requested_by'),
+                    $proofUpload
+                );
             });
         } catch (\Throwable $exception) {
             Storage::disk('local')->delete($proofPath);
+            $archiver->deleteProofUpload($proofUpload);
             throw $exception;
         }
 
@@ -700,7 +739,9 @@ public function update(Request $request, Asset $asset)
                 $attributes['archived_by'],
                 $attributes['archive_requested_by'],
                 $attributes['archive_reason'],
-                $attributes['archive_proof_path']
+                $attributes['archive_proof_path'],
+                $attributes['archive_proof_onedrive_item_id'],
+                $attributes['archive_proof_onedrive_url']
             );
 
             $holders = $this->archivedHolders($archivedAsset);
@@ -1358,26 +1399,67 @@ public function update(Request $request, Asset $asset)
         }
 
         $archiver = app(AssetArchiver::class);
+        $proofAssets = Asset::active()->whereIn('id', $data['ids'])->get()->keyBy('id');
+        abort_unless($proofAssets->count() === count($data['ids']), 404, 'One or more selected assets are no longer active.');
         $proofPaths = [];
         foreach ($data['ids'] as $id) {
-            $proofPaths[(int) $id] = $archiver->storeProof($request->file('proof_photos.'.(int) $id));
+            $assetId = (int) $id;
+            $asset = $proofAssets->get($assetId);
+            $proofPaths[$assetId] = $archiver->storeProof($request->file('proof_photos.'.$assetId));
+        }
+
+        $proofUploads = [];
+        try {
+            foreach ($data['ids'] as $id) {
+                $assetId = (int) $id;
+                $proofUploads[$assetId] = $archiver->uploadProof($proofAssets->get($assetId), $proofPaths[$assetId]);
+            }
+        } catch (\Throwable $exception) {
+            Storage::disk('local')->delete(array_values($proofPaths));
+            foreach ($proofUploads as $proofUpload) {
+                $archiver->deleteProofUpload($proofUpload);
+            }
+            Log::warning('Bulk asset archive proofs could not all be saved to OneDrive.', [
+                'asset_ids' => array_keys($proofPaths),
+                'exception' => $exception->getMessage(),
+            ]);
+
+            return back()->withErrors(['proof_photos' => 'The proof photos could not all be saved to OneDrive. No assets were archived.']);
         }
 
         try {
-            $count = DB::transaction(function () use ($data, $archiver, $proofPaths, $request) {
+            $count = DB::transaction(function () use ($data, $archiver, $proofPaths, $proofUploads, $proofAssets, $request) {
                 $assets = Asset::active()
                     ->whereIn('id', $data['ids'])
                     ->lockForUpdate()
                     ->get();
+                abort_if($assets->count() !== count($data['ids']), 409, 'One or more selected assets are no longer active.');
 
                 foreach ($assets as $asset) {
-                    $archiver->archive($asset, Auth::id(), $proofPaths[(int) $asset->id] ?? null, AssetArchiver::REASON_ARCHIVED, $request->attributes->get('asset_change_requested_by'));
+                    $assetId = (int) $asset->id;
+                    $proofAsset = $proofAssets->get($assetId);
+                    abort_if(
+                        !$proofAsset || $asset->asset_tag !== $proofAsset->asset_tag || $asset->branch !== $proofAsset->branch,
+                        409,
+                        'An asset branch or tag changed while its archive proof was being uploaded. Please retry.'
+                    );
+                    $archiver->archive(
+                        $asset,
+                        Auth::id(),
+                        $proofPaths[$assetId] ?? null,
+                        AssetArchiver::REASON_ARCHIVED,
+                        $request->attributes->get('asset_change_requested_by'),
+                        $proofUploads[$assetId] ?? null
+                    );
                 }
 
                 return $assets->count();
             });
         } catch (\Throwable $exception) {
             Storage::disk('local')->delete(array_values($proofPaths));
+            foreach ($proofUploads as $proofUpload) {
+                $archiver->deleteProofUpload($proofUpload);
+            }
             throw $exception;
         }
 

@@ -8,8 +8,10 @@ use App\Support\AccountabilityContext;
 use App\Support\AssetAudit;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 /**
  * Archive, never delete: moves an asset into archived_assets with its accountability, photo history
@@ -33,6 +35,44 @@ class AssetArchiver
         return $path;
     }
 
+    public function uploadProof(Asset $asset, string $proofPath): array
+    {
+        if (!Storage::disk('local')->exists($proofPath)) {
+            throw new RuntimeException('The local archive proof could not be found.');
+        }
+
+        $contents = Storage::disk('local')->get($proofPath);
+        $imageInfo = @getimagesizefromstring($contents);
+        $mimeType = $imageInfo['mime'] ?? null;
+        if (!in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+            throw new RuntimeException('The archive proof is not a supported image.');
+        }
+
+        return app(OneDriveAssetPhotoService::class)->archiveProof(
+            $asset,
+            $contents,
+            $mimeType,
+            pathinfo($proofPath, PATHINFO_EXTENSION) ?: 'jpg'
+        );
+    }
+
+    public function deleteProofUpload(?array $upload): void
+    {
+        $itemId = $upload['item_id'] ?? null;
+        if (blank($itemId)) {
+            return;
+        }
+
+        try {
+            app(OneDriveAssetPhotoService::class)->delete($itemId);
+        } catch (\Throwable $exception) {
+            Log::error('An uncommitted archive proof could not be removed from OneDrive.', [
+                'onedrive_item_id' => $itemId,
+                'exception' => $exception->getMessage(),
+            ]);
+        }
+    }
+
     /** Call inside a transaction, with the asset row locked. */
     public function archive(
         Asset $asset,
@@ -40,7 +80,12 @@ class AssetArchiver
         ?string $proofPath,
         string $reason = self::REASON_ARCHIVED,
         ?int $requestedBy = null,
+        ?array $proofUpload = null,
     ): ArchivedAsset {
+        if (filled($proofPath) && blank($proofUpload['item_id'] ?? null)) {
+            throw new RuntimeException('The archive proof must be saved to OneDrive before the asset can be archived.');
+        }
+
         $attributes = $asset->getAttributes();
         unset($attributes['id']);
 
@@ -50,6 +95,8 @@ class AssetArchiver
         $attributes['archive_requested_by'] = $requestedBy;
         $attributes['archive_reason'] = $reason;
         $attributes['archive_proof_path'] = $proofPath;
+        $attributes['archive_proof_onedrive_item_id'] = $proofUpload['item_id'] ?? null;
+        $attributes['archive_proof_onedrive_url'] = $proofUpload['url'] ?? null;
         $attributes['accountability_snapshot'] = DB::table('asset_user')
             ->where('asset_id', $asset->id)
             ->get()

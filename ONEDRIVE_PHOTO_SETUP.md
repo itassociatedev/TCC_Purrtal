@@ -29,6 +29,13 @@ Get these from Nico or Miel through a private channel (direct message / in perso
 
 `ONEDRIVE_FOLDER_PATH` and the `ONEDRIVE_BRANCH_FOLDER_*` values in `.env.example` are already correct.
 
+When an asset is archived with a proof photo, the app keeps its local copy for the Archived Assets and Asset History
+screens and also uploads a permanent copy to the configured OneDrive branch folder. The filename starts with the asset
+tag and `-archive-proof-`; unique suffixes prevent overwriting earlier archive proofs. Archiving will stop with an
+error if OneDrive is disabled or the proof upload fails. Existing archived proof photos are not backfilled by this
+change and remain available from their existing local paths. There is no automatic 30-day deletion; these OneDrive
+copies are retained permanently.
+
 ## 3. Set the values that are different on every PC
 
 Do **not** copy these from someone else's `.env`. They are specific to each machine:

@@ -11,11 +11,12 @@ use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Events\AfterSheet;
 use Tests\TestCase;
 
@@ -132,9 +133,29 @@ beforeEach(function () {
     $migration->up();
     $migration = require base_path('database/migrations/2026_12_07_000001_add_asset_access_control_tables.php');
     $migration->up();
+    $migration = require base_path('database/migrations/2026_12_16_000002_add_onedrive_references_to_archived_assets.php');
+    $migration->up();
     // This hand-built schema has no users table for the handoff foreign keys, and these tests do not use handoffs.
     Schema::dropIfExists('asset_approval_handoffs');
     Storage::fake('local');
+    config()->set('services.onedrive', [
+        'enabled' => true,
+        'tenant_id' => 'tenant-test',
+        'client_id' => 'client-test',
+        'client_secret' => 'secret-test',
+        'user_id' => 'onedrive-owner@example.test',
+        'site_id' => null,
+        'folder_path' => 'Asset management',
+        'removed_masterlist_folder' => 'Removed Masterlists',
+        'branch_folders' => ['GH' => 'Greenhills', 'MKT' => 'Makati', 'ALB' => 'Alabang'],
+    ]);
+    Http::fake([
+        'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']),
+        'https://graph.microsoft.com/v1.0/*' => Http::response([
+            'id' => 'archive-proof-item',
+            'webUrl' => 'https://onedrive.example.test/archive-proof',
+        ]),
+    ]);
 
     // Tiers come from the position: the EVP archives and restores directly.
     $evp = new User(['name' => 'Test EVP']);
@@ -178,7 +199,34 @@ test('archiving removes the asset row and keeps a full archive snapshot', functi
     expect($snapshot->archived_at)->not->toBeNull();
     expect($snapshot->archive_reason)->toBe('archived');
     expect($snapshot->archive_proof_path)->not->toBeNull();
+    expect($snapshot->archive_proof_onedrive_item_id)->toBe('archive-proof-item');
+    expect($snapshot->archive_proof_onedrive_url)->toBe('https://onedrive.example.test/archive-proof');
     Storage::disk('local')->assertExists($snapshot->archive_proof_path);
+    Http::assertSent(fn ($request) => $request->method() === 'PUT'
+        && str_contains($request->url(), 'Asset%20management/Greenhills/GH-90002-archive-proof-')
+        && $request->hasHeader('Content-Type', 'image/jpeg')
+        && $request->hasHeader('Authorization', 'Bearer test-token'));
+});
+
+test('archived proof is served from OneDrive when its local copy is missing', function () {
+    $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Proof Fallback Laptop', 'asset_tag' => 'GH-90021']));
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+    $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
+    Storage::disk('local')->delete($snapshot->archive_proof_path);
+    // The setup's OneDrive fake answers first; start fresh so the download gets the photo bytes.
+    Http::swap(new \Illuminate\Http\Client\Factory());
+    Http::fake([
+        'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']),
+        'https://graph.microsoft.com/v1.0/*' => Http::response('onedrive-proof-bytes', 200, ['Content-Type' => 'image/jpeg']),
+    ]);
+
+    $response = app(AssetController::class)->archivedProof(archiveRequest([], []), $snapshot);
+
+    expect($response->getContent())->toBe('onedrive-proof-bytes')
+        ->and($response->headers->get('Content-Type'))->toBe('image/jpeg');
+    Http::assertSent(fn ($request) => $request->method() === 'GET'
+        && str_ends_with($request->url(), '/items/archive-proof-item/content')
+        && $request->hasHeader('Authorization', 'Bearer test-token'));
 });
 
 test('archiving without a photo of the asset is rejected', function () {
@@ -291,6 +339,8 @@ test('the move migration backfills archived assets and removes their source rows
     $migration = require base_path('database/migrations/2026_12_05_000002_create_archived_assets_table.php');
     $migration->up();
     $migration = require base_path('database/migrations/2026_12_05_000003_move_archived_assets_out_of_assets_table.php');
+    $migration->up();
+    $migration = require base_path('database/migrations/2026_12_16_000002_add_onedrive_references_to_archived_assets.php');
     $migration->up();
 
     $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();

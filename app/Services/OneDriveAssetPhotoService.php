@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Asset;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class OneDriveAssetPhotoService
@@ -33,6 +34,44 @@ class OneDriveAssetPhotoService
 
         return [
             'item_id' => $response->json('id'),
+            'url' => $response->json('webUrl'),
+            'filename' => $filename,
+            'branch_code' => $branchCode,
+        ];
+    }
+
+    public function archiveProof(Asset $asset, string $contents, string $mimeType, string $extension): array
+    {
+        $config = config('services.onedrive');
+        if (!($config['enabled'] ?? false)) {
+            throw new RuntimeException('OneDrive is not enabled for asset archive proof storage.');
+        }
+
+        $branchCode = $this->branchCode($asset);
+        $branchFolder = $config['branch_folders'][$branchCode] ?? null;
+        if (blank($branchFolder)) {
+            throw new RuntimeException('No OneDrive folder is configured for branch '.$branchCode.'.');
+        }
+
+        $extension = strtolower(preg_replace('/[^a-z0-9]/i', '', $extension) ?: 'jpg');
+        $assetTag = preg_replace('/[^a-z0-9._-]+/i', '-', trim((string) $asset->asset_tag)) ?? '';
+        $assetTag = trim($assetTag, '.-_');
+        $filename = ($assetTag !== '' ? $assetTag : 'asset-'.$asset->id).'-archive-proof-'.Str::uuid().'.'.$extension;
+        $folder = trim((string) ($config['folder_path'] ?? ''), '/').'/'.trim((string) $branchFolder, '/');
+        $path = $this->encodedPath([$folder, $filename]);
+
+        $response = Http::withToken($this->token())
+            ->withBody($contents, $mimeType)
+            ->put($this->driveRoot($config).'/root:/'.$path.':/content')
+            ->throw();
+
+        $itemId = $response->json('id');
+        if (blank($itemId)) {
+            throw new RuntimeException('OneDrive did not return an item ID for the archived asset proof.');
+        }
+
+        return [
+            'item_id' => $itemId,
             'url' => $response->json('webUrl'),
             'filename' => $filename,
             'branch_code' => $branchCode,

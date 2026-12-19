@@ -58,6 +58,37 @@ it('uses the asset tag branch code if the branch name is missing', function () {
     Http::assertSent(fn ($request) => str_contains($request->url(), 'Asset%20management/Makati/MKT-00045-92.jpg:/content'));
 });
 
+it('archives proof photos as unique files in the asset branch folder', function () {
+    Http::fake([
+        'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']),
+        'https://graph.microsoft.com/v1.0/*' => Http::response(['id' => 'drive-item-46', 'webUrl' => 'https://onedrive.example.test/proof']),
+    ]);
+    $asset = new Asset(['branch' => 'Greenhills', 'asset_tag' => 'GH-00046']);
+    $asset->id = 46;
+    $imageBytes = 'proof-image-bytes';
+
+    $result = app(OneDriveAssetPhotoService::class)->archiveProof($asset, $imageBytes, 'image/jpeg', 'jpg');
+
+    expect($result['item_id'])->toBe('drive-item-46')
+        ->and($result['filename'])->toStartWith('GH-00046-archive-proof-')
+        ->and($result['branch_code'])->toBe('GH');
+
+    Http::assertSent(fn ($request) => $request->method() === 'PUT'
+        && str_contains($request->url(), 'Asset%20management/Greenhills/GH-00046-archive-proof-')
+        && $request->body() === $imageBytes
+        && $request->hasHeader('Content-Type', 'image/jpeg')
+        && $request->hasHeader('Authorization', 'Bearer test-token'));
+});
+
+it('does not archive proof photos when OneDrive is disabled', function () {
+    config()->set('services.onedrive.enabled', false);
+    $asset = new Asset(['branch' => 'Greenhills', 'asset_tag' => 'GH-00047']);
+    $asset->id = 47;
+
+    expect(fn () => app(OneDriveAssetPhotoService::class)->archiveProof($asset, 'proof', 'image/jpeg', 'jpg'))
+        ->toThrow(RuntimeException::class, 'OneDrive is not enabled for asset archive proof storage.');
+});
+
 it('archives a masterlist in the removed masterlists folder without altering its contents', function () {
     Http::fake([
         'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']),
