@@ -10,6 +10,7 @@ import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal'; 
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
@@ -35,15 +36,7 @@ const getSafeStr = (val) => {
     return String(val).toLowerCase().trim();
 };
 
-const leaderPriority = (user) => {
-    const position = getSafeStr(user?.position?.name || user?.position);
-    if (/team leader|\btl\b/.test(position)) return 0;
-    if (/supervisor/.test(position)) return 1;
-    if (/manager|\bhead\b/.test(position)) return 2;
-    return 3;
-};
-
-export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
+export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -204,7 +197,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [viewingAsset, setViewingAsset] = useState(null);
     const [isAssetPhotoExpanded, setIsAssetPhotoExpanded] = useState(false);
     const [assetPhotoLoadFailed, setAssetPhotoLoadFailed] = useState(false);
-    const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
     const [isBulkTransferModalOpen, setIsBulkTransferModalOpen] = useState(false);
     const [isAccountabilityModalOpen, setIsAccountabilityModalOpen] = useState(false);
     const [isExportOverviewOpen, setIsExportOverviewOpen] = useState(false);
@@ -226,9 +218,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
     const [userSearchTerm, setUserSearchTerm] = useState('');
     const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
-    const [sharedEmployeeSearch, setSharedEmployeeSearch] = useState('');
-    const [isSharedEmployeeDropdownOpen, setIsSharedEmployeeDropdownOpen] = useState(false);
-    const sharedEmployeeSearchInputRef = useRef(null);
     const [imagePreview, setImagePreview] = useState(null);
     // Add Asset with quantity 2 or more: one set of per-unit details (serial, model, color, remarks, condition, photo) per tag.
     const [unitIndex, setUnitIndex] = useState(0);
@@ -257,70 +246,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const bulkTransferForm = useForm({
         ids: [], user_id: '', user_ids: [], team_leader_id: '', accountability_type: 'individual', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
     });
-    const transferScopeRef = useRef(null);
-    const selectedTransferUsers = useMemo(() => (data?.user_ids || []).map(id => safeUsers.find(user => Number(user.id) === Number(id))).filter(Boolean), [data?.user_ids, safeUsers]);
-    const transferLeaderCandidates = useMemo(() => {
-        const selectedLeaders = selectedTransferUsers.filter(user => leaderUserIds.map(Number).includes(Number(user.id)));
-        const candidates = selectedLeaders.length ? selectedLeaders : selectedTransferUsers;
-        return [...candidates].sort((a, b) => leaderPriority(a) - leaderPriority(b));
-    }, [leaderUserIds, selectedTransferUsers]);
-    const sharedEmployeeChoices = useMemo(() => {
-        const selectedIds = new Set((data?.user_ids || []).map(Number));
-        const searchTerm = getSafeStr(sharedEmployeeSearch);
-
-        return safeUsers.filter(user => {
-            if (!user?.id || selectedIds.has(Number(user.id))) return false;
-
-            const details = `${user.name} ${user.position?.name || user.position} ${user.department?.name || user.department}`;
-            return getSafeStr(details).includes(searchTerm);
-        });
-    }, [data?.user_ids, safeUsers, sharedEmployeeSearch]);
-    const selectSharedEmployee = user => {
-        const selectedIds = data.user_ids || [];
-        if (selectedIds.some(id => Number(id) === Number(user.id))) return;
-
-        setData('user_ids', [...selectedIds, Number(user.id)]);
-        setSharedEmployeeSearch('');
-        setIsSharedEmployeeDropdownOpen(true);
-        sharedEmployeeSearchInputRef.current?.focus();
-    };
-
-    useEffect(() => {
-        if (!isTransferModalOpen) {
-            transferScopeRef.current = null;
-            return;
-        }
-        if (data.accountability_type !== 'shared') {
-            transferScopeRef.current = null;
-            return;
-        }
-
-        const branch = getSafeStr(data.branch);
-        const department = getSafeStr(data.department);
-        const scopeKey = `${branch}|${department}`;
-        if (transferScopeRef.current === scopeKey) return;
-        const previousScope = transferScopeRef.current;
-        transferScopeRef.current = scopeKey;
-        if (!branch && !department) {
-            if (previousScope !== null) setData({ ...data, user_ids: [], team_leader_id: '' });
-            return;
-        }
-
-        const selectedBranch = safeBranches.find(location => getSafeStr(branchName(location)) === branch);
-        const employeeBranchNames = [branch, getSafeStr(selectedBranch?.parent)].filter(Boolean);
-        const autoSelected = safeUsers.filter(user => {
-            const userBranches = [user.branch?.name || user.branch, user.branch_name, ...(user.branches || []).map(item => item?.name || item)];
-            const userDepartment = getSafeStr(user.department?.name || user.department);
-            const matchesBranch = !branch || userBranches.some(value => employeeBranchNames.includes(getSafeStr(value?.name || value)));
-            return matchesBranch && (!department || userDepartment === department);
-        });
-        const userIds = autoSelected.map(user => Number(user.id));
-        const automaticLeader = autoSelected
-            .filter(user => leaderUserIds.map(Number).includes(Number(user.id)))
-            .sort((a, b) => leaderPriority(a) - leaderPriority(b))[0];
-        setData({ ...data, user_ids: userIds, team_leader_id: automaticLeader?.id || '' });
-    }, [isTransferModalOpen, data.accountability_type, data.branch, data.department, safeUsers, leaderUserIds]);
-
     const safeFormatDate = (dateString) => {
         if (!dateString) return '-';
         const d = new Date(dateString);
@@ -582,14 +507,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const handleDeselectAll = () => { setSelectedAssets([]); setShowOnlySelected(false); };
     const handleSelectOne = (e, id) => setSelectedAssets(prev => e.target.checked ? [...prev, id] : prev.filter(item => item !== id));
 
+    useEffect(() => bulkTransferForm.clearErrors(), [bulkTransferForm.data.accountability_type, bulkTransferForm.data.branch, bulkTransferForm.data.department]);
     const openBulkTransferModal = () => { bulkTransferForm.reset(); bulkTransferForm.clearErrors(); bulkTransferForm.setData('ids', selectedAssets); setIsBulkTransferModalOpen(true); };
     const closeBulkTransferModal = () => { setIsBulkTransferModalOpen(false); bulkTransferForm.reset(); };
     
     const handleBulkTransferSubmit = (e) => { 
         e.preventDefault(); 
         router.post(route('admin.assets.bulk-transfer'), 
-            { ids: selectedAssets, user_id: bulkTransferForm.data.user_id, user_ids: bulkTransferForm.data.accountability_type === 'shared' ? bulkTransferForm.data.user_ids : [bulkTransferForm.data.user_id].filter(Boolean), team_leader_id: bulkTransferForm.data.accountability_type === 'shared' ? bulkTransferForm.data.team_leader_id : bulkTransferForm.data.user_id, accountability_type: bulkTransferForm.data.accountability_type, branch: bulkTransferForm.data.branch, department: bulkTransferForm.data.department },
-            { preserveScroll: true, onSuccess: () => { closeBulkTransferModal(); setSelectedAssets([]); setShowOnlySelected(false); } }
+            { ids: selectedAssets, user_id: bulkTransferForm.data.user_id, user_ids: [bulkTransferForm.data.user_id].filter(Boolean), team_leader_id: bulkTransferForm.data.team_leader_id, accountability_type: bulkTransferForm.data.accountability_type, branch: bulkTransferForm.data.branch, department: bulkTransferForm.data.department },
+            { preserveScroll: true, onError: failed => bulkTransferForm.setError(failed), onSuccess: () => { closeBulkTransferModal(); setSelectedAssets([]); setShowOnlySelected(false); } }
         ); 
     };
     
@@ -838,12 +764,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setIsAssetPhotoExpanded(false);
         setTimeout(() => setViewingAsset(null), 300);
     };
-    const closeTransferModal = () => {
-        setIsTransferModalOpen(false);
-        setSharedEmployeeSearch('');
-        setIsSharedEmployeeDropdownOpen(false);
-        reset();
-    };
     const closeAccountabilityModal = () => { setIsAccountabilityModalOpen(false); setSelectedAssetForAccountability(null); };
     const openAccountabilityModal = (asset) => { setSelectedAssetForAccountability(asset); setIsAccountabilityModalOpen(true); };
 
@@ -856,31 +776,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setIsModalOpen(true);
     };
 
-    const openTransferModal = (asset) => {
-        clearErrors();
-        const existingIds = asset?.accountableUsers?.map(user => Number(user.id)) || (asset?.user_id ? [Number(asset.user_id)] : []);
-        const type = asset?.accountability_type === 'shared' ? 'shared' : 'individual';
-        transferScopeRef.current = null;
-        setData({ ...asset, user_id: type === 'individual' ? (asset?.user_id || '') : '', user_ids: existingIds, team_leader_id: asset?.accountableUsers?.find(user => user.pivot?.is_team_leader)?.id || (type === 'individual' ? existingIds[0] || '' : ''), accountability_type: type, assigned_personnel: '', department: asset?.department || '', branch: getBranchValue(asset?.branch), area: asset?.area || '', asset_status: 'Assigned', supplier_id: asset?.supplier_id || '' });
-        setUserSearchTerm('');
-        setSharedEmployeeSearch('');
-        setIsSharedEmployeeDropdownOpen(false);
-        setIsTransferModalOpen(true);
-    };
-
-    const handleTransferSubmit = (e) => {
-        e.preventDefault();
-        const ids = data.accountability_type === 'shared'
-            ? [...new Set([...(data.user_ids || []).map(Number), ...(data.team_leader_id ? [Number(data.team_leader_id)] : [])])]
-            : [data.user_id].filter(Boolean);
-        router.post(route('admin.assets.accountability', data.id), { type: data.accountability_type, user_ids: ids, team_leader_id: data.accountability_type === 'shared' ? data.team_leader_id : data.user_id, branch: data.branch, department: data.department, area: data.area }, { preserveScroll: true, onSuccess: () => closeTransferModal() });
-    };
-
-    const unassignTransferAsset = () => {
-        if (!data.id) return;
-        router.post(route('admin.assets.accountability', data.id), { type: 'individual', user_ids: [], team_leader_id: null, branch: data.branch, department: data.department, area: data.area }, { preserveScroll: true, onSuccess: () => closeTransferModal() });
-    };
-    
     const handleSubmit = (e) => { 
         e.preventDefault(); 
         
@@ -1439,10 +1334,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                                                 {visibleColumns.assignedPersonnel && (
                                                     <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-700">
-                                                        {asset?.accountableUsers?.length ? (() => {
-                                                            const leader = asset.accountableUsers.find(user => user.pivot?.is_team_leader) || asset.accountableUsers[0];
-                                                            const others = Math.max(0, asset.accountableUsers.length - 1);
-                                                            return <span title={asset.accountableUsers.map(user => user.name).join(', ')}>
+                                                        {asset?.accountable_users?.length ? (() => {
+                                                            const leader = asset.accountable_users.find(user => user.pivot?.is_team_leader) || asset.accountable_users[0];
+                                                            const others = Math.max(0, asset.accountable_users.length - 1);
+                                                            return <span title={asset.accountable_users.map(user => user.name).join(', ')}>
                                                                 {leader?.name || '-'}{asset.accountability_type === 'shared' && others > 0 ? <span className="ml-1 text-[10px] text-gray-500">+{others} shared</span> : null}
                                                             </span>;
                                                         })() : (asset?.user?.name ? <span>{asset.user.name}</span> : (asset?.assigned_personnel ? <span>{asset.assigned_personnel}</span> : <span className="text-gray-400">-</span>))}
@@ -1642,6 +1537,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.asset_status || 'New'} onChange={e => setData('asset_status', e.target.value)}>
                                     {statusOptionsFor(data.asset_status || 'New').map(status => <option key={status} value={status}>{status}</option>)}
                                 </select>
+                                {errors.asset_status && <InputError message={errors.asset_status} className="mt-1" />}
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div><InputLabel value="Quantity" /><TextInput type="number" min="1" max={isEditMode ? undefined : 50} className="w-full mt-1 text-sm text-center font-bold" value={data.qty || ''} onChange={e => setData('qty', isEditMode || e.target.value === '' ? e.target.value : Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))} /></div>
@@ -1703,12 +1599,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             {!isEditMode && (
                                 <AssetsAddAccountabilityFields
                                     users={safeUsers}
-                                    leaderUserIds={leaderUserIds}
                                     branch={data.branch}
                                     department={data.department}
                                     accountabilityType={data.accountability_type}
                                     userId={data.user_id}
-                                    userIds={data.user_ids}
                                     teamLeaderId={data.team_leader_id}
                                     errors={errors}
                                     onChange={changes => setData(current => ({ ...current, ...changes }))}
@@ -1865,9 +1759,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <div className="flex justify-between border-b border-indigo-100 pb-2">
                                     <span className="text-gray-500 font-bold text-xs">Assigned To:</span> 
                                     <span className="font-black text-indigo-700 text-xs text-right">
-                                        {viewingAsset?.accountableUsers?.length ? (
+                                        {viewingAsset?.accountable_users?.length ? (
                                             <span className="flex flex-col items-end gap-1">
-                                                {viewingAsset.accountableUsers.map((user, index) => <span key={user.id}>{user.name}{user.pivot?.is_team_leader ? <span className="ml-1 text-[10px] text-indigo-500">(Team Leader)</span> : null}</span>)}
+                                                {viewingAsset.accountable_users.map((user, index) => <span key={user.id}>{user.name}{user.pivot?.is_team_leader ? <span className="ml-1 text-[10px] text-indigo-500">(Team Leader)</span> : null}</span>)}
                                             </span>
                                         ) : (viewingAsset?.user ? viewingAsset?.user?.name : (viewingAsset?.assigned_personnel || '-'))}
                                     </span>
@@ -1965,15 +1859,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     <h2 className="text-xl font-black text-gray-900 mb-6 uppercase tracking-wider">Bulk Transfer Assets</h2>
                     <div className="space-y-4">
                         <div className="flex gap-5 text-sm font-bold">
-                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'individual'} onChange={() => bulkTransferForm.setData({ accountability_type: 'individual', user_ids: [], team_leader_id: '' })} /> Individual</label>
-                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'shared'} onChange={() => bulkTransferForm.setData('accountability_type', 'shared')} /> Shared</label>
+                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'individual'} onChange={() => bulkTransferForm.setData(current => ({ ...current, accountability_type: 'individual', team_leader_id: '' }))} /> Individual</label>
+                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'shared'} onChange={() => bulkTransferForm.setData(current => ({ ...current, accountability_type: 'shared', user_id: '' }))} /> Shared</label>
                         </div>
-                        {bulkTransferForm.data.accountability_type === 'shared' && <div className="border rounded-md p-3 max-h-48 overflow-y-auto">
-                            <p className="text-xs text-gray-500 mb-2">Select all employees who will share these assets.</p>
-                            {safeUsers.map(user => <label key={user.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" checked={(bulkTransferForm.data.user_ids || []).map(Number).includes(Number(user.id))} onChange={() => { const ids = (bulkTransferForm.data.user_ids || []).map(Number); bulkTransferForm.setData('user_ids', ids.includes(Number(user.id)) ? ids.filter(id => id !== Number(user.id)) : [...ids, Number(user.id)]); }} />{user.name}</label>)}
-                            <select className="w-full mt-2 border-gray-300 rounded-md text-sm" value={bulkTransferForm.data.team_leader_id || ''} onChange={e => bulkTransferForm.setData('team_leader_id', e.target.value)}><option value="">Select team leader</option>{safeUsers.filter(user => (bulkTransferForm.data.user_ids || []).map(Number).includes(Number(user.id))).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
-                        </div>}
-                        <div className="relative">
+                        {bulkTransferForm.data.accountability_type === 'individual' && <div className="relative">
                             <InputLabel value="New Assigned Personnel" className="font-black text-xs" />
                             <div className="relative mt-1">
                                 <input
@@ -2005,7 +1894,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     </ul>
                                 </div>
                             )}
-                        </div>
+                        </div>}
 
                         <div>
                             <InputLabel value="New Branch" className="font-black text-xs" />
@@ -2022,6 +1911,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 {allDepartments.map((dept, idx) => <option key={idx} value={dept}>{dept}</option>)}
                             </select>
                         </div>
+                        {bulkTransferForm.data.accountability_type === 'shared' && (bulkTransferForm.data.branch && bulkTransferForm.data.department ? (
+                            <SharedTeamField
+                                branch={bulkTransferForm.data.branch}
+                                department={bulkTransferForm.data.department}
+                                leaderId={bulkTransferForm.data.team_leader_id}
+                                onLeaderChange={id => bulkTransferForm.setData('team_leader_id', id)}
+                            />
+                        ) : (
+                            <p className="text-xs text-gray-500">Each asset is shared with the whole department in its branch. Whatever is left empty above stays as it is on each asset.</p>
+                        ))}
+                        {Object.keys(bulkTransferForm.errors).length > 0 && <p role="alert" className="text-sm text-red-600">{Object.values(bulkTransferForm.errors)[0]}</p>}
                     </div>
                     <div className="mt-8 flex justify-end gap-3 border-t pt-4">
                         <SecondaryButton type="button" onClick={closeBulkTransferModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
@@ -2194,7 +2094,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 onClose={closeAccountabilityModal}
                 asset={selectedAssetForAccountability}
                 users={safeUsers}
-                leaderUserIds={leaderUserIds}
                 branches={safeBranches.map(branch => ({ value: branchName(branch), label: branchLabel(branch) })).filter(item => item.value)}
                 departments={allDepartments}
                 areasByBranch={areasByBranch}

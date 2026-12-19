@@ -9,6 +9,7 @@ const REASON_LABELS = {
     offboarded: 'Offboarded',
     import_reversed: 'Import reversed',
     removed_from_group: 'Removed from group',
+    type_changed: 'Changed between individual and shared',
 };
 
 const SOURCE_LABELS = {
@@ -22,6 +23,7 @@ const SOURCE_LABELS = {
     unassign: 'Unassign',
     archive: 'Archive',
     return: 'Return request',
+    staff_change: 'Staff change',
 };
 
 const formatDate = (value) => {

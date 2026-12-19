@@ -99,11 +99,6 @@ class AssetController extends Controller
             ->orderBy('name')
             ->get()
             ->each(fn (User $employee) => $employee->makeHidden(['has_password', 'has_global_access']));
-        $leaderUserIds = $users
-            ->filter(fn ($employee) => preg_match('/(team leader|(?:^|\s)tl(?:\s|$)|supervisor|manager|head|director|chief|president)/i', $employee->position?->name ?? ''))
-            ->pluck('id')
-            ->values()
-            ->all();
 
         $assets = Asset::active()
             ->visibleTo($user)
@@ -145,7 +140,6 @@ class AssetController extends Controller
             'canRecordPaperAcknowledgment' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'users' => $users,
-            'leaderUserIds' => $leaderUserIds,
             'branches' => $this->branchOptions($user),
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
@@ -223,11 +217,6 @@ class AssetController extends Controller
 
         // Pickers (accountability editor, bulk transfer, edit form) never offer disabled employees.
         $users = User::notDisabled()->with(['department', 'position', 'branch', 'branches'])->orderBy('name')->get();
-        $leaderUserIds = $users
-            ->filter(fn ($employee) => preg_match('/(team leader|(?:^|\s)tl(?:\s|$)|supervisor|manager|head|director|chief|president)/i', $employee->position?->name ?? ''))
-            ->pluck('id')
-            ->values()
-            ->all();
         $assets = Asset::select('id', 'name', 'asset_tag', 'image_path', 'branch')
             ->visibleTo($user)
             ->withExists([
@@ -252,7 +241,6 @@ class AssetController extends Controller
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'users' => $users,
-            'leaderUserIds' => $leaderUserIds,
             'rejectedPhotoSubmissions' => $rejectedPhotoSubmissions,
             'canEnterAssets' => true,
             'canAddAssetRecords' => AssetAccess::allows($user, AssetAccess::ADD),

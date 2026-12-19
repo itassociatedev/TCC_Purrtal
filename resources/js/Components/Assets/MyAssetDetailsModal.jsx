@@ -10,7 +10,7 @@ const REQUEST_STATUS = {
     rejected: ['Rejected', 'bg-gray-100 text-gray-600 border-gray-200'],
 };
 
-const RELEASE_LABELS = { transferred: 'Transferred', returned: 'Returned', unassigned: 'Unassigned', archived: 'Archived', offboarded: 'Offboarded', import_reversed: 'Import reversed', removed_from_group: 'Removed from group' };
+const RELEASE_LABELS = { transferred: 'Transferred', returned: 'Returned', unassigned: 'Unassigned', archived: 'Archived', offboarded: 'Offboarded', import_reversed: 'Import reversed', removed_from_group: 'Removed from group', type_changed: 'Changed between individual and shared' };
 
 const formatDate = (value) => {
     if (!value) return '-';

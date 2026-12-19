@@ -8,7 +8,7 @@ import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import PaginationControls from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
 
-export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
+export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
     // Tier flags from App\Support\AssetAccess; the server checks every action again.
@@ -154,7 +154,6 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                         branches={branches}
                         assetOptions={assetOptions}
                         users={users}
-                        leaderUserIds={leaderUserIds}
                     />
                 </div>
             )}

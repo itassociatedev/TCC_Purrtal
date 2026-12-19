@@ -27,7 +27,7 @@ export default function PhotoReview({
     const rejectedRows = Array.isArray(rejectedSubmissions) ? rejectedSubmissions : (rejectedSubmissions?.data || []);
     const rows = tab === 'pending' ? pendingRows : rejectedRows;
     const reviewFields = submission => {
-        const data = submission.asset_data || submission.asset || {};
+        const data = { ...submission.asset, ...submission.asset_data };
         return [
             ['Category', data.category], ['Classification', data.classification], ['Branch', data.branch], ['Department', data.department],
             ['Condition', data.condition], ['Serial / model', [data.serial_no, data.model_no].filter(Boolean).join(' / ')],
