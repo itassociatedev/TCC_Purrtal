@@ -63,17 +63,40 @@ class AssetAccountabilityService
             }
 
             $disabled = User::whereIn('id', $holders)->where('status', 'Disabled')->pluck('id')->all();
-            if ($members->isNotEmpty()) {
-                $this->assign($asset, 'shared', [...$members->pluck('id')->all(), ...$disabled], SharedTeam::leaderId($members, $asset->user_id), $ctx);
-            } elseif ($disabled === []) {
-                $this->release($asset, 'removed_from_group', $ctx);
-            }
+            DB::transaction(function () use ($asset, $members, $disabled, $ctx) {
+                // HR's save must not be refused because IT transfers this asset right now: use its latest holder.
+                $asset = Asset::whereKey($asset->id)->lockForUpdate()->first();
+                if ($asset?->accountability_type !== 'shared') {
+                    return;
+                }
+                if ($members->isNotEmpty()) {
+                    $this->assign($asset, 'shared', [...$members->pluck('id')->all(), ...$disabled], SharedTeam::leaderId($members, $asset->user_id), $ctx);
+                } elseif ($disabled === []) {
+                    $this->release($asset, 'removed_from_group', $ctx);
+                }
+            });
+        }
+    }
+
+    /**
+     * One holder change at a time per asset: a second one waits here for the first. If the first changed the
+     * holder, the second was decided on old information, so it is refused and nothing of it is saved.
+     */
+    private function lockHolders(Asset $asset): void
+    {
+        if (!$asset->exists) {
+            return;
+        }
+
+        $holder = fn (?Asset $row) => $row ? [(int) $row->getOriginal('user_id'), $row->getOriginal('accountability_type') ?: 'individual'] : null;
+        if ($holder(Asset::whereKey($asset->id)->lockForUpdate()->first(['id', 'user_id', 'accountability_type'])) !== $holder($asset)) {
+            throw ValidationException::withMessages(['asset' => "The holder of {$asset->asset_tag} was just changed by someone else, so nothing was saved. Refresh the page to see who has it now, then try again."]);
         }
     }
 
     /**
      * Replace the asset's current holders. Anything that shares an asset must call assignTeam() instead, so the
-     * whole-department rule applies; only restoring an archived asset sets a shared group directly.
+     * whole-department rule applies; only giveBack() sets a shared group directly.
      * Individual: 0 or 1 user. Shared: at least 1 user and a leader (added to the users if missing).
      *
      * @param  array<int|string>  $userIds
@@ -83,15 +106,16 @@ class AssetAccountabilityService
         [$type, $userIds, $leaderId] = $this->normalise($type, $userIds, $leaderId);
 
         DB::transaction(function () use ($asset, $type, $userIds, $leaderId, $ctx) {
+            $this->lockHolders($asset);
             $users = $userIds ? User::whereIn('id', $userIds)->get(['id', 'name', 'status'])->keyBy('id') : collect();
             if ($users->count() !== count($userIds)) {
                 throw ValidationException::withMessages(['user_ids' => 'One of the selected employees no longer exists.']);
             }
 
-            $before = $this->currentHolders($asset);
+            $before = $this->currentHolders($asset, lock: true);
             // Disabled employees can keep what they hold until IT clears it, but can't be given more.
-            // Restoring an archived asset brings back its holders as they were; it then shows in the clearance view.
-            if ($ctx->source !== 'restore') {
+            // Restoring an asset or undoing an import brings back its holders as they were; it then shows in the clearance view.
+            if (!in_array($ctx->source, ['restore', 'import_reversal'], true)) {
                 $disabledNew = $users->filter(fn (User $user) => $user->status === 'Disabled' && !array_key_exists($user->id, $before));
                 if ($disabledNew->isNotEmpty()) {
                     throw ValidationException::withMessages([
@@ -146,11 +170,48 @@ class AssetAccountabilityService
         });
     }
 
+    /**
+     * The current holders, in the form giveBack() takes.
+     *
+     * @return array{type: string, ids: list<int>, leader: ?int}
+     */
+    public function holders(Asset $asset): array
+    {
+        $leader = $asset->user_id ? (int) $asset->user_id : null;
+        $ids = array_keys($this->currentHolders($asset)) ?: array_filter([$leader]);
+        sort($ids);
+
+        return ['type' => $asset->accountability_type ?: 'individual', 'ids' => $ids, 'leader' => $leader];
+    }
+
+    /**
+     * Put back the holders an asset had before it was archived or changed by an import. People whose account
+     * no longer exists are left out; if the leader is one of them, the next person who may lead takes over.
+     *
+     * @param  array{type: string, ids: list<int>, leader: ?int}  $holders
+     * @return int how many people were put back; with 0 the asset is In Storage
+     */
+    public function giveBack(Asset $asset, array $holders, AccountabilityContext $ctx): int
+    {
+        $users = User::with('position:id,name')->whereIn('id', $holders['ids'])->orderBy('id')->get();
+        if ($users->isEmpty()) {
+            $this->release($asset, 'account_deleted', $ctx);
+
+            return 0;
+        }
+
+        $leader = $users->contains('id', $holders['leader']) ? $holders['leader'] : SharedTeam::leaderId($users, null);
+        $this->assign($asset, $holders['type'], $users->pluck('id')->all(), $leader, $ctx);
+
+        return $users->count();
+    }
+
     /** Remove all current holders (unassign, return, archive, offboard, import reversal). */
     public function release(Asset $asset, string $reason, AccountabilityContext $ctx, ?string $conditionOnReturn = null): void
     {
         DB::transaction(function () use ($asset, $reason, $ctx, $conditionOnReturn) {
-            $before = $this->currentHolders($asset);
+            $this->lockHolders($asset);
+            $before = $this->currentHolders($asset, lock: true);
             $previousNames = $this->describeHolders($before, $asset->accountability_type ?: 'individual', $asset);
 
             $asset->forceFill([
@@ -161,7 +222,7 @@ class AssetAccountabilityService
             $asset->accountableUsers()->detach();
             $asset->unsetRelation('accountableUsers');
             $this->closeRows(
-                AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->get(),
+                AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->lockForUpdate()->get(),
                 $reason,
                 $ctx,
                 $conditionOnReturn
@@ -183,7 +244,8 @@ class AssetAccountabilityService
     public function releaseUser(Asset $asset, User $user, string $reason, AccountabilityContext $ctx): void
     {
         DB::transaction(function () use ($asset, $user, $reason, $ctx) {
-            $before = $this->currentHolders($asset);
+            $this->lockHolders($asset);
+            $before = $this->currentHolders($asset, lock: true);
             $held = array_key_exists($user->id, $before) || (int) $asset->user_id === $user->id;
             if (!$held) {
                 return;
@@ -200,7 +262,7 @@ class AssetAccountabilityService
             $asset->accountableUsers()->detach($user->id);
             $asset->unsetRelation('accountableUsers');
             $this->closeRows(
-                AssetAssignment::where('asset_id', $asset->id)->where('user_id', $user->id)->whereNull('released_at')->get(),
+                AssetAssignment::where('asset_id', $asset->id)->where('user_id', $user->id)->whereNull('released_at')->lockForUpdate()->get(),
                 $reason,
                 $ctx
             );
@@ -229,7 +291,7 @@ class AssetAccountabilityService
      */
     private function syncLedger(Asset $asset, array $before, array $after, Collection $users, string $type, AccountabilityContext $ctx): void
     {
-        $open = AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->get()->keyBy('user_id');
+        $open = AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->lockForUpdate()->get()->keyBy('user_id');
 
         // Filter on user_id: Eloquent's Collection::only() matches model ids, not array keys.
         $removed = $open->reject(fn ($row) => isset($after[(int) $row->user_id]))->values();
@@ -332,7 +394,7 @@ class AssetAccountabilityService
     }
 
     /** @return array<int, array{0: bool, 1: string}> user id => [is_team_leader, accountability_type] */
-    private function currentHolders(Asset $asset): array
+    private function currentHolders(Asset $asset, bool $lock = false): array
     {
         if (!$asset->exists) {
             return [];
@@ -340,6 +402,7 @@ class AssetAccountabilityService
 
         return DB::table('asset_user')
             ->where('asset_id', $asset->id)
+            ->when($lock, fn ($query) => $query->lockForUpdate()) // a plain read can still show the holders from before the wait
             ->get(['user_id', 'is_team_leader', 'accountability_type'])
             ->mapWithKeys(fn ($row) => [(int) $row->user_id => [(bool) $row->is_team_leader, (string) ($row->accountability_type ?: 'individual')]])
             ->all();

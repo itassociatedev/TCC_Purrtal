@@ -76,20 +76,35 @@ class AssetTagGenerator
         return $parent ? self::codeForBranch($parent) : $code;
     }
 
-    /** Highest tag number in use for a branch code (saved assets and new assets still waiting for photo approval). */
-    public function highest(string $code): int
+    /** Tags of new assets still waiting for photo approval. They are not in the assets table yet, but they are taken. */
+    public static function waitingTags(): array
     {
-        $tags = Asset::where('asset_tag', 'like', $code.'-%')->pluck('asset_tag')->all();
-
-        $pending = AssetPhotoSubmission::where('submission_type', 'new_asset')
+        return AssetPhotoSubmission::where('submission_type', 'new_asset')
             ->where('status', 'pending')
             ->get()
             ->map(fn ($submission) => $submission->asset_data['asset_tag'] ?? null)
             ->filter()
+            ->values()
             ->all();
+    }
+
+    public static function isWaiting(string $tag): bool
+    {
+        return in_array(strtolower($tag), array_map('strtolower', self::waitingTags()), true);
+    }
+
+    /**
+     * Highest tag number in use for a branch code (saved assets and new assets still waiting for photo approval).
+     * $latest also sees tags other people saved after the current transaction started.
+     */
+    public function highest(string $code, bool $latest = false): int
+    {
+        $tags = Asset::where('asset_tag', 'like', $code.'-%')
+            ->when($latest, fn ($query) => $query->sharedLock())
+            ->pluck('asset_tag')->all();
 
         $highest = 0;
-        foreach (array_merge($tags, $pending) as $tag) {
+        foreach (array_merge($tags, self::waitingTags()) as $tag) {
             $highest = max($highest, self::highestNumber($code, (string) $tag));
         }
 
@@ -103,9 +118,9 @@ class AssetTagGenerator
     }
 
     /** The next $count consecutive tags for a branch code (GH-00456, GH-00457, ...). */
-    public function nextMany(string $code, int $count): array
+    public function nextMany(string $code, int $count, bool $latest = false): array
     {
-        $highest = $this->highest($code);
+        $highest = $this->highest($code, $latest);
 
         return array_map(fn (int $i) => self::format($code, $highest + $i), range(1, max(1, $count)));
     }

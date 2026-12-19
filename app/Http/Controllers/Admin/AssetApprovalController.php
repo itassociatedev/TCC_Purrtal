@@ -73,7 +73,10 @@ class AssetApprovalController extends Controller
             return $change->target_id ? \App\Models\AssetStaffRequest::whereKey($change->target_id)->value('asset_id') : null;
         }
 
-        return $change->target_id;
+        // Other requests point at an import batch, an archived asset or a setting, whose ids can match an unrelated asset.
+        return in_array($change->action, ['admin.assets.update', 'admin.assets.archive', 'admin.assets.accountability'], true)
+            ? $change->target_id
+            : null;
     }
 
     public function index(Request $request)

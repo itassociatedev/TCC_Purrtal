@@ -62,8 +62,8 @@ class AssetImportBatchController extends Controller
             $archiveFilename = $this->archiveFilename($batch);
 
             $accountability = app(AssetAccountabilityService::class);
-            $ctx = AccountabilityContext::fromRequest($request, 'import');
-            DB::transaction(function () use ($batch, &$archiveItemId, $workbook, $mimeType, $archiveFilename, $accountability, $ctx) {
+            $ctx = AccountabilityContext::fromRequest($request, 'import_reversal');
+            $checkedItems = function () use ($batch) {
                 $items = $batch->items()->with('asset')->lockForUpdate()->get();
                 foreach ($items as $item) {
                     $asset = $item->asset;
@@ -74,13 +74,16 @@ class AssetImportBatchController extends Controller
                     }
                 }
 
-                $archived = app(OneDriveAssetPhotoService::class)->archiveMasterlist(
-                    $workbook,
-                    $archiveFilename,
-                    $mimeType
-                );
-                $archiveItemId = $archived['item_id'];
+                return $items;
+            };
 
+            // Upload before the transaction: a slow upload must not keep the imported assets locked for everyone else.
+            $checkedItems();
+            $archiveItemId = app(OneDriveAssetPhotoService::class)->archiveMasterlist($workbook, $archiveFilename, $mimeType)['item_id'];
+
+            DB::transaction(function () use ($batch, $checkedItems, $accountability, $ctx) {
+                abort_if(AssetImportBatch::whereKey($batch->id)->lockForUpdate()->value('status') === 'reversed', 422, 'This import batch has already been reversed.');
+                $items = $checkedItems();
                 $archiver = app(AssetArchiver::class);
                 foreach ($items as $item) {
                     $asset = $item->asset;
@@ -88,19 +91,21 @@ class AssetImportBatchController extends Controller
                         // Archive, never delete: the tag stays reserved and the asset can be restored.
                         $archiver->archive($asset, auth()->id(), null, AssetArchiver::REASON_IMPORT_REVERSAL);
                     } elseif ($item->before_values) {
-                        // Holders go back through the service; it only knows the previous linked user,
-                        // so a previously shared group comes back as personal to its leader.
                         $before = $item->before_values;
                         $beforeUserId = !empty($before['user_id']) ? (int) $before['user_id'] : null;
-                        $currentUserId = $asset->user_id ? (int) $asset->user_id : null;
-                        if ($beforeUserId !== $currentUserId) {
-                            if ($beforeUserId) {
-                                $accountability->assign($asset, 'individual', [$beforeUserId], $beforeUserId, $ctx);
-                            } else {
-                                $accountability->release($asset, 'import_reversed', $ctx);
+                        // Imports before 2026-12-19 did not save the group, only the linked user.
+                        $holders = $before['__holders'] ?? ($beforeUserId !== ($asset->user_id ? (int) $asset->user_id : null)
+                            ? ['type' => 'individual', 'ids' => array_filter([$beforeUserId]), 'leader' => $beforeUserId]
+                            : null);
+                        if ($holders && $holders['ids']) {
+                            if ($accountability->giveBack($asset, $holders, $ctx) < count($holders['ids'])) {
+                                // Someone's account is gone: keep the names and status of the people who are left.
+                                unset($before['assigned_personnel'], $before['asset_status']);
                             }
+                        } elseif ($holders) {
+                            $accountability->release($asset, 'import_reversed', $ctx);
                         }
-                        unset($before['user_id'], $before['accountability_type']);
+                        unset($before['user_id'], $before['accountability_type'], $before['__holders']);
                         $asset->fill($before);
                         $asset->saveQuietly();
                     }
@@ -185,7 +190,8 @@ class AssetImportBatchController extends Controller
 
     private function removeOrphanedArchive(?string $itemId, int $batchId): void
     {
-        if (blank($itemId)) {
+        // Archived twice at once: both uploads are the same file, and the one that finished is using it.
+        if (blank($itemId) || AssetImportBatch::whereKey($batchId)->value('status') === 'reversed') {
             return;
         }
 

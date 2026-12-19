@@ -357,7 +357,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/notifications/clear', [NotificationController::class, 'clear'])->name('notifications.clear');
     Route::get('/notifications/load-more', [NotificationController::class, 'loadMore'])->name('notifications.load-more');
     Route::get('/admin/asset-masterlist', [\App\Http\Controllers\Admin\AssetController::class, 'masterlist'])->name('admin.asset-masterlist');
-    Route::get('/asset-masterlist/export', [\App\Http\Controllers\Admin\AssetExportController::class, 'export'])->name('masterlist.export');
+    // No route on purpose: the old CSV export (AssetExportController::export) and its page AssetMasterlist.jsx are retired.
+    // The Excel export on Asset Overview replaced them.
     Route::get('/asset-masterlist/pdf', [\App\Http\Controllers\Admin\AssetExportController::class, 'pdf'])->name('masterlist.pdf');
 });
 

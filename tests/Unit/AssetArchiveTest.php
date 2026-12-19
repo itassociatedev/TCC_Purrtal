@@ -117,6 +117,14 @@ beforeEach(function () {
         $table->timestamp('reviewed_at')->nullable();
         $table->timestamps();
     });
+    Schema::create('asset_staff_requests', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('asset_id');
+        $table->unsignedBigInteger('assignment_id')->nullable();
+        $table->unsignedBigInteger('user_id')->nullable();
+        $table->string('status')->default('open');
+        $table->timestamps();
+    });
     Schema::create('asset_import_items', function (Blueprint $table) {
         $table->id();
         $table->unsignedBigInteger('asset_id')->nullable();

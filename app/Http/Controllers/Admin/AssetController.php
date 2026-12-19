@@ -21,7 +21,9 @@ use App\Services\ImageOptimizer;
 use App\Services\TicketAccess;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
+use App\Support\AssetListRows;
 use App\Support\SharedTeam;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -76,41 +78,8 @@ class AssetController extends Controller
 
         $users = $this->pickerUsers();
 
-        $assets = Asset::active()
-            ->visibleTo($user)
-            ->with([
-                'user' => fn ($query) => $query->without('role')->select(['id', 'name']),
-                'accountableUsers' => fn ($query) => $query->without('role')->select(['users.id', 'users.name']),
-                'openAssignments' => fn ($query) => $query->select([
-                    'id', 'asset_id', 'user_id', 'user_name', 'source', 'released_at',
-                    'acknowledged_at', 'is_team_leader',
-                ]),
-                'openAssignments.user' => fn ($query) => $query->without('role')->select(['users.id', 'users.status']),
-            ])
-            ->latest()
-            ->get()
-            ->each(function (Asset $asset) {
-                $asset->user?->makeHidden(['has_password', 'has_global_access']);
-                $asset->accountableUsers->each(
-                    fn (User $employee) => $employee->makeHidden(['has_password', 'has_global_access'])
-                );
-
-                // Acknowledgment badge: null (no holder), acknowledged, pending, or mixed (shared, some pending).
-                $rows = $asset->openAssignments;
-                $pending = $rows->filter(fn ($row) => $row->isPendingAcknowledgment());
-                $asset->setAttribute('acknowledgment_status', $rows->isEmpty() ? null
-                    : ($pending->isEmpty() ? 'acknowledged' : ($pending->count() === $rows->count() ? 'pending' : 'mixed')));
-                $asset->setAttribute('pending_assignment_ids', $pending->pluck('id')->values()->all());
-                // Clearance view: holders whose account is disabled, and shared assets left without an active leader.
-                $disabled = $rows->filter(fn ($row) => $row->user?->status === 'Disabled');
-                $asset->setAttribute('disabled_holders', $disabled->pluck('user_name')->values()->all());
-                $asset->setAttribute('needs_new_leader', $asset->accountability_type === 'shared' && $rows->isNotEmpty()
-                    && !$rows->contains(fn ($row) => $row->is_team_leader && $row->user?->status !== 'Disabled'));
-                $asset->unsetRelation('openAssignments');
-            });
-
         return Inertia::render('Admin/Assets', [
-            'assets' => $assets,
+            'assets' => AssetListRows::for($user),
             // Paper acknowledgments: only users who may assign assets directly.
             'acknowledgmentEnabled' => (bool) config('asset-accountability.acknowledgment_enabled', false),
             'canRecordPaperAcknowledgment' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
@@ -277,15 +246,16 @@ class AssetController extends Controller
         }
         $typedTag = trim((string) ($validated['asset_tag'] ?? ''));
 
+        $branchCode = null;
         if ($count === 1 && $typedTag !== '') {
+            $this->refuseWaitingTag($typedTag);
             $tags = [$typedTag];
         } else {
             $branchCode = AssetTagGenerator::codeForBranch($validated['branch'] ?? null);
             if (! $branchCode) {
                 return back()->withErrors(['asset_tag' => 'Choose Greenhills, Makati or Alabang as the branch so asset tags can be generated.']);
             }
-            $generator = app(AssetTagGenerator::class);
-            $tags = $count === 1 ? [$generator->next($branchCode)] : $generator->nextMany($branchCode, $count);
+            $tags = app(AssetTagGenerator::class)->nextMany($branchCode, $count);
         }
 
         $deviation = null;
@@ -293,12 +263,10 @@ class AssetController extends Controller
             $deviation = round((strtotime($shared['warranty_expiration']) - strtotime($shared['purchase_date'])) / 86400).' Days';
         }
 
-        $pendingTags = AssetPhotoSubmission::where('submission_type', 'new_asset')->where('status', 'pending')->get()
-            ->map(fn ($submission) => strtolower((string) ($submission->asset_data['asset_tag'] ?? '')))->all();
-
         $saved = [];
         $staged = [];
-        DB::transaction(function () use ($request, $count, $units, $shared, $tags, $deviation, $pendingTags, $accountability, $stagedHolder, &$saved, &$staged) {
+        $photoPaths = [];
+        $save = function () use ($request, $count, $units, $shared, &$tags, $deviation, $accountability, $stagedHolder, &$saved, &$staged, &$photoPaths) {
             foreach ($tags as $i => $tag) {
                 $asset = new Asset();
                 $asset->fill($shared);
@@ -318,12 +286,9 @@ class AssetController extends Controller
 
                 $file = $count === 1 ? $request->file('image') : $request->file("units.$i.image");
                 if ($file) {
-                    if (in_array(strtolower($tag), $pendingTags, true)) {
-                        throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} is already waiting for IT approval."]);
-                    }
                     $assetData = array_merge($asset->getAttributes(), $stagedHolder);
                     $assetData['_accountability'] = $accountability;
-                    $this->stageAssetPhoto($request, null, 'new_asset', $assetData, $file);
+                    $photoPaths[] = $this->stageAssetPhoto($request, null, 'new_asset', $assetData, $file);
                     $staged[] = $tag;
                 } else {
                     $asset->save();
@@ -331,7 +296,22 @@ class AssetController extends Controller
                     $saved[] = $tag;
                 }
             }
-        });
+        };
+
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                DB::transaction($save);
+                break;
+            } catch (UniqueConstraintViolationException) {
+                // Someone saved the same tag a moment earlier. Nothing of this try was kept.
+                Storage::disk('local')->delete($photoPaths);
+                [$saved, $staged, $photoPaths] = [[], [], []];
+                if (! $branchCode || $attempt === 5) {
+                    throw ValidationException::withMessages(['asset_tag' => 'Someone else just used asset tag '.implode(', ', $tags).', so nothing was saved. Please try again.']);
+                }
+                $tags = app(AssetTagGenerator::class)->nextMany($branchCode, $count, latest: true);
+            }
+        }
 
         $message = count($saved) === 1 && ! $staged
             ? 'Asset created successfully with tag '.$saved[0].'.'
@@ -341,6 +321,13 @@ class AssetController extends Controller
         }
 
         return back()->with('success', trim($message));
+    }
+
+    private function refuseWaitingTag(string $tag): void
+    {
+        if (AssetTagGenerator::isWaiting($tag)) {
+            throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} is already waiting for IT approval."]);
+        }
     }
 
     private function syncCreatedAssetAccountability(Asset $asset, array $accountability): void
@@ -399,6 +386,10 @@ class AssetController extends Controller
             'remarks' => 'nullable|string|max:1000',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
         ]);
+
+        if (strcasecmp($validated['asset_tag'], (string) $asset->asset_tag) !== 0) {
+            $this->refuseWaitingTag($validated['asset_tag']);
+        }
 
         // The edit form sends the asset's current user_id (for a shared asset, the leader). Only a
         // different value is a change of holder, and that is refused on shared assets.
@@ -637,7 +628,7 @@ class AssetController extends Controller
         return back()->with('success', 'Asset accountability updated.');
     }
 
-    private function stageAssetPhoto(Request $request, ?int $assetId, string $type, array $assetData, ?\Illuminate\Http\UploadedFile $file = null): void
+    private function stageAssetPhoto(Request $request, ?int $assetId, string $type, array $assetData, ?\Illuminate\Http\UploadedFile $file = null): string
     {
         $file ??= $request->file('image');
         $contents = $this->compressedJpeg($file);
@@ -661,6 +652,8 @@ class AssetController extends Controller
             Storage::disk('local')->delete($path);
             throw $exception;
         }
+
+        return $path;
     }
 
     private function attachDraftAssetData($submissions): void

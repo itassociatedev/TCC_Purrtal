@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
+use App\Models\AssetStaffRequest;
 use App\Models\SystemLog;
 use App\Models\User;
 use App\Services\AssetAccountabilityService;
@@ -149,7 +150,8 @@ class AssetArchiveController extends Controller
             'Only the IT Supervisor and the EVP can restore archived assets.'
         );
 
-        DB::transaction(function () use ($archivedAsset) {
+        $leftOut = 0;
+        DB::transaction(function () use ($archivedAsset, &$leftOut) {
             $archivedAsset = ArchivedAsset::query()->lockForUpdate()->findOrFail($archivedAsset->id);
             abort_if(
                 Asset::where('asset_tag', $archivedAsset->asset_tag)->exists(),
@@ -178,8 +180,6 @@ class AssetArchiveController extends Controller
             if ($holders['ids']) {
                 // Written by AssetAccountabilityService below.
                 unset($attributes['user_id'], $attributes['assigned_personnel'], $attributes['accountability_type']);
-            } elseif (!empty($attributes['user_id']) && !User::whereKey($attributes['user_id'])->exists()) {
-                $attributes['user_id'] = null;
             }
 
             $asset = new Asset();
@@ -195,14 +195,10 @@ class AssetArchiveController extends Controller
                 ->update(['asset_id' => $asset->id]);
 
             if ($holders['ids']) {
-                app(AssetAccountabilityService::class)->assign(
-                    $asset,
-                    $holders['type'],
-                    $holders['ids'],
-                    $holders['leader'],
-                    AccountabilityContext::fromRequest(request(), 'restore')
-                );
+                $leftOut = count($holders['ids']) - app(AssetAccountabilityService::class)
+                    ->giveBack($asset, $holders, AccountabilityContext::fromRequest(request(), 'restore'));
             }
+            $this->moveStaffRequests($archivedAsset, $asset);
             $archivedAsset->delete();
         });
 
@@ -217,7 +213,26 @@ class AssetArchiveController extends Controller
             Storage::disk('local')->delete($archivedAsset->archive_proof_path);
         }
 
-        return back()->with('success', 'Asset restored to the overview.');
+        return back()->with('success', 'Asset restored to the overview.'.($leftOut
+            ? " {$leftOut} earlier holder(s) no longer have an account and were left out. Check who is accountable for it now."
+            : ''));
+    }
+
+    /** Issue reports and return requests follow the asset to its new id, so My Assets and their tickets still find it. */
+    private function moveStaffRequests(ArchivedAsset $archivedAsset, Asset $asset): void
+    {
+        AssetStaffRequest::where('asset_id', $archivedAsset->source_asset_id)
+            ->where('created_at', '<=', $archivedAsset->archived_at)
+            ->update(['asset_id' => $asset->id]);
+
+        // Archiving closed the assignment an open request was sent for; restoring opened a new one for the same person.
+        $open = AssetAssignment::open()->where('asset_id', $asset->id)->pluck('id', 'user_id');
+        AssetStaffRequest::where('asset_id', $asset->id)
+            ->whereIn('status', ['open', 'in_progress'])
+            ->whereHas('assignment', fn ($query) => $query->whereIn('release_reason', ['archived', 'import_reversed'])
+                ->where('released_at', '>=', $archivedAsset->archived_at->copy()->subMinute()))
+            ->get()
+            ->each(fn (AssetStaffRequest $row) => $open->has($row->user_id) && $row->update(['assignment_id' => $open[$row->user_id]]));
     }
 
     /**
@@ -231,9 +246,8 @@ class AssetArchiveController extends Controller
         $rows = collect($archivedAsset->accountability_snapshot ?? []);
         if ($rows->isEmpty()) {
             $userId = $archivedAsset->user_id ? (int) $archivedAsset->user_id : null;
-            $exists = $userId && User::whereKey($userId)->exists();
 
-            return ['type' => 'individual', 'ids' => $exists ? [$userId] : [], 'leader' => $exists ? $userId : null];
+            return ['type' => 'individual', 'ids' => array_filter([$userId]), 'leader' => $userId];
         }
 
         $type = $rows->contains(fn ($row) => ($row['accountability_type'] ?? null) === 'shared') ? 'shared' : 'individual';
@@ -250,34 +264,21 @@ class AssetArchiveController extends Controller
 
     private function restoreArchivedAssetRelationships(ArchivedAsset $archivedAsset, Asset $asset): void
     {
-        $accountability = $archivedAsset->accountability_snapshot ?? [];
-        $photoSubmissions = $archivedAsset->photo_submissions_snapshot ?? [];
-        $userIds = collect($accountability)
-            ->pluck('user_id')
-            ->merge(collect($photoSubmissions)->pluck('submitted_by'))
-            ->filter()
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values();
-
-        if ($userIds->isNotEmpty()) {
-            $existingUserIds = DB::table('users')
-                ->whereIn('id', $userIds)
-                ->pluck('id')
-                ->map(fn ($id) => (int) $id);
-            abort_if(
-                $userIds->diff($existingUserIds)->isNotEmpty(),
-                409,
-                'A linked user account no longer exists. Restore that account before restoring this asset.'
-            );
-        }
+        $photoSubmissions = collect($archivedAsset->photo_submissions_snapshot ?? []);
+        $people = ['submitted_by', 'reviewed_by', 'reviewed_on_behalf_of_id'];
+        $ids = $photoSubmissions->flatMap(fn ($row) => array_values(array_intersect_key($row, array_flip($people))))->filter()->unique();
+        $existing = $ids->isEmpty() ? [] : User::whereIn('id', $ids)->pluck('id')->all();
 
         foreach ($photoSubmissions as $row) {
             unset($row['id']);
             $row['asset_id'] = $asset->id;
-            if (! empty($row['reviewed_by']) && ! DB::table('users')->where('id', $row['reviewed_by'])->exists()) {
-                $row['reviewed_by'] = null;
+            foreach ($people as $column) {
+                if (! in_array((int) ($row[$column] ?? 0), $existing, true)) {
+                    $row[$column] = null;
+                }
             }
+            // A photo must have a sender. When that account is gone, whoever approved or restores it keeps the photo alive.
+            $row['submitted_by'] ??= $row['reviewed_by'] ?? Auth::id();
             DB::table('asset_photo_submissions')->insert($row);
         }
 

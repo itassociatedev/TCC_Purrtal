@@ -18,11 +18,13 @@ use App\Support\AssetAccess;
 use App\Support\AssetImportHeaderMatcher;
 use App\Support\AssetImportWorksheetSelector;
 use App\Support\ImportedPersonnelMatcher;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Facades\Excel;
 
 /** Imports assets from Excel and CSV files, and serves the import template. */
@@ -32,8 +34,8 @@ class AssetImportController extends Controller
 
     /**
      * Imports: a row whose personnel matches an employee assigns that employee (personal) through the
-     * service, so the pivot row exists. An unmatched name stays as free text with no linked user.
-     * A row with no (or an unmatched) name releases any linked holder the asset had.
+     * service, so the pivot row exists. An unmatched name stays as free text with no linked user and
+     * releases the linked holder the asset had. importSpreadsheet() decides which rows keep their holders.
      */
     private function applyImportedPersonnel(Asset $asset, ?User $user, string $person, ?string $status, AccountabilityContext $ctx): void
     {
@@ -54,7 +56,9 @@ class AssetImportController extends Controller
     }
 
     /** Asset column => the workbook headers that fill it. */
-    private const MASTERLIST_CELLS = [
+    private const IMPORT_CELLS = [
+        'name' => ['name', 'asset name', 'asst name'],
+        'branch' => ['branch'],
         'serial_no' => ['serial no.', 'serial no'],
         'model_no' => ['model no.', 'model no'],
         'color' => ['color'],
@@ -68,6 +72,7 @@ class AssetImportController extends Controller
         'condition' => ['condition'],
         'asset_status' => ['status', 'assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'],
         'unit_value' => ['unit value', 'value'],
+        'qty' => ['qty', 'quantity'],
     ];
 
     /**
@@ -93,7 +98,6 @@ class AssetImportController extends Controller
             if ($tag === '' && $cell($row, 'name') === '' && $cell($row, 'asset name') === '' && $cell($row, 'asst name') === '') {
                 continue;
             }
-            $row['__matched'] = false;
             $row['__tagless'] = $tag === '';
             $hasCodes = $hasCodes || ($tag === '' && ($cell($row, 'sticker code') !== '' || $cell($row, 't-number') !== ''));
             $kept[] = $row;
@@ -124,7 +128,6 @@ class AssetImportController extends Controller
             $tag = $known[$key($saved ?? $branch, $sticker, $tNumber)] ?? null;
             if ($tag !== null) {
                 $row['tag'] = $tag;
-                $row['__matched'] = true;
             }
         }
         unset($row);
@@ -203,13 +206,16 @@ class AssetImportController extends Controller
 
             $rows = array_slice($rows, $headerRowIndex + 1);
             $created = 0; $updated = 0; $unmatchedPersonnelCount = 0;
+            $unreadDates = 0; $keptTeams = []; $waitingTags = [];
             $branchCodes = self::branchCodeMap();
 
             $fallbackBranch = trim((string) $request->input('fallback_branch')) ?: null;
             $employees = User::query()->get(['id', 'name']);
 
             $importCtx = AccountabilityContext::fromRequest($request, 'import');
-            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, &$created, &$updated, &$unmatchedPersonnelCount) {
+            $accountability = app(AssetAccountabilityService::class);
+            $tagsInReview = array_map('strtolower', AssetTagGenerator::waitingTags());
+            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, $accountability, $tagsInReview, &$created, &$updated, &$unmatchedPersonnelCount, &$unreadDates, &$keptTeams, &$waitingTags) {
                 $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
                 // Remarks beside a "Verification Flag" column are the checker's notes about the list, not about the asset.
                 $importRemarks = in_array('remarks', $headers, true) && ! in_array('verification flag', $headers, true);
@@ -227,21 +233,51 @@ class AssetImportController extends Controller
                             : 'AST-' . strtoupper(substr(hash('sha256', $name . microtime(true)), 0, 8));
                     }
 
-                    $prefix = strtolower((string) preg_replace('/-.*/', '', $tag));
-                    $branch = self::branchFromAssetTag($tag, $branchCodes)
-                        ?? trim((string) ($row['branch'] ?? ''))
-                        ?: $workbookBranch
-                        ?: $fallbackBranch;
+                    $asset = Asset::whereRaw('LOWER(asset_tag) = ?', [strtolower($tag)])->first();
+                    $isNew = !$asset;
+                    if ($isNew && in_array(strtolower($tag), $tagsInReview, true)) {
+                        $waitingTags[] = $tag;
+                        continue;
+                    }
+                    $rowBranch = trim((string) ($row['branch'] ?? ''));
+                    // An asset keeps its tag when it moves to another branch, so the tag only decides for new assets.
+                    $branch = $isNew
+                        ? (self::branchFromAssetTag($tag, $branchCodes) ?? $rowBranch ?: $workbookBranch ?: $fallbackBranch)
+                        : self::importedBranch($asset, $rowBranch, $branchCodes);
                     $person = '';
                     foreach (['assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'] as $personnelKey) {
                         $person = trim((string) ($row[$personnelKey] ?? ''));
                         if ($person !== '') break;
                     }
                     $user = $person ? ImportedPersonnelMatcher::match($person, $employees) : null;
-                    if ($person !== '' && !$user) $unmatchedPersonnelCount++;
-                    $asset = Asset::whereRaw('LOWER(asset_tag) = ?', [strtolower($tag)])->first();
-                    $isNew = !$asset;
                     $before = $asset?->getAttributes();
+                    $holders = $isNew ? null : $accountability->holders($asset);
+                    // A shared asset belongs to its team, so a list of names never takes it away. One matched
+                    // person who is not in the team does: that is a transfer.
+                    $severalNames = str_contains($person, ',');
+                    $inTeam = $user && ! $severalNames && in_array($user->id, $holders['ids'] ?? [], true);
+                    $staysShared = $holders && $holders['type'] === 'shared' && $holders['ids']
+                        && (! $user || $severalNames || $inTeam);
+                    $keepHolder = ! $isNew && ($person === ''
+                        ? (filled($asset->assigned_personnel) || $holders['ids'])
+                        : $staysShared);
+                    if ($person !== '' && ! $user && ! $keepHolder) $unmatchedPersonnelCount++;
+                    if ($person !== '' && $keepHolder && ! $inTeam
+                        && self::nameSet($person) !== self::nameSet($asset->accountableUsers->pluck('name')->implode(','))) {
+                        $keptTeams[] = $tag;
+                    }
+                    $importDate = function (array $cells) use ($row, &$unreadDates): ?string {
+                        foreach ($cells as $cell) {
+                            $value = trim((string) ($row[$cell] ?? ''));
+                            if ($value === '') continue;
+                            $date = self::parseImportDate($value);
+                            if ($date === null && preg_match('/\d/', $value)) $unreadDates++;
+
+                            return $date;
+                        }
+
+                        return null;
+                    };
                     $asset ??= new Asset();
                     $values = [
                         'name' => $name ?: 'Unnamed Asset', 'asset_tag' => $tag,
@@ -250,8 +286,8 @@ class AssetImportController extends Controller
                         'color' => $row['color'] ?? null, 'category' => $row['category'] ?? null,
                         'classification' => $row['asset classification'] ?? $row['classification'] ?? $row['noncurrent/supplies'] ?? null, 'department' => $row['department'] ?? null,
                         'branch' => $branch, 'area' => $row['area'] ?? null, 'supplier_name' => $row['supplier'] ?? null,
-                        'purchase_date' => self::parseImportDate($row['date'] ?? $row['purchased date'] ?? $row['purchase date'] ?? $row['purchase_date'] ?? null),
-                        'warranty_expiration' => self::parseImportDate($row['warranty expiration'] ?? $row['warranty exp.'] ?? $row['warranty exp'] ?? $row['warranty date'] ?? null),
+                        'purchase_date' => $importDate(self::IMPORT_CELLS['purchase_date']),
+                        'warranty_expiration' => $importDate(self::IMPORT_CELLS['warranty_expiration']),
                         'condition' => $row['condition'] ?? 'Good', 'asset_status' => $person ? 'Assigned' : ($row['status'] ?? 'New'),
                         'qty' => max(1, (int) ($row['qty'] ?? $row['quantity'] ?? 1)),
                         'unit_value' => (float) preg_replace('/[^0-9.\-]/', '', (string) ($row['unit value'] ?? $row['value'] ?? 0)),
@@ -262,21 +298,29 @@ class AssetImportController extends Controller
                     }
                     $remarks = $importRemarks ? trim((string) ($row['remarks'] ?? '')) : '';
                     if ($remarks !== '') $values['remarks'] = $remarks;
-                    // Found by its masterlist codes: an empty cell keeps what Purrtal already has.
-                    $matchedByCode = ! empty($row['__matched']);
-                    if ($matchedByCode) {
-                        foreach (self::MASTERLIST_CELLS as $column => $cells) {
+                    // Already in Purrtal: a missing, empty or unreadable cell keeps what is there.
+                    if (! $isNew) {
+                        foreach (self::IMPORT_CELLS as $column => $cells) {
                             $filled = array_filter($cells, fn ($cell) => trim((string) ($row[$cell] ?? '')) !== '');
-                            if (! $filled) unset($values[$column]);
+                            if (! $filled || $values[$column] === null) unset($values[$column]);
                         }
                     }
-                    $keepHolder = $matchedByCode && $person === ''
-                        && (filled($asset->assigned_personnel) || $asset->user_id || $asset->accountableUsers()->exists());
                     if ($keepHolder) unset($values['asset_status']);
                     $asset->fill($values);
                     $asset->total_value = $asset->qty * $asset->unit_value;
+                    $movesTeam = $staysShared && $asset->isDirty(['branch', 'department']);
                     $asset->save();
-                    if (! $keepHolder) $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
+                    if (! $keepHolder) {
+                        $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
+                    } elseif ($movesTeam) {
+                        try {
+                            $accountability->assignTeam($asset, $asset->user_id, $importCtx);
+                        } catch (ValidationException) {
+                            $keptTeams[] = $tag; // Nobody works there: the old team keeps it until IT decides.
+                        }
+                    }
+                    // Undoing the import needs the whole group, not only assets.user_id.
+                    if ($holders && $accountability->holders($asset) !== $holders) $before['__holders'] = $holders;
                     $afterHash = hash('sha256', json_encode($asset->fresh()->getAttributes(), JSON_UNESCAPED_UNICODE));
                     $batch->items()->create(['asset_id' => $asset->id, 'created_by_batch' => $isNew, 'before_values' => $before, 'after_hash' => $afterHash]);
                     $isNew ? $created++ : $updated++;
@@ -287,8 +331,21 @@ class AssetImportController extends Controller
             if ($unmatchedPersonnelCount > 0) {
                 $message .= " Warning: {$unmatchedPersonnelCount} row(s) had personnel names that could not be matched uniquely; those names were kept as text without an employee assignment.";
             }
+            if ($unreadDates > 0) {
+                $message .= " Warning: {$unreadDates} date(s) were not full dates (for example only a year), so they were not imported. Write the month, day and year.";
+            }
+            if ($keptTeams) {
+                $message .= ' Warning: '.count($keptTeams).' shared asset(s) kept their current team because the file names other people: '.self::shortList($keptTeams).'. Use the Accountability editor to change them.';
+            }
+            if ($waitingTags) {
+                $message .= ' Warning: '.count($waitingTags).' row(s) were skipped because their tag is waiting for photo approval: '.self::shortList($waitingTags).'.';
+            }
 
             return back()->with('success', $message);
+        } catch (UniqueConstraintViolationException) {
+            $batch->update(['status' => 'failed']);
+
+            return back()->withErrors(['file' => 'Someone else added an asset with the same tag during this import, so nothing was imported. Import the file again.']);
         } catch (\Throwable $e) {
             $batch->update(['status' => 'failed']);
             Log::error('Asset workbook import failed', ['exception' => $e]);
@@ -300,6 +357,8 @@ class AssetImportController extends Controller
      * One asset per unit, like the Add Asset form: a row with quantity 3 becomes three rows with quantity 1 and
      * consecutive tags. Blank tags continue from the branch's highest number, a range tag (GH-00004-00022) becomes
      * its individual tags, and a single tag with quantity N keeps that tag and takes the next N-1 numbers.
+     * A next number that belongs to another asset or another row is never used. An asset already saved with
+     * that quantity stays one asset, so importing our own export does not split it.
      *
      * @param  array<int, array<string, mixed>>  $rows  Rows keyed by lower-case header.
      */
@@ -322,6 +381,13 @@ class AssetImportController extends Controller
             return $tags;
         };
         $tagKeys = ['tag', 'asset tag', 'assettag', 'asset_tag'];
+        $saved = Asset::query()->toBase()->get(['asset_tag', 'name', 'qty'])->keyBy(fn ($asset) => strtolower((string) $asset->asset_tag));
+        $inFile = [];
+        foreach ($rows as $row) {
+            foreach ($tagKeys as $key) {
+                $inFile[strtolower(trim((string) ($row[$key] ?? '')))] = true;
+            }
+        }
         $out = [];
         $knownCodes = implode('|', array_map(
             fn ($code) => preg_quote($code, '/'),
@@ -337,6 +403,11 @@ class AssetImportController extends Controller
             }
             $qty = max(1, (int) preg_replace('/[^0-9]/', '', (string) ($row['qty'] ?? $row['quantity'] ?? '1')));
             $range = $tag !== '' ? AssetTagGenerator::expandRange($tag) : [];
+            $known = $tag !== '' ? $saved->get(strtolower($tag)) : null;
+            if ($known && $qty > 1 && (int) $known->qty === $qty) {
+                $out[] = $row;
+                continue;
+            }
             if ($qty === 1 && ! $range && ($tag !== '' || empty($row['__tagless']))) {
                 $out[] = $row;
                 continue;
@@ -356,15 +427,25 @@ class AssetImportController extends Controller
                 if ($code && preg_match('/^'.preg_quote($code, '/').'-(\d+)$/i', $tag, $m)) {
                     // Keep counting from the given tag: GH-00500 with quantity 2 gives GH-00500 and GH-00501.
                     $first = (int) $m[1];
-                    $tags = array_map(fn (int $n) => AssetTagGenerator::format($code, $n), range($first, $first + $qty - 1));
-                    $tags[0] = $tag;
                     $cursor[$code] = max($cursor[$code] ?? $highest($code), $first + $qty - 1);
+                    $name = trim((string) ($row['name'] ?? $row['asset name'] ?? $row['asst name'] ?? '')) ?: $known?->name;
+                    $tags = [$tag];
+                    for ($n = $first + 1; $n < $first + $qty; $n++) {
+                        $next = AssetTagGenerator::format($code, $n);
+                        $other = $saved->get(strtolower($next));
+                        if (! isset($inFile[strtolower($next)]) && (! $other || strcasecmp((string) $other->name, (string) $name) === 0)) {
+                            $tags[] = $next;
+                        } elseif (! $known) {
+                            $tags[] = $reserve($code, 1)[0];
+                        }
+                    }
                 } else {
                     $tags = $code ? array_merge([$tag], $reserve($code, $qty - 1)) : [$tag];
                 }
             }
 
             foreach ($tags as $unitTag) {
+                $inFile[strtolower($unitTag)] = true;
                 $copy = $row;
                 if (! empty($row['__tagless'])) $copy['tag'] = $unitTag;
                 foreach ($tagKeys as $key) {
@@ -401,6 +482,29 @@ class AssetImportController extends Controller
         return null;
     }
 
+    /** The branch a row gives an existing asset. The name it already has stays as it is. */
+    private static function importedBranch(Asset $asset, string $rowBranch, array $branchCodes): string
+    {
+        $current = json_decode((string) $asset->branch, true)['name'] ?? (string) $asset->branch;
+        if ($rowBranch === '' || strcasecmp($rowBranch, $current) === 0) {
+            return (string) $asset->branch;
+        }
+        $code = AssetTagGenerator::codeForBranch($rowBranch);
+
+        return ($code ? self::branchFromAssetTag($code.'-', $branchCodes) : null) ?? $rowBranch;
+    }
+
+    /** "Ana Cruz, Ben Dy" as a sorted list, so the order of the names does not matter. */
+    private static function nameSet(string $names): array
+    {
+        return collect(explode(',', $names))->map(fn ($name) => mb_strtolower(trim($name)))->filter()->sort()->values()->all();
+    }
+
+    private static function shortList(array $tags): string
+    {
+        return implode(', ', array_slice($tags, 0, 5)).(count($tags) > 5 ? ' and '.(count($tags) - 5).' more' : '');
+    }
+
     private static function branchCodeMap(): array
     {
         $branchCodes = Schema::hasTable('branches') && Schema::hasColumn('branches', 'code')
@@ -423,7 +527,10 @@ class AssetImportController extends Controller
     private static function parseImportDate($value): ?string
     {
         if (!$value) return null;
-        if (is_numeric($value)) return date('Y-m-d', (int) (($value - 25569) * 86400));
+        if (is_numeric($value)) {
+            // Excel stores dates as day numbers. Outside 1950 to 2099 it is something else, such as the year 2023.
+            return $value >= 18264 && $value < 73051 ? date('Y-m-d', (int) (($value - 25569) * 86400)) : null;
+        }
         return strtotime((string) $value) ? date('Y-m-d', strtotime((string) $value)) : null;
     }
 

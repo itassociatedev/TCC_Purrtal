@@ -6,9 +6,13 @@ use App\Http\Controllers\Admin\AssetArchiveController;
 use App\Http\Controllers\Admin\AssetImportController;
 use App\Http\Controllers\Admin\AssetController;
 use App\Http\Controllers\Admin\AssetImportBatchController;
+use App\Http\Controllers\Admin\AssetSettingsController;
 use App\Models\Asset;
+use App\Models\AssetBranchLocation;
 use App\Models\AssetChangeRequest;
+use App\Models\AssetDropdownOption;
 use App\Models\AssetImportBatch;
+use App\Models\Branch;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -39,9 +43,17 @@ class AssetChangeApprovalService
         'admin.assets.import-batches.reverse' => 'Reverse saved import',
         'admin.assets.archived.restore' => 'Restore archived asset',
         'admin.assets.confirm-return' => 'Confirm asset return',
+        'admin.assets.settings.options.store' => 'Add dropdown option',
+        'admin.assets.settings.options.update' => 'Rename dropdown option',
+        'admin.assets.settings.options.destroy' => 'Remove dropdown option',
+        'admin.assets.settings.locations.store' => 'Add sub-location',
+        'admin.assets.settings.locations.update' => 'Edit sub-location',
+        'admin.assets.settings.locations.destroy' => 'Remove sub-location',
+        'admin.assets.settings.branch-prefixes.update' => 'Change tag prefix',
     ];
 
-    public function submit(Request $request, string $action, ?int $targetId = null): AssetChangeRequest
+    /** $summary: what the approver reads, when the caller already knows it. */
+    public function submit(Request $request, string $action, ?int $targetId = null, ?string $summary = null): AssetChangeRequest
     {
         if (!isset(self::ACTION_LABELS[$action])) {
             throw new UnexpectedValueException('This asset action cannot be submitted for approval.');
@@ -54,7 +66,7 @@ class AssetChangeApprovalService
             'requested_by' => $request->user()->id,
             'action' => $action,
             'target_id' => $targetId,
-            'summary' => $this->summary($action, $targetId, $payload, $request),
+            'summary' => $summary ?? $this->summary($action, $targetId, $payload, $request),
             'payload' => $payload,
             'status' => 'pending',
         ]);
@@ -251,6 +263,7 @@ class AssetChangeApprovalService
     private function dispatch(AssetChangeRequest $change, Request $request): mixed
     {
         $assets = app(AssetController::class);
+        $settings = app(AssetSettingsController::class);
         $assetTargetActions = [
             'admin.assets.update',
             'admin.assets.archive',
@@ -279,6 +292,13 @@ class AssetChangeApprovalService
                 AssetImportBatch::findOrFail($change->target_id)
             ),
             'admin.assets.archived.restore' => app(AssetArchiveController::class)->restore($request, \App\Models\ArchivedAsset::findOrFail($change->target_id)),
+            'admin.assets.settings.options.store' => $settings->storeOption($request),
+            'admin.assets.settings.options.update' => $settings->updateOption($request, AssetDropdownOption::findOrFail($change->target_id)),
+            'admin.assets.settings.options.destroy' => $settings->destroyOption(AssetDropdownOption::findOrFail($change->target_id)),
+            'admin.assets.settings.locations.store' => $settings->storeLocation($request),
+            'admin.assets.settings.locations.update' => $settings->updateLocation($request, AssetBranchLocation::findOrFail($change->target_id)),
+            'admin.assets.settings.locations.destroy' => $settings->destroyLocation(AssetBranchLocation::findOrFail($change->target_id)),
+            'admin.assets.settings.branch-prefixes.update' => $settings->updateBranchPrefix($request, Branch::findOrFail($change->target_id)),
             default => throw new UnexpectedValueException('The approval request contains an unsupported asset action.'),
         };
 
