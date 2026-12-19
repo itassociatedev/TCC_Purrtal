@@ -81,6 +81,8 @@ Where this differs from the older sections below, this section wins. It covers t
 - **Asset Settings changes by IT staff go to Asset Approvals**, like their asset changes. The IT Supervisor and EVP decide. Every
   change is in the system log. New settings actions must go through `AssetSettingsController::change()`.
 - **Upload to OneDrive before opening a database transaction**, never inside it, so a slow upload does not block other people.
+- **"Report an asset" on the Create Ticket page** is not a real category. The form sends `asset_id`; the server saves a
+  Hardware ticket and links it to the asset through `AssetTickets::request()`, the same code My Assets uses.
 - **One holder change at a time per asset.** `AssetAccountabilityService` locks the asset first (`lockHolders()`). A second
   change waits, then is refused if the holder changed meanwhile. Pass it an asset you just loaded, not an old copy.
 - **The asset list is built by `App\Support\AssetListRows`** from plain query rows (8,000 assets: 4.9 s and 193 MB before, 0.6 s and 92 MB now; PHP allows 128 MB by default).
