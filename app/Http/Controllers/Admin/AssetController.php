@@ -653,6 +653,8 @@ public function update(Request $request, Asset $asset)
         return response()->json(['history' => $rows]);
     }
 
+    private const PROOF_HELD_NOTE = ' OneDrive cannot be reached, so the photo is kept here and will upload by itself later.';
+
     /** Archive, never delete. A photo of the broken asset is required every time. */
     public function archive(Request $request, Asset $asset)
     {
@@ -708,7 +710,7 @@ public function update(Request $request, Asset $asset)
             throw $exception;
         }
 
-        return back()->with('success', 'Asset moved to Archived Assets.');
+        return back()->with('success', 'Asset moved to Archived Assets.'.(($proofUpload['held'] ?? false) ? self::PROOF_HELD_NOTE : ''));
     }
 
     public function restore(Request $request, ArchivedAsset $archivedAsset)
@@ -781,7 +783,9 @@ public function update(Request $request, Asset $asset)
             'Restore',
             "Restored archived asset {$archivedAsset->asset_tag} ({$archivedAsset->name})".($requestedBy ? " requested by user #{$requestedBy}" : '').'.'
         );
-        if ($archivedAsset->archive_proof_path) {
+        // A photo still waiting for OneDrive stays; assets:upload-held-proofs removes it after the upload.
+        if ($archivedAsset->archive_proof_path
+            && !DB::table('held_archive_proofs')->where('proof_path', $archivedAsset->archive_proof_path)->exists()) {
             Storage::disk('local')->delete($archivedAsset->archive_proof_path);
         }
 
@@ -1409,10 +1413,15 @@ public function update(Request $request, Asset $asset)
         }
 
         $proofUploads = [];
+        $held = false;
         try {
             foreach ($data['ids'] as $id) {
                 $assetId = (int) $id;
-                $proofUploads[$assetId] = $archiver->uploadProof($proofAssets->get($assetId), $proofPaths[$assetId]);
+                // Once OneDrive is out of reach, hold the rest instead of waiting for each one to time out.
+                $proofUploads[$assetId] = $held
+                    ? ['held' => true]
+                    : $archiver->uploadProof($proofAssets->get($assetId), $proofPaths[$assetId]);
+                $held = $proofUploads[$assetId]['held'] ?? false;
             }
         } catch (\Throwable $exception) {
             Storage::disk('local')->delete(array_values($proofPaths));
@@ -1476,7 +1485,7 @@ public function update(Request $request, Asset $asset)
             Log::info("Assets bulk archived by User " . Auth::id() . " - Count: " . $count);
         }
 
-        return back()->with('success', "Moved {$count} asset(s) to Archived Assets.");
+        return back()->with('success', "Moved {$count} asset(s) to Archived Assets.".($held ? self::PROOF_HELD_NOTE : ''));
     }
 
     /**

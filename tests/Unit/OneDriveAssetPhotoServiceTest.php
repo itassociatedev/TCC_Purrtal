@@ -80,6 +80,13 @@ it('archives proof photos as unique files in the asset branch folder', function 
         && $request->hasHeader('Authorization', 'Bearer test-token'));
 });
 
+it('answers 503 instead of crashing when a photo is opened without internet', function () {
+    Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('Could not resolve host'));
+
+    expect(fn () => app(OneDriveAssetPhotoService::class)->download('drive-item-47'))
+        ->toThrow(fn (\Symfony\Component\HttpKernel\Exception\HttpException $e) => expect($e->getStatusCode())->toBe(503));
+});
+
 it('does not archive proof photos when OneDrive is disabled', function () {
     config()->set('services.onedrive.enabled', false);
     $asset = new Asset(['branch' => 'Greenhills', 'asset_tag' => 'GH-00047']);

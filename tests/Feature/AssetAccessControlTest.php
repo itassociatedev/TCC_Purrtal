@@ -202,6 +202,12 @@ class AssetAccessControlTest extends TestCase
 
         $this->actingAs($associate)->post(route('admin.assets.import-batches.reverse', $batch))->assertForbidden();
 
+        $offline = \Mockery::mock(OneDriveAssetPhotoService::class);
+        $offline->shouldReceive('archiveMasterlist')->once()->andThrow(new \Illuminate\Http\Client\ConnectionException('Could not resolve host'));
+        $this->app->instance(OneDriveAssetPhotoService::class, $offline);
+        $this->actingAs($supervisor)->post(route('admin.assets.import-batches.reverse', $batch))->assertSessionHasErrors('batch');
+        $this->assertSame('completed', $batch->fresh()->status);
+
         $archive = \Mockery::mock(OneDriveAssetPhotoService::class);
         $archive->shouldReceive('archiveMasterlist')->once()->andReturn(['item_id' => 'archive-item']);
         $this->app->instance(OneDriveAssetPhotoService::class, $archive);

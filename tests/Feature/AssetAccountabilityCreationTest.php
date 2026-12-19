@@ -414,6 +414,17 @@ class AssetAccountabilityCreationTest extends TestCase
         ])->assertSessionHasNoErrors();
         $submission = AssetPhotoSubmission::where('asset_id', $asset->id)->firstOrFail();
 
+        // Without internet the photo stays pending and is not lost.
+        $offline = \Mockery::mock(OneDriveAssetPhotoService::class);
+        $offline->shouldReceive('upload')->once()->andThrow(new \Illuminate\Http\Client\ConnectionException('Could not resolve host'));
+        $this->app->instance(OneDriveAssetPhotoService::class, $offline);
+        $this->actingAs($associate)
+            ->post(route('asset-photo-review.decide', $submission), ['decision' => 'approved'])
+            ->assertSessionHasErrors(['photo' => 'OneDrive cannot be reached. The photo is safe here and stays pending. Approve it again when the internet is back.']);
+        $this->assertSame('pending', $submission->fresh()->status);
+        Storage::disk('local')->assertExists($submission->temporary_path);
+        $this->app->instance(OneDriveAssetPhotoService::class, $upload);
+
         $this->actingAs($associate)
             ->post(route('asset-photo-review.decide', $submission), ['decision' => 'approved'])
             ->assertSessionHasNoErrors();

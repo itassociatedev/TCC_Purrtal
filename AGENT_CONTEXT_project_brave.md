@@ -6,20 +6,25 @@ Read this first if you are an AI agent picking up this work. Written 2026-11-25 
 
 ## 0a. If you pulled `project-brave-miel` (2026-12-19), read this first
 
-Where this differs from the older sections below, this section wins. It covers the code up to `68fd397`.
+Where this differs from the older sections below, this section wins. It covers the code up to the offline photo handling.
 
 **Do this after pulling**
 
-1. Run `php artisan migrate`. Two migrations are new since `project-brave-merge`: the OneDrive columns on
-   `archived_assets`, and Nico's rename of `personal` accountability to `individual` (it rewrites existing rows, so back
+1. Run `php artisan migrate`. Three migrations are new since `project-brave-merge`: the OneDrive columns on
+   `archived_assets`, the `held_archive_proofs` table, and Nico's rename of `personal` accountability to `individual` (it rewrites existing rows, so back
    up your database first). `project-brave-nico` already has the rename.
 2. Run `npm run build`, or keep `npm run dev` running.
 3. Check the OneDrive values in your `.env` (`ONEDRIVE_PHOTO_SETUP.md`). **Archiving an asset now fails if OneDrive is off.**
+4. The server must run `php artisan schedule:run` every minute, or held archive photos never reach OneDrive (see below).
 
 **What changed**
 
 - **Archive proof photos go to OneDrive** (`9b253c2`). `AssetArchiver::archive()` refuses a proof photo that has no
   OneDrive upload. The OneDrive copy is kept permanently on purpose, so restoring an asset does not delete it.
+- **No internet: archive photos are held, not lost.** If OneDrive cannot be reached, the asset is archived anyway. The
+  photo stays on the server, listed in the new `held_archive_proofs` table (needs `php artisan migrate`), and
+  `assets:upload-held-proofs` uploads it later. Wrong OneDrive settings still stop the archive. Photo approvals and
+  "Archive import" are not held: they stop with a clear message and nothing changes.
 - **`personal` is now `individual`** for asset accountability, in code, data and PDFs.
 - **ACL levels are enforced on changes** (`68fd397`, `AdminMiddleware`). View = read only, edit = change, full = also
   delete. Asset Management routes still use `AssetAccess` (position based), not these levels.

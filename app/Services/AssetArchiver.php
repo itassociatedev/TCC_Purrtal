@@ -35,6 +35,7 @@ class AssetArchiver
         return $path;
     }
 
+    /** Returns ['held' => true] when OneDrive cannot be reached; archive() then keeps the photo for a later upload. */
     public function uploadProof(Asset $asset, string $proofPath): array
     {
         if (!Storage::disk('local')->exists($proofPath)) {
@@ -48,12 +49,26 @@ class AssetArchiver
             throw new RuntimeException('The archive proof is not a supported image.');
         }
 
-        return app(OneDriveAssetPhotoService::class)->archiveProof(
-            $asset,
-            $contents,
-            $mimeType,
-            pathinfo($proofPath, PATHINFO_EXTENSION) ?: 'jpg'
-        );
+        try {
+            return app(OneDriveAssetPhotoService::class)->archiveProof(
+                $asset,
+                $contents,
+                $mimeType,
+                pathinfo($proofPath, PATHINFO_EXTENSION) ?: 'jpg',
+                // Same name on every try, so a retry after a lost reply replaces the file instead of doubling it.
+                pathinfo($proofPath, PATHINFO_FILENAME)
+            );
+        } catch (\Throwable $exception) {
+            if (!OneDriveAssetPhotoService::isTemporaryFailure($exception)) {
+                throw $exception;
+            }
+            Log::warning('OneDrive could not be reached; the archive proof is held on this server.', [
+                'asset_tag' => $asset->asset_tag,
+                'exception' => $exception->getMessage(),
+            ]);
+
+            return ['held' => true];
+        }
     }
 
     public function deleteProofUpload(?array $upload): void
@@ -82,8 +97,18 @@ class AssetArchiver
         ?int $requestedBy = null,
         ?array $proofUpload = null,
     ): ArchivedAsset {
-        if (filled($proofPath) && blank($proofUpload['item_id'] ?? null)) {
+        $held = $proofUpload['held'] ?? false;
+        if (filled($proofPath) && !$held && blank($proofUpload['item_id'] ?? null)) {
             throw new RuntimeException('The archive proof must be saved to OneDrive before the asset can be archived.');
+        }
+        if ($held) {
+            DB::table('held_archive_proofs')->insert([
+                'proof_path' => $proofPath,
+                'source_asset_id' => $asset->id,
+                'asset_tag' => $asset->asset_tag,
+                'branch' => $asset->branch,
+                'created_at' => now(),
+            ]);
         }
 
         $attributes = $asset->getAttributes();

@@ -12,6 +12,7 @@ use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use App\Support\AssetAudit;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -107,6 +108,15 @@ class AssetImportBatchController extends Controller
 
                 $batch->update(['status' => 'reversed', 'reversed_at' => now()]);
             });
+        } catch (ConnectionException $exception) {
+            Log::warning('OneDrive could not be reached to archive a saved masterlist.', [
+                'batch_id' => $batch->id,
+                'exception' => $exception->getMessage(),
+            ]);
+
+            return back()->withErrors([
+                'batch' => 'OneDrive cannot be reached. Nothing was changed and the workbook is still in Saved Imports. Try again when the internet is back.',
+            ]);
         } catch (RequestException $exception) {
             $this->removeOrphanedArchive($archiveItemId, $batch->id);
             Log::warning('OneDrive could not archive a saved masterlist.', [

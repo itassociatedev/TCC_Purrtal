@@ -59,6 +59,8 @@ class AssetPhotoController extends Controller
         return back()->with('success', 'Photo submitted for IT review.');
     }
 
+    private const ONEDRIVE_UNREACHABLE = 'OneDrive cannot be reached. The photo is safe here and stays pending. Approve it again when the internet is back.';
+
     public function decide(Request $request, AssetPhotoSubmission $submission)
     {
         $user = $request->user();
@@ -105,6 +107,9 @@ class AssetPhotoController extends Controller
             $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, AssetAccess::decidingOnBehalfOf($user, $submission));
             if ($error) {
                 $failed[] = $label.': '.$error;
+                if ($error === self::ONEDRIVE_UNREACHABLE) {
+                    break; // The rest would each wait for the same timeout.
+                }
             } else {
                 $this->closeHandoffs($submission, $data['decision']);
                 $processed++;
@@ -277,7 +282,9 @@ class AssetPhotoController extends Controller
             }
             Log::warning('Asset photo approval failed.', ['submission_id' => $submission->id, 'exception' => $e->getMessage()]);
 
-            return 'The photo was not uploaded to OneDrive and remains pending.';
+            return OneDriveAssetPhotoService::isTemporaryFailure($e)
+                ? self::ONEDRIVE_UNREACHABLE
+                : 'The photo was not uploaded to OneDrive and remains pending.';
         }
 
         if ($oldItemId && $oldItemId !== ($uploaded['item_id'] ?? null)) {

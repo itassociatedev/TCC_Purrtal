@@ -135,6 +135,9 @@ beforeEach(function () {
     $migration->up();
     $migration = require base_path('database/migrations/2026_12_16_000002_add_onedrive_references_to_archived_assets.php');
     $migration->up();
+    Schema::dropIfExists('held_archive_proofs');
+    $migration = require base_path('database/migrations/2026_12_19_000001_create_held_archive_proofs_table.php');
+    $migration->up();
     // This hand-built schema has no users table for the handoff foreign keys, and these tests do not use handoffs.
     Schema::dropIfExists('asset_approval_handoffs');
     Storage::fake('local');
@@ -228,6 +231,86 @@ test('archived proof is served from OneDrive when its local copy is missing', fu
         && str_ends_with($request->url(), '/items/archive-proof-item/content')
         && $request->hasHeader('Authorization', 'Bearer test-token'));
 });
+
+/** Replaces the OneDrive fake with one where every request gets this answer. */
+function oneDriveAnswers(callable $answer): void
+{
+    Http::swap(new \Illuminate\Http\Client\Factory());
+    Http::fake(['https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']), '*' => $answer]);
+}
+
+function archiveOffline(string $tag): ArchivedAsset
+{
+    oneDriveAnswers(fn () => throw new \Illuminate\Http\Client\ConnectionException('Could not resolve host'));
+    $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Offline Laptop', 'asset_tag' => $tag]));
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+
+    return ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
+}
+
+test('archiving without internet holds the photo and uploads it once when OneDrive is back', function () {
+    $snapshot = archiveOffline('GH-90030');
+
+    expect(session('success'))->toContain('will upload by itself')
+        ->and($snapshot->archive_proof_onedrive_item_id)->toBeNull();
+    Storage::disk('local')->assertExists($snapshot->archive_proof_path);
+
+    // Still offline: nothing is lost.
+    $this->artisan('assets:upload-held-proofs')->assertSuccessful();
+    expect(DB::table('held_archive_proofs')->count())->toBe(1);
+
+    oneDriveAnswers(fn () => Http::response(['id' => 'late-item', 'webUrl' => 'https://onedrive.example.test/late']));
+    $this->artisan('assets:upload-held-proofs')->assertSuccessful();
+    $this->artisan('assets:upload-held-proofs')->assertSuccessful();
+
+    expect($snapshot->fresh()->archive_proof_onedrive_item_id)->toBe('late-item')
+        ->and(DB::table('held_archive_proofs')->count())->toBe(0);
+    Storage::disk('local')->assertExists($snapshot->archive_proof_path);
+    $name = pathinfo($snapshot->archive_proof_path, PATHINFO_FILENAME);
+    $uploads = Http::recorded(fn ($request) => $request->method() === 'PUT');
+    expect($uploads)->toHaveCount(1)
+        ->and($uploads->first()[0]->url())->toContain("Greenhills/GH-90030-archive-proof-{$name}.jpg");
+});
+
+test('a photo held while its asset is restored still reaches OneDrive', function () {
+    $snapshot = archiveOffline('GH-90031');
+    Asset::withoutEvents(fn () => app(AssetController::class)->restore(archiveRequest([], []), $snapshot));
+    Storage::disk('local')->assertExists($snapshot->archive_proof_path);
+
+    oneDriveAnswers(fn () => Http::response(['id' => 'late-item', 'webUrl' => null]));
+    $this->artisan('assets:upload-held-proofs')->assertSuccessful();
+
+    Http::assertSent(fn ($request) => $request->method() === 'PUT');
+    Storage::disk('local')->assertMissing($snapshot->archive_proof_path);
+    expect(DB::table('held_archive_proofs')->count())->toBe(0);
+});
+
+test('bulk archiving without internet holds every photo after one failed try', function () {
+    $tries = 0;
+    oneDriveAnswers(function () use (&$tries) {
+        $tries++;
+        throw new \Illuminate\Http\Client\ConnectionException('Could not resolve host');
+    });
+    $assets = collect(['GH-90032', 'GH-90033'])->map(fn ($tag) => Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop', 'asset_tag' => $tag])));
+
+    Asset::withoutEvents(fn () => app(AssetController::class)->bulkArchive(archiveRequest(['ids' => $assets->pluck('id')->all()], [
+        'proof_photos' => $assets->mapWithKeys(fn ($asset) => [$asset->id => UploadedFile::fake()->image('x.jpg', 20, 20)])->all(),
+    ])));
+
+    expect(ArchivedAsset::count())->toBe(2)
+        ->and(DB::table('held_archive_proofs')->count())->toBe(2)
+        ->and($tries)->toBe(1);
+});
+
+test('a busy OneDrive holds the photo but a refused request still stops the archive', function (int $status, int $archived) {
+    oneDriveAnswers(fn () => Http::response([], $status));
+    $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop', 'asset_tag' => 'GH-90034']));
+
+    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+
+    expect(ArchivedAsset::count())->toBe($archived)
+        ->and(DB::table('held_archive_proofs')->count())->toBe($archived);
+})->with(['busy' => [429, 1], 'down' => [503, 1], 'refused' => [403, 0]]);
 
 test('archiving without a photo of the asset is rejected', function () {
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'No Photo Laptop', 'asset_tag' => 'GH-90020']));

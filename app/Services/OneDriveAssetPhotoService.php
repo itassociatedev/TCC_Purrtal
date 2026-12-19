@@ -3,12 +3,22 @@
 namespace App\Services;
 
 use App\Models\Asset;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
 
 class OneDriveAssetPhotoService
 {
+    /** No internet, or OneDrive is busy or down: worth trying again later. Wrong settings are not. */
+    public static function isTemporaryFailure(\Throwable $exception): bool
+    {
+        return $exception instanceof ConnectionException
+            || ($exception instanceof RequestException
+                && ($exception->response->serverError() || in_array($exception->response->status(), [408, 429], true)));
+    }
+
     public function upload(Asset $asset, string $contents, string $mimeType, string $extension, int $revision): array
     {
         $config = config('services.onedrive');
@@ -40,7 +50,7 @@ class OneDriveAssetPhotoService
         ];
     }
 
-    public function archiveProof(Asset $asset, string $contents, string $mimeType, string $extension): array
+    public function archiveProof(Asset $asset, string $contents, string $mimeType, string $extension, ?string $uniqueName = null): array
     {
         $config = config('services.onedrive');
         if (!($config['enabled'] ?? false)) {
@@ -56,7 +66,7 @@ class OneDriveAssetPhotoService
         $extension = strtolower(preg_replace('/[^a-z0-9]/i', '', $extension) ?: 'jpg');
         $assetTag = preg_replace('/[^a-z0-9._-]+/i', '-', trim((string) $asset->asset_tag)) ?? '';
         $assetTag = trim($assetTag, '.-_');
-        $filename = ($assetTag !== '' ? $assetTag : 'asset-'.$asset->id).'-archive-proof-'.Str::uuid().'.'.$extension;
+        $filename = ($assetTag !== '' ? $assetTag : 'asset-'.$asset->id).'-archive-proof-'.($uniqueName ?? Str::uuid()).'.'.$extension;
         $folder = trim((string) ($config['folder_path'] ?? ''), '/').'/'.trim((string) $branchFolder, '/');
         $path = $this->encodedPath([$folder, $filename]);
 
@@ -117,9 +127,13 @@ class OneDriveAssetPhotoService
             throw new RuntimeException('The approved OneDrive photo reference is incomplete.');
         }
 
-        $response = Http::withToken($this->token())
-            ->get($this->driveRoot($config).'/items/'.rawurlencode($itemId).'/content')
-            ->throw();
+        try {
+            $response = Http::withToken($this->token())
+                ->get($this->driveRoot($config).'/items/'.rawurlencode($itemId).'/content')
+                ->throw();
+        } catch (ConnectionException) {
+            abort(503, 'The photo cannot be shown because OneDrive cannot be reached. Try again later.');
+        }
 
         return ['contents' => $response->body(), 'content_type' => $response->header('Content-Type') ?: 'image/jpeg'];
     }

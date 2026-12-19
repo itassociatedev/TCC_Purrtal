@@ -5,7 +5,7 @@ import '../css/clinic-dark.css';
 import './Utils/displayPreferences.mjs';
 import './bootstrap';
 
-import { createInertiaApp } from '@inertiajs/react';
+import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
 
@@ -31,6 +31,17 @@ Date.prototype.toLocaleTimeString = function (locales = 'en-US', options = {}) {
     });
 };
 // =========================================================================
+
+// Lost connection while saving: say so and keep the page, with its form and photos, as it is.
+// Background refreshes are GET requests and stay silent.
+router.on('exception', (event) => {
+    const { code, config } = event.detail.exception ?? {};
+    if (code !== 'ERR_NETWORK' || config?.method === 'get') return;
+    event.preventDefault();
+    window.dispatchEvent(new CustomEvent('flash-toast', {
+        detail: { type: 'error', message: 'No connection, so this may not have been saved. Keep this page open and try again when you are back online.' },
+    }));
+});
 
 const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
 
