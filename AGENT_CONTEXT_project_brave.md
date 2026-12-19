@@ -10,13 +10,21 @@ Where this differs from the older sections below, this section wins. It covers t
 
 **Do this after pulling**
 
-1. Run `php artisan migrate`. `beta` adds eight migrations (ticket FAQs, task and ticket scoring) and the ticket link adds
+1. **Back up your database, then run `php artisan migrate`, after every pull or merge.** Git brings the code, not the tables, so each
+   developer and each server must run it. `php artisan migrate:status` must show nothing as `Pending`. If it is skipped:
+   - **Missing Details** (`asset_detail_marks`) shows an error when opened;
+   - archiving without internet (`held_archive_proofs`) and the asset link on tickets (`asset_staff_requests.ticket_id`) fail;
+   - pages are slower (new indexes on `notifications` and `system_logs`).
+
+   What is in it: `beta` adds eight migrations (ticket FAQs, task and ticket scoring) and the ticket link adds
    one. Also new since `project-brave-merge`: the OneDrive columns on
    `archived_assets`, the `held_archive_proofs` table, and Nico's rename of `personal` accountability to `individual` (it rewrites existing rows, so back
    up your database first). `project-brave-nico` already has the rename.
 2. Run `npm run build`, or keep `npm run dev` running.
 3. Check the OneDrive values in your `.env` (`ONEDRIVE_PHOTO_SETUP.md`). **Archiving an asset now fails if OneDrive is off.**
 4. The server must run `php artisan schedule:run` every minute, or held archive photos never reach OneDrive (see below).
+5. Optional: keep `php artisan queue:work assets --timeout=1700 --memory=1024` running, so asset imports and Excel downloads run in the
+   background. Without it they still work, but the user waits for them.
 
 **What changed**
 
