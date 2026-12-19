@@ -44,16 +44,19 @@ Where this differs from the older sections below, this section wins. It covers t
 - **Waiting photo edits store only the changed fields.** Approving an old one no longer brings back an old holder.
 - **React reads `accountable_users`**, not `accountableUsers`: Laravel sends relations in snake_case.
 
-**To do later (nobody has started): split `AssetController.php`**
+- **`AssetController` is split** (code moved, behavior unchanged). Route names and addresses are the same.
+  - `AssetController`: list, add, edit, transfer, unassign, shared team, history of one asset.
+  - `AssetArchiveController`: archive, bulk archive, restore, archived list and proof photo.
+  - `AssetImportController`: Excel and CSV import, import template.
+  - `AssetExportController`: Excel, CSV, PDF and stickers.
+  - `Concerns/AuthorizesAssetChanges`: the access checks they share. If a merge brings back a moved method in
+    `AssetController`, put the change in its new file instead.
+- **A return request belongs to one assignment.** If the asset left and came back, the old request is refused.
+- **Accountability PDFs print the employee's main branch** (`users.branch_id`), then the first branch in their list.
+- **OneDrive reuses the server's own app sign-in** for about an hour (encrypted in the cache). No person signs in. After
+  changing app permissions in Microsoft, run `php artisan cache:clear`.
 
-It is about 1,950 lines and does many jobs. Move code by job, one job per commit, without changing behavior:
-
-1. Archive and restore: `archive`, `bulkArchive`, `restore`, `archived*`, `restoreArchivedAssetRelationships`
-2. Import: `importSpreadsheet`, `import`, `matchMasterlistRows`, `expandImportRows` and the import helpers
-3. Export, PDF and stickers: `exportExcel`, `export`, `pdf`, `sticker*`, templates and their logs
-
-Keep the route names the same: `AdminMiddleware` and `QueueAssetChangesForApproval` decide access from them. Run the
-asset tests after each step. `resources/js/Pages/Admin/Assets.jsx` (about 2,100 lines) can be split the same way.
+**To do later (nobody has started):** `resources/js/Pages/Admin/Assets.jsx` (about 2,100 lines) can be split the same way.
 
 **Running tests: six of them use the real OneDrive on purpose**
 
@@ -161,7 +164,7 @@ Repo: `https://github.com/itassociatedev/TCC_Purrtal`. Local path: `/Users/Nico/
 - Remarks field on assets (`assets.remarks`, migration `2026_11_24_000001`), in Add, Edit, details modal and PDF.
 - Bug fix: editing an imported asset used to wipe its assignment (`$previousUserId` guards in `AssetController::update` and
   `AssetPhotoController`).
-- **Asset PDF** rewritten (`app/Services/AssetAccountabilityFormPdfService.php`, called from `AssetController::pdf`): one A4
+- **Asset PDF** rewritten (`app/Services/AssetAccountabilityFormPdfService.php`, called from `AssetExportController::pdf`): one A4
   "Asset Accountability Form" per employee, header repeats, rows never split, acknowledgment and signatures kept together,
   footer with "Page X of Y", unassigned assets listed last. Built on the repo's own dependency-free PDF writer
   (Helvetica width table, Courier for tags). `AccountabilityPdfService::logoJpeg()` was made public to share the logo.

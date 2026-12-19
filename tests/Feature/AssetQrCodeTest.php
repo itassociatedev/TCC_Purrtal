@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\Admin\AssetController;
+use App\Http\Controllers\Admin\AssetExportController;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Models\Department;
@@ -24,10 +24,10 @@ class AssetQrCodeTest extends TestCase
 
     private function stickerQrUrl(Asset $asset): string
     {
-        $method = new ReflectionMethod(AssetController::class, 'stickerQrUrl');
+        $method = new ReflectionMethod(AssetExportController::class, 'stickerQrUrl');
         $method->setAccessible(true);
 
-        return $method->invoke(app(AssetController::class), $asset);
+        return $method->invoke(app(AssetExportController::class), $asset);
     }
 
     private function signInAsEvp(): void
