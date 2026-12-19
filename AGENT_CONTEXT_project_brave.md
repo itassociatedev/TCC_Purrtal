@@ -68,7 +68,34 @@ Where this differs from the older sections below, this section wins. It covers t
 - **OneDrive reuses the server's own app sign-in** for about an hour (encrypted in the cache). No person signs in. After
   changing app permissions in Microsoft, run `php artisan cache:clear`.
 
-**To do later (nobody has started):** `resources/js/Pages/Admin/Assets.jsx` (about 2,100 lines) can be split the same way.
+- **Imports do not erase what the file leaves out.** For an asset already in Purrtal, an empty, missing or unreadable cell
+  keeps the saved value, for every column and the holder (`AssetImportController::IMPORT_CELLS`).
+  - A shared asset keeps its team when the file lists several names. One matched person outside the team is a transfer.
+  - Undoing an import gives the asset back to the whole group (`before_values['__holders']`).
+  - A date must be a full date. A year alone is left blank, and the import message counts them.
+  - A row with Qty 2 never takes a tag that belongs to another asset or another row.
+- **Restoring an asset works after its holder or photo sender was deleted**, and its issue and return requests follow it to
+  the new asset id. Put holders back only through `AssetAccountabilityService::giveBack()`.
+- **A tag waiting for photo approval is taken** (`AssetTagGenerator::isWaiting()`). When two people add assets at the same
+  moment, the second one gets the next free tag.
+- **Asset Settings changes by IT staff go to Asset Approvals**, like their asset changes. The IT Supervisor and EVP decide. Every
+  change is in the system log. New settings actions must go through `AssetSettingsController::change()`.
+- **Upload to OneDrive before opening a database transaction**, never inside it, so a slow upload does not block other people.
+- **One holder change at a time per asset.** `AssetAccountabilityService` locks the asset first (`lockHolders()`). A second
+  change waits, then is refused if the holder changed meanwhile. Pass it an asset you just loaded, not an old copy.
+- **The asset list is built by `App\Support\AssetListRows`** from plain query rows (8,000 assets: 4.9 s and 193 MB before, 0.6 s and 92 MB now; PHP allows 128 MB by default).
+  Add a new list field there.
+- **The old CSV export (`AssetExportController::export`, page `AssetMasterlist.jsx`) has no route on purpose.** The Excel
+  export on Asset Overview replaced it. `masterlist.pdf` still works.
+
+**To do later (nobody has started)**
+
+- `resources/js/Pages/Admin/Assets.jsx` (about 2,100 lines) can be split the same way.
+- Tags of archived assets can be given out again. Accepted while testing, because the assets are reset at rollout. Decide
+  before rollout whether an archived tag stays reserved for good.
+- Decide the HR account hierarchy: which accounts HR and other employee editors may disable or delete. The owner will ask HR.
+- Depreciation and total value calculations: do not change them without asking the owner. They are worth a review later.
+- The task list gets slow when there are many tasks. It is not part of asset management, so it was only noted.
 
 **Running tests: six of them use the real OneDrive on purpose**
 
