@@ -139,9 +139,9 @@ html[data-clinic-appearance=updated] .clinic-signin-card label{font-size:11px;co
 html[data-clinic-appearance=updated] .clinic-signin-card button.bg-gray-800{background:#111111;min-height:46px;border-radius:7px;font-size:12px;font-weight:500;letter-spacing:0;text-transform:none}
 html[data-clinic-appearance=updated] .clinic-signin-card .clinic-auth-help{display:block;border-top:1px solid #eaecf5;margin-top:30px;padding-top:20px;text-align:center;font-size:10px;color:#8792ab}
 html[data-clinic-appearance=updated] .clinic-guest-appearance{right:24px;top:22px}
-/* Replace sideways announcement browsing with a quiet responsive reading grid. */
-html[data-clinic-appearance=updated] .clinic-content .hide-scroll{display:grid;overflow:visible;gap:18px}
-html[data-clinic-appearance=updated] .clinic-content .hide-scroll>div{width:100%;min-width:0}
+/* Replace sideways announcement browsing with a quiet responsive reading grid. Home keeps its slider. */
+html[data-clinic-appearance=updated] .clinic-content .hide-scroll:not(.clinic-preserved-home *){display:grid;overflow:visible;gap:18px}
+html[data-clinic-appearance=updated] .clinic-content .hide-scroll:not(.clinic-preserved-home *)>div{width:100%;min-width:0}
 html[data-clinic-appearance=updated] .announcement-card{border-radius:10px;box-shadow:none;transform:none;transition:border-color .15s}
 html[data-clinic-appearance=updated] .announcement-card:hover{transform:none;border-color:#8792ab;box-shadow:none}
 @media(min-width:640px) and (max-width:1100px){html[data-clinic-appearance=updated] .clinic-sidebar{width:194px}.clinic-home-grid{grid-template-columns:1fr}.clinic-bulletin{border-left:0;padding-left:0;border-top:1px solid #eaecf5;padding-top:24px}.clinic-home-intro>time{display:none}html[data-clinic-appearance=updated] .clinic-content{padding:22px}}
