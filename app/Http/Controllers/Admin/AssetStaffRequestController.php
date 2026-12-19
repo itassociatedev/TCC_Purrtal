@@ -187,9 +187,12 @@ class AssetStaffRequestController extends Controller
             if (!$asset) {
                 throw ValidationException::withMessages(['request' => 'This asset no longer exists (it may have been archived). Reject the request instead.']);
             }
-            $stillHolds = AssetAssignment::open()->where('asset_id', $asset->id)->where('user_id', $row->user_id)->exists();
+            // The request belongs to one assignment: if the asset left and came back, it must not release the new one.
+            $stillHolds = AssetAssignment::open()->where('asset_id', $asset->id)->where('user_id', $row->user_id)
+                ->when($row->assignment_id, fn ($query, $id) => $query->whereKey($id))
+                ->exists();
             if (!$stillHolds) {
-                throw ValidationException::withMessages(['request' => 'This employee no longer holds the asset. Reject the request instead.']);
+                throw ValidationException::withMessages(['request' => 'This request is outdated: the asset was returned or reassigned after it was sent. Reject the request instead.']);
             }
 
             $ctx = AccountabilityContext::fromRequest($request, 'return', $data['resolution_note'] ?? null);

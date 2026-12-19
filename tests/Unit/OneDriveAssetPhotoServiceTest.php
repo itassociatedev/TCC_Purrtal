@@ -146,3 +146,25 @@ it('can read approved image bytes through the selected site drive endpoint', fun
     Http::assertSent(fn ($request) => $request->method() === 'GET'
         && str_contains($request->url(), '/sites/tenant.sharepoint.com%2Csite-guid%2Cweb-guid/drive/items/drive-item-47/content'));
 });
+
+it('reuses the Microsoft sign-in until it is about to end, and not after the settings change', function () {
+    Http::fake([
+        'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token', 'expires_in' => 3599]),
+        'https://graph.microsoft.com/v1.0/*' => Http::response('bytes'),
+    ]);
+    $signIns = fn () => Http::recorded(fn ($request) => str_contains($request->url(), 'login.microsoftonline.com'))->count();
+    $read = fn () => app(OneDriveAssetPhotoService::class)->download('item');
+
+    $read();
+    $read();
+    expect($signIns())->toBe(1);
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'graph.microsoft.com') && $request->hasHeader('Authorization', 'Bearer test-token'));
+
+    $this->travel(56)->minutes();
+    $read();
+    expect($signIns())->toBe(2);
+
+    config()->set('services.onedrive.client_secret', 'new-secret');
+    $read();
+    expect($signIns())->toBe(3);
+});

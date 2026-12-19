@@ -1787,7 +1787,7 @@ public function update(Request $request, Asset $asset)
         $allowedIds = array_unique(array_merge($ownIds, AssetAccess::visibleIds($user, $ids)));
         abort_if(count($allowedIds) !== $ids->count(), 403, 'One or more selected assets are outside your branch or team.');
 
-        $assets = Asset::with(['user.department', 'user.branches', 'accountableUsers.department', 'accountableUsers.branches'])
+        $assets = Asset::with(['user.department', 'user.branch', 'user.branches', 'accountableUsers.department', 'accountableUsers.branch', 'accountableUsers.branches'])
             ->whereIn('id', $ids)
             ->get()
             ->sort(fn ($a, $b) => strnatcasecmp((string) $a->asset_tag, (string) $b->asset_tag))

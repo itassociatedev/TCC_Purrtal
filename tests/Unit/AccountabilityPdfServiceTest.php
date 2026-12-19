@@ -81,3 +81,11 @@ it('wraps long remarks and escapes PDF delimiters', function () {
     expect(strpos($pdf, 'GH-00001'))->toBeLessThan(strpos($pdf, 'Shared Accountability'));
     expect(strpos($pdf, 'Shared Accountability'))->toBeLessThan(strpos($pdf, 'GH-00002'));
 });
+
+it('prints the main branch, not the first branch in the list', function () {
+    $user = accountabilityPdfUser();
+    $user->branch = (object) ['name' => 'Alabang'];
+
+    expect(app(AccountabilityPdfService::class)->render($user, collect(), collect()))
+        ->toContain('(Alabang)')->not->toContain('Greenhills');
+});

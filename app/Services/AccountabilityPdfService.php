@@ -79,7 +79,7 @@ class AccountabilityPdfService
         $this->sectionHeading('Employee Information');
         $this->informationLine('Name:', $this->clean($user->name ?? null));
         $this->informationLine('Department:', $this->clean($user->department?->name ?? $user->department ?? null));
-        $this->informationLine('Branch:', $this->clean($user->branches?->first()?->name ?? null));
+        $this->informationLine('Branch:', $this->clean($user->branch?->name ?? $user->branches?->first()?->name ?? null));
         $this->informationLine('Date:', '');
         $this->y -= 10;
     }

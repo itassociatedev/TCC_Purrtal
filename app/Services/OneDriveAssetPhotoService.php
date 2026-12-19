@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\Asset;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -150,6 +152,10 @@ class OneDriveAssetPhotoService
             ->throw();
     }
 
+    /**
+     * The server's own app sign-in (no person signs in), reused until shortly before Microsoft ends it.
+     * shortcut: a permission changed in Microsoft can take up to an hour to apply, run `php artisan cache:clear` to apply it now.
+     */
     private function token(): string
     {
         $config = config('services.onedrive');
@@ -162,7 +168,13 @@ class OneDriveAssetPhotoService
             throw new RuntimeException('OneDrive is not configured: set ONEDRIVE_SITE_ID or ONEDRIVE_USER_ID.');
         }
 
-        return Http::asForm()->post(
+        // Other settings give another key, so a changed secret never uses the old sign-in.
+        $key = 'onedrive-token:'.hash_hmac('sha256', json_encode([$config['tenant_id'], $config['client_id'], $config['client_secret']]), (string) config('app.key'));
+        if ($cached = Cache::get($key)) {
+            return Crypt::decryptString($cached);
+        }
+
+        $response = Http::asForm()->post(
             'https://login.microsoftonline.com/'.rawurlencode($config['tenant_id']).'/oauth2/v2.0/token',
             [
                 'client_id' => $config['client_id'],
@@ -170,7 +182,14 @@ class OneDriveAssetPhotoService
                 'scope' => 'https://graph.microsoft.com/.default',
                 'grant_type' => 'client_credentials',
             ]
-        )->throw()->json('access_token');
+        )->throw();
+        $token = $response->json('access_token');
+        $seconds = (int) $response->json('expires_in') - 300;
+        if ($seconds > 0) {
+            Cache::put($key, Crypt::encryptString($token), $seconds);
+        }
+
+        return $token;
     }
 
     private function driveRoot(array $config): string
