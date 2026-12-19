@@ -982,7 +982,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             form.appendChild(input);
         };
         field('_token', document.querySelector('meta[name="csrf-token"]')?.content || '');
-        exportAssets.forEach(asset => field('ids[]', asset.id));
+        field('ids', exportAssets.map(asset => asset.id).join(',')); // one field: PHP drops everything after 5,000 of them
         document.body.appendChild(form);
         form.submit();
         setTimeout(() => form.remove(), 2000);

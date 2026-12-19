@@ -83,6 +83,8 @@ Where this differs from the older sections below, this section wins. It covers t
 - **Upload to OneDrive before opening a database transaction**, never inside it, so a slow upload does not block other people.
 - **"Report an asset" on the Create Ticket page** is not a real category. The form sends `asset_id`; the server saves a
   Hardware ticket and links it to the asset through `AssetTickets::request()`, the same code My Assets uses.
+- **Excel masterlist** (`AssetMasterlistWorkbook`): a shared asset lists its leader only, with an "Individual or Shared" column. "View photo" opens
+  `/a/{code}/photo` (`assets.qr.photo`): the picture alone, no login, built from `APP_URL`. Ticked ids are posted as one field (PHP drops past 5,000).
 - **Missing Details** (`AssetMissingDetailsController`, run the `asset_detail_marks` migration) fills blanks on many assets at once. It never
   replaces a value someone else entered. "None or not known" and "keep individual" are stored in `asset_detail_marks`, not on `assets`,
   because archiving and import undo copy or compare every `assets` column.

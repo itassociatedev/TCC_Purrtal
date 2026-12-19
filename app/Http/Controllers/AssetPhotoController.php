@@ -449,6 +449,13 @@ class AssetPhotoController extends Controller
         return $this->showPublicAsset($asset);
     }
 
+    /** Only the picture, for the photo links in the Excel masterlist. */
+    public function showPublicPhotoByQrCode(string $code)
+    {
+        // shortcut: every view downloads from OneDrive, cache the file once the masterlist has hundreds of photos.
+        return $this->showPublicImageFile(Asset::query()->where('qr_code', \App\Support\AssetQrCode::normalize($code))->firstOrFail());
+    }
+
     public function showPublicAsset(Asset $asset)
     {
         abort_if(blank($asset->image_path), 404);

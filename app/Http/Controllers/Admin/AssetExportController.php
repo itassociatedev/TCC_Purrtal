@@ -27,7 +27,8 @@ class AssetExportController extends Controller
     {
         $user = $request->user();
         abort_unless(AssetAccess::allows($user, AssetAccess::EXPORT), 403);
-        $ids = collect($request->input('ids', []))->map(fn ($id) => (int) $id)->filter()->unique()->values();
+        $ids = $request->input('ids', []);
+        $ids = collect(is_string($ids) ? explode(',', $ids) : $ids)->map(fn ($id) => (int) $id)->filter()->unique()->values();
         abort_if($ids->isEmpty(), 422, 'No assets were selected for the export.');
         // Only rows from the list the user can see.
         AssetAccess::assertVisibleIds($user, $ids);
@@ -76,7 +77,7 @@ class AssetExportController extends Controller
 
         $assets->each(function (Asset $asset) {
             $asset->public_image_url = filled($asset->image_path)
-                ? $this->stickerQrUrl($asset)
+                ? \App\Support\AssetQrCode::url($asset)
                 : null;
         });
 
@@ -92,7 +93,7 @@ class AssetExportController extends Controller
         abort_unless(AssetAccess::canSeeAsset($request->user(), $asset), 403);
         abort_if(blank($asset->image_path), 404, 'This asset does not have an image linked yet.');
 
-        $asset->public_image_url = $this->stickerQrUrl($asset);
+        $asset->public_image_url = \App\Support\AssetQrCode::url($asset);
         $pdf = $pdfService->render([$asset]);
         $safeTag = preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) $asset->asset_tag) ?: 'asset-'.$asset->id;
 
@@ -100,31 +101,6 @@ class AssetExportController extends Controller
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'attachment; filename="asset-sticker-'.$safeTag.'.pdf"',
         ]);
-    }
-
-    /**
-     * Link printed in a sticker QR code: <APP_URL>/a/<permanent code>. It survives edits, transfers,
-     * archive + restore and APP_KEY changes; only a change of APP_URL (the domain) needs a reprint.
-     * Built from APP_URL, not from the address the printing browser used: a sticker printed while browsing
-     * http://localhost would send phones to their own "localhost". APP_URL must be an address phones can
-     * reach (this PC's Wi-Fi IP while testing, the real domain once deployed).
-     */
-    private function stickerQrUrl(Asset $asset): string
-    {
-        if (blank($asset->qr_code)) {
-            // Safety net for rows created without model events (e.g. raw inserts).
-            $asset->qr_code = \App\Support\AssetQrCode::generate();
-            Asset::whereKey($asset->id)->whereNull('qr_code')->update(['qr_code' => $asset->qr_code]);
-            $asset->qr_code = Asset::whereKey($asset->id)->value('qr_code') ?? $asset->qr_code;
-        }
-
-        $appUrl = rtrim((string) config('app.url'), '/');
-        if ($appUrl === '') {
-            return route('assets.qr', ['code' => $asset->qr_code]);
-        }
-
-        // Scheme, host and port all come from APP_URL (an https domain stays https even if printed over http).
-        return $appUrl.route('assets.qr', ['code' => $asset->qr_code], false);
     }
 
     // 🟢 FIXED: Export function rewritten to avoid closure scope issues, match React headers, and fix Excel '#' dates

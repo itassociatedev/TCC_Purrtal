@@ -63,6 +63,12 @@ Route::get('/a/{code}', [\App\Http\Controllers\AssetPhotoController::class, 'sho
     ->middleware('throttle:60,1')
     ->name('assets.qr');
 
+// The picture alone. Excel loads every photo in a masterlist at once, so it has its own, higher limit.
+Route::get('/a/{code}/photo', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicPhotoByQrCode'])
+    ->where('code', '[A-Za-z0-9]{6,16}')
+    ->middleware('throttle:1200,1,asset-photo')
+    ->name('assets.qr.photo');
+
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/notifications/ticketing-feed', function (Request $request) {
         $query = NotificationController::ticketRecipient($request)->notifications()->where('type', \App\Notifications\TicketNotification::class);

@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\Admin\AssetExportController;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Models\Department;
@@ -15,7 +14,6 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use ReflectionMethod;
 use Tests\TestCase;
 
 class AssetQrCodeTest extends TestCase
@@ -24,10 +22,7 @@ class AssetQrCodeTest extends TestCase
 
     private function stickerQrUrl(Asset $asset): string
     {
-        $method = new ReflectionMethod(AssetExportController::class, 'stickerQrUrl');
-        $method->setAccessible(true);
-
-        return $method->invoke(app(AssetExportController::class), $asset);
+        return AssetQrCode::url($asset);
     }
 
     private function signInAsEvp(): void
@@ -116,5 +111,19 @@ class AssetQrCodeTest extends TestCase
         foreach (range(1, 200) as $_) {
             $this->assertDoesNotMatchRegularExpression('/[01OIL]/', AssetQrCode::generate());
         }
+    }
+
+    public function test_the_masterlist_photo_link_shows_only_the_picture_without_a_login(): void
+    {
+        Storage::fake('public');
+        $photo = UploadedFile::fake()->image('chair.png', 20, 20);
+        Storage::disk('public')->put('assets/chair.png', $photo->getContent());
+        $asset = Asset::create(['name' => 'Chair', 'asset_tag' => 'GH-91020', 'image_path' => 'assets/chair.png']);
+
+        $url = parse_url(AssetQrCode::url($asset, 'assets.qr.photo'), PHP_URL_PATH);
+        $this->get($url)->assertOk()->assertHeader('Content-Type', 'image/png')->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+        $this->assertGuest();
+
+        $this->get('/a/ZZZZZZZZZZ/photo')->assertNotFound();
     }
 }

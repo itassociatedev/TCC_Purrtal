@@ -105,6 +105,9 @@ class AssetAccessControlTest extends TestCase
 
         $this->actingAs($accountant)->get(route('admin.assets.index'))->assertOk();
         $this->get(route('admin.assets.export-excel', ['ids' => [$asset->id]]))->assertOk();
+        // The page sends every ticked asset in one field.
+        $this->post(route('admin.assets.export-excel'), ['ids' => "{$asset->id},{$asset->id}"])->assertOk();
+        $this->post(route('admin.assets.export-excel'), ['ids' => "{$asset->id},999999"])->assertForbidden();
         $this->post(route('admin.assets.store'), $this->newAssetPayload())->assertForbidden();
         // Pages someone cannot open send them back instead of showing an error.
         $this->get(route('admin.assets.history'))->assertRedirect();
