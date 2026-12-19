@@ -2,7 +2,7 @@
 
 use App\Exports\ArchivedAssetsExport;
 use App\Exports\AssetTemplateExport;
-use App\Http\Controllers\Admin\AssetController;
+use App\Http\Controllers\Admin\AssetArchiveController;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Models\Position;
@@ -188,7 +188,7 @@ test('archiving removes the asset row and keeps a full archive snapshot', functi
         'accountability_type' => 'shared',
     ]));
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $archivedAsset));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->archive(archiveRequest(), $archivedAsset));
 
     $this->assertDatabaseMissing('assets', ['id' => $archivedAsset->id]);
     expect(Asset::active()->pluck('id')->all())->toBe([$activeAsset->id]);
@@ -213,7 +213,7 @@ test('archiving removes the asset row and keeps a full archive snapshot', functi
 
 test('archived proof is served from OneDrive when its local copy is missing', function () {
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Proof Fallback Laptop', 'asset_tag' => 'GH-90021']));
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->archive(archiveRequest(), $asset));
     $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
     Storage::disk('local')->delete($snapshot->archive_proof_path);
     // The setup's OneDrive fake answers first; start fresh so the download gets the photo bytes.
@@ -223,7 +223,7 @@ test('archived proof is served from OneDrive when its local copy is missing', fu
         'https://graph.microsoft.com/v1.0/*' => Http::response('onedrive-proof-bytes', 200, ['Content-Type' => 'image/jpeg']),
     ]);
 
-    $response = app(AssetController::class)->archivedProof(archiveRequest([], []), $snapshot);
+    $response = app(AssetArchiveController::class)->archivedProof(archiveRequest([], []), $snapshot);
 
     expect($response->getContent())->toBe('onedrive-proof-bytes')
         ->and($response->headers->get('Content-Type'))->toBe('image/jpeg');
@@ -243,7 +243,7 @@ function archiveOffline(string $tag): ArchivedAsset
 {
     oneDriveAnswers(fn () => throw new \Illuminate\Http\Client\ConnectionException('Could not resolve host'));
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Offline Laptop', 'asset_tag' => $tag]));
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->archive(archiveRequest(), $asset));
 
     return ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
 }
@@ -274,7 +274,7 @@ test('archiving without internet holds the photo and uploads it once when OneDri
 
 test('a photo held while its asset is restored still reaches OneDrive', function () {
     $snapshot = archiveOffline('GH-90031');
-    Asset::withoutEvents(fn () => app(AssetController::class)->restore(archiveRequest([], []), $snapshot));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->restore(archiveRequest([], []), $snapshot));
     Storage::disk('local')->assertExists($snapshot->archive_proof_path);
 
     oneDriveAnswers(fn () => Http::response(['id' => 'late-item', 'webUrl' => null]));
@@ -293,7 +293,7 @@ test('bulk archiving without internet holds every photo after one failed try', f
     });
     $assets = collect(['GH-90032', 'GH-90033'])->map(fn ($tag) => Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop', 'asset_tag' => $tag])));
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->bulkArchive(archiveRequest(['ids' => $assets->pluck('id')->all()], [
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->bulkArchive(archiveRequest(['ids' => $assets->pluck('id')->all()], [
         'proof_photos' => $assets->mapWithKeys(fn ($asset) => [$asset->id => UploadedFile::fake()->image('x.jpg', 20, 20)])->all(),
     ])));
 
@@ -306,7 +306,7 @@ test('a busy OneDrive holds the photo but a refused request still stops the arch
     oneDriveAnswers(fn () => Http::response([], $status));
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop', 'asset_tag' => 'GH-90034']));
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->archive(archiveRequest(), $asset));
 
     expect(ArchivedAsset::count())->toBe($archived)
         ->and(DB::table('held_archive_proofs')->count())->toBe($archived);
@@ -315,7 +315,7 @@ test('a busy OneDrive holds the photo but a refused request still stops the arch
 test('archiving without a photo of the asset is rejected', function () {
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'No Photo Laptop', 'asset_tag' => 'GH-90020']));
 
-    expect(fn () => app(AssetController::class)->archive(archiveRequest([], []), $asset))->toThrow(ValidationException::class);
+    expect(fn () => app(AssetArchiveController::class)->archive(archiveRequest([], []), $asset))->toThrow(ValidationException::class);
     $this->assertDatabaseHas('assets', ['id' => $asset->id]);
     expect(ArchivedAsset::count())->toBe(0);
 });
@@ -335,12 +335,12 @@ test('restoring recreates the active asset and reconnects import history', funct
         'updated_at' => now(),
     ]);
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->archive(archiveRequest(), $asset));
     $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
     $this->assertDatabaseMissing('assets', ['id' => $asset->id]);
     $this->assertDatabaseHas('asset_import_items', ['id' => $importItemId, 'asset_id' => null]);
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->restore(archiveRequest([], []), $snapshot));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->restore(archiveRequest([], []), $snapshot));
 
     $restoredAsset = Asset::where('asset_tag', 'GH-90003')->firstOrFail();
     expect($restoredAsset->name)->toBe('Archived Desktop');
@@ -360,10 +360,10 @@ test('an IT supervisor can archive and restore assets', function () {
 
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Supervisor Laptop', 'asset_tag' => 'GH-90010']));
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->archive(archiveRequest(), $asset));
     $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->restore(archiveRequest([], []), $snapshot));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->restore(archiveRequest([], []), $snapshot));
 
     expect(Asset::where('asset_tag', 'GH-90010')->exists())->toBeTrue()
         ->and(ArchivedAsset::count())->toBe(0);
@@ -371,7 +371,7 @@ test('an IT supervisor can archive and restore assets', function () {
 
 test('a super admin role without an asset position cannot archive, list or restore archived assets', function () {
     $asset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Admin Laptop', 'asset_tag' => 'GH-90011']));
-    Asset::withoutEvents(fn () => app(AssetController::class)->archive(archiveRequest(), $asset));
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->archive(archiveRequest(), $asset));
     $snapshot = ArchivedAsset::where('source_asset_id', $asset->id)->firstOrFail();
 
     $superAdmin = new User(['name' => 'Test Super Admin']);
@@ -379,7 +379,7 @@ test('a super admin role without an asset position cannot archive, list or resto
     Auth::setUser($superAdmin);
 
     $other = Asset::withoutEvents(fn () => Asset::create(['name' => 'Other Laptop', 'asset_tag' => 'GH-90012']));
-    $controller = app(AssetController::class);
+    $controller = app(AssetArchiveController::class);
 
     expect(fn () => $controller->archive(archiveRequest(), $other))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
         ->and(fn () => $controller->archived())->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
@@ -390,7 +390,7 @@ test('bulk archive removes selected assets from the overview', function () {
     $firstAsset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop One', 'asset_tag' => 'GH-90004']));
     $secondAsset = Asset::withoutEvents(fn () => Asset::create(['name' => 'Laptop Two', 'asset_tag' => 'GH-90005']));
 
-    Asset::withoutEvents(fn () => app(AssetController::class)->bulkArchive(archiveRequest([
+    Asset::withoutEvents(fn () => app(AssetArchiveController::class)->bulkArchive(archiveRequest([
         'ids' => [$firstAsset->id, $secondAsset->id],
     ], [
         'proof_photos' => [

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\Admin\AssetArchiveController;
 use App\Http\Controllers\Admin\AssetController;
 use App\Http\Controllers\Admin\AssetImportBatchController;
 use App\Models\Asset;
@@ -237,9 +238,9 @@ class AssetChangeApprovalService
         $response = match ($change->action) {
             'admin.assets.store' => $assets->store($request),
             'admin.assets.update' => $assets->update($request, $targetAsset),
-            'admin.assets.archive' => $assets->archive($request, $targetAsset),
+            'admin.assets.archive' => app(AssetArchiveController::class)->archive($request, $targetAsset),
             'admin.assets.bulk-transfer' => $assets->bulkTransfer($request),
-            'admin.assets.bulk-archive' => $assets->bulkArchive($request),
+            'admin.assets.bulk-archive' => app(AssetArchiveController::class)->bulkArchive($request),
             'admin.assets.unassign' => $assets->unassign($request),
             'admin.assets.accountability' => $assets->syncAccountability($request, $targetAsset),
             'admin.assets.import' => $assets->import($request),
@@ -252,7 +253,7 @@ class AssetChangeApprovalService
                 $request,
                 AssetImportBatch::findOrFail($change->target_id)
             ),
-            'admin.assets.archived.restore' => $assets->restore($request, \App\Models\ArchivedAsset::findOrFail($change->target_id)),
+            'admin.assets.archived.restore' => app(AssetArchiveController::class)->restore($request, \App\Models\ArchivedAsset::findOrFail($change->target_id)),
             default => throw new UnexpectedValueException('The approval request contains an unsupported asset action.'),
         };
 

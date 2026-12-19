@@ -473,7 +473,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/history', [\App\Http\Controllers\Admin\AssetHistoryController::class, 'index'])->name('.assets.history');
 
     Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-transfer');
-    Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
+    Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
     Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.unassign');
     Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.accountability');
     Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetController::class, 'import'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import');
@@ -503,11 +503,11 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/staff-requests/{staffRequest}/confirm-return', [\App\Http\Controllers\Admin\AssetStaffRequestController::class, 'confirmReturn'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.confirm-return');
     Route::post('/assets/assignments/{assignment}/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paper'])->name('.assets.assignments.acknowledge-paper');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
-    Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetController::class, 'archived'])->name('.assets.archived');
-    Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
-    Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive');
-    Route::get('/assets/archived/{archivedAsset}/proof', [\App\Http\Controllers\Admin\AssetController::class, 'archivedProof'])->name('.assets.archived.proof');
-    Route::post('/assets/archived/{archivedAsset}/restore', [\App\Http\Controllers\Admin\AssetController::class, 'restore'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archived.restore');
+    Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archived'])->name('.assets.archived');
+    Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
+    Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive');
+    Route::get('/assets/archived/{archivedAsset}/proof', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archivedProof'])->name('.assets.archived.proof');
+    Route::post('/assets/archived/{archivedAsset}/restore', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'restore'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archived.restore');
     Route::get('/assets/stickers', [\App\Http\Controllers\Admin\AssetController::class, 'stickers'])->name('.assets.stickers');
     Route::get('/assets/stickers/pdf', [\App\Http\Controllers\Admin\AssetController::class, 'stickerPdf'])->name('.assets.stickers.pdf');
     Route::get('/asset-entry', [\App\Http\Controllers\Admin\AssetController::class, 'entry'])->name('.assets.entry');
