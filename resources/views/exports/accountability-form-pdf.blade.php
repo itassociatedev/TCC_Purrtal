@@ -9,7 +9,7 @@ Name: {{ $user->name }}
 Department: {{ optional($user->department)->name ?? $user->department ?? '—' }}
 Branch: {{ optional($user->branches->first())->name ?? '—' }}
 Date: {{ $generatedAt->format('n/j/y') }}</div>
-@foreach ([['Personal Accountability',$personalAssets],['Shared Accountability',$sharedAssets]] as [$title,$items])
+@foreach ([['Individual Accountability',$personalAssets],['Shared Accountability',$sharedAssets]] as [$title,$items])
 <h2>{{ $title }}</h2><table><thead><tr><th>Item</th><th>Tag</th><th>Serial Number / Model</th><th>Condition</th><th>Remarks</th></tr></thead><tbody>
 @forelse($items as $asset)<tr><td>{{ $asset->name }}</td><td>{{ $asset->asset_tag }}</td><td>{{ $asset->serial_no ?: ($asset->model_no ?: '') }}</td><td>{{ $asset->condition ?: '' }}</td><td>{{ $asset->remarks ?: '' }}</td></tr>@empty<tr><td colspan="5">No assets assigned.</td></tr>@endforelse
 </tbody></table>@endforeach

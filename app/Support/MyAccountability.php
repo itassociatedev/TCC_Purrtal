@@ -106,7 +106,7 @@ final class MyAccountability
         })->values();
     }
 
-    public function personal(): Collection
+    public function individual(): Collection
     {
         return $this->assets->filter(fn (Asset $asset) => $asset->my_accountability['type'] !== 'shared')->values();
     }
@@ -116,11 +116,11 @@ final class MyAccountability
         return $this->assets->filter(fn (Asset $asset) => $asset->my_accountability['type'] === 'shared')->values();
     }
 
-    /** @return array{personal:int, shared:int, open_requests:int, pending?:int} */
+    /** @return array{individual:int, shared:int, open_requests:int, pending?:int} */
     public function summary(): array
     {
         $summary = [
-            'personal' => $this->personal()->count(),
+            'individual' => $this->individual()->count(),
             'shared' => $this->shared()->count(),
         ];
 
@@ -167,7 +167,7 @@ final class MyAccountability
 
         return [
             'summary' => $this->summary(),
-            'personal' => $this->personal()->map($row)->values()->all(),
+            'individual' => $this->individual()->map($row)->values()->all(),
             'shared' => $this->shared()->map($row)->values()->all(),
         ];
     }

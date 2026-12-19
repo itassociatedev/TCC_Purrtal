@@ -25,7 +25,7 @@ class AssetAccountabilityService
 
     /**
      * Replace the asset's current holders.
-     * Personal: 0 or 1 user. Shared: at least 1 user and a leader (added to the users if missing).
+     * Individual: 0 or 1 user. Shared: at least 1 user and a leader (added to the users if missing).
      *
      * @param  array<int|string>  $userIds
      */
@@ -51,7 +51,7 @@ class AssetAccountabilityService
                 }
             }
 
-            $beforeType = $asset->accountability_type ?: 'personal';
+            $beforeType = $asset->accountability_type ?: 'individual';
             $beforeUserId = $asset->user_id ? (int) $asset->user_id : null;
 
             $pivot = [];
@@ -101,7 +101,7 @@ class AssetAccountabilityService
     {
         DB::transaction(function () use ($asset, $reason, $ctx, $conditionOnReturn) {
             $before = $this->currentHolders($asset);
-            $previousNames = $this->describeHolders($before, $asset->accountability_type ?: 'personal', $asset);
+            $previousNames = $this->describeHolders($before, $asset->accountability_type ?: 'individual', $asset);
 
             $asset->forceFill([
                 'user_id' => null,
@@ -127,7 +127,7 @@ class AssetAccountabilityService
     }
 
     /**
-     * Remove one person. A personal holder (or the last member of a shared asset) releases the asset.
+     * Remove one person. An individual holder (or the last member of a shared asset) releases the asset.
      * If a shared leader leaves, the asset stays with the other members and no new leader is picked.
      */
     public function releaseUser(Asset $asset, User $user, string $reason, AccountabilityContext $ctx): void
@@ -140,7 +140,7 @@ class AssetAccountabilityService
             }
 
             $remaining = array_diff_key($before, [$user->id => true]);
-            if (($asset->accountability_type ?? 'personal') !== 'shared' || $remaining === []) {
+            if (($asset->accountability_type ?? 'individual') !== 'shared' || $remaining === []) {
                 $this->release($asset, $reason, $ctx);
 
                 return;
@@ -243,22 +243,22 @@ class AssetAccountabilityService
     /** @return array{0: string, 1: list<int>, 2: ?int} */
     private function normalise(string $type, array $userIds, ?int $leaderId): array
     {
-        if (!in_array($type, ['personal', 'shared'], true)) {
-            throw ValidationException::withMessages(['type' => 'Accountability must be personal or shared.']);
+        if (!in_array($type, ['individual', 'shared'], true)) {
+            throw ValidationException::withMessages(['type' => 'Accountability must be individual or shared.']);
         }
 
         $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), fn ($id) => $id > 0)));
         $leaderId = $leaderId ?: null;
 
-        if ($type === 'personal') {
+        if ($type === 'individual') {
             if ($ids === [] && $leaderId) {
                 $ids = [$leaderId];
             }
             if (count($ids) > 1) {
-                throw ValidationException::withMessages(['user_ids' => 'Personal accountability can have only one employee.']);
+                throw ValidationException::withMessages(['user_ids' => 'Individual accountability can have only one employee.']);
             }
 
-            return ['personal', $ids, $ids[0] ?? null];
+            return ['individual', $ids, $ids[0] ?? null];
         }
 
         if ($ids === [] && !$leaderId) {
@@ -284,7 +284,7 @@ class AssetAccountabilityService
         return DB::table('asset_user')
             ->where('asset_id', $asset->id)
             ->get(['user_id', 'is_team_leader', 'accountability_type'])
-            ->mapWithKeys(fn ($row) => [(int) $row->user_id => [(bool) $row->is_team_leader, (string) ($row->accountability_type ?: 'personal')]])
+            ->mapWithKeys(fn ($row) => [(int) $row->user_id => [(bool) $row->is_team_leader, (string) ($row->accountability_type ?: 'individual')]])
             ->all();
     }
 

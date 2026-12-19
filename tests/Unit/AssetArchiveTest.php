@@ -40,7 +40,7 @@ beforeEach(function () {
         $table->string('branch')->nullable();
         $table->string('assigned_personnel')->nullable();
         $table->unsignedBigInteger('user_id')->nullable();
-        $table->string('accountability_type', 20)->default('personal');
+        $table->string('accountability_type', 20)->default('individual');
         $table->string('area')->nullable();
         $table->date('purchase_date')->nullable();
         $table->unsignedBigInteger('supplier_id')->nullable();
@@ -76,7 +76,7 @@ beforeEach(function () {
         $table->id();
         $table->unsignedBigInteger('asset_id');
         $table->unsignedBigInteger('user_id');
-        $table->string('accountability_type', 20)->default('personal');
+        $table->string('accountability_type', 20)->default('individual');
         $table->boolean('is_team_leader')->default(false);
         $table->timestamps();
         $table->unique(['asset_id', 'user_id']);
