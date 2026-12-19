@@ -95,7 +95,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
         router.post(route('admin.assets.accountability', asset.id), { type: 'individual', user_ids: [], team_leader_id: null, branch, department, area, updated_at: asset.updated_at }, {
             preserveScroll: true,
             onSuccess: () => { setIsSubmitting(false); onSubmit?.(); onClose(); },
-            onError: () => setIsSubmitting(false),
+            onError: failed => { form.setError(failed); setIsSubmitting(false); },
         });
     };
 
@@ -235,6 +235,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                         )}
                     </div>
 
+                    {form.errors.asset && <p role="alert" className="mt-4 text-sm text-red-600">{form.errors.asset}</p>}
                     <div className="mt-6 flex flex-wrap justify-end gap-3">
                         <SecondaryButton type="button" onClick={unassign} disabled={isSubmitting || form.processing} className="mr-auto !text-amber-700">Unassign</SecondaryButton>
                         <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>

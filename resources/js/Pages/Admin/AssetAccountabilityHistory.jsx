@@ -18,6 +18,7 @@ const SOURCE_LABELS = {
     bulk_transfer: 'Bulk transfer',
     editor: 'Accountability editor',
     import: 'Import',
+    import_reversal: 'Import undone',
     restore: 'Restored',
     backfill: 'Existing record',
     unassign: 'Unassign',

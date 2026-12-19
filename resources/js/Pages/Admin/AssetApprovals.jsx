@@ -31,7 +31,7 @@ const hiddenRequestFields = new Set([
     'file', 'image', 'image_path', 'photo_path', 'accountability_form',
     'user', 'supplier', 'created_at', 'updated_at', '_token', '_method',
     'accountable_users', 'accountableUsers', 'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status',
-    'pending_assignment_ids', 'disabled_holders',
+    'pending_assignment_ids', 'disabled_holders', 'branch_id',
 ]);
 
 const humanizeField = field => field
@@ -262,6 +262,8 @@ const requestTypes = {
     'admin.assets.confirm-return': ['Returned', 'bg-violet-50 text-violet-700 ring-violet-200'],
     'admin.assets.import': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
     'admin.assets.import-workbook': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
+    ...Object.fromEntries(['options.store', 'options.update', 'options.destroy', 'locations.store', 'locations.update', 'locations.destroy', 'branch-prefixes.update']
+        .map(action => [`admin.assets.settings.${action}`, ['Settings', 'bg-slate-100 text-slate-700 ring-slate-300']])),
     'admin.assets.import-batches.reverse': ['Undo import', 'bg-rose-50 text-rose-700 ring-rose-200'],
 };
 
@@ -345,7 +347,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                 <Chevron open={open} />
                 <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
                 <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-gray-900" title={change.summary}>{requestTarget(change.summary)}</span>
+                    <span className="block truncate text-sm font-semibold text-gray-900" title={change.summary}>{typeLabel === 'Settings' ? change.summary : requestTarget(change.summary)}</span>
                     {change.failure_message && <span className="block truncate text-xs font-medium text-red-600">Could not be applied</span>}
                     {newerAssets.length > 0 && <span className="block truncate text-xs font-medium text-amber-700">Asset changed since this request</span>}
                 </span>

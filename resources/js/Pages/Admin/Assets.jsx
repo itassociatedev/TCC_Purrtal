@@ -544,7 +544,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         triggerConfirm(
             'Unassign selected assets',
             `Unassign ${selectedAssets.length} selected asset(s) and move them to In Storage?`,
-            () => router.post(route('admin.assets.unassign'), { ids: selectedAssets }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); } }),
+            () => router.post(route('admin.assets.unassign'), { ids: selectedAssets }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); }, onError: failed => setAlertDialog({ isOpen: true, title: 'Assets Not Unassigned', message: Object.values(failed)[0], type: 'error' }) }),
             'danger'
         );
     };
@@ -799,7 +799,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         clearErrors('warranty_expiration');
 
         if (isEditMode) {
-            router.post(route('admin.assets.update', data.id), { _method: 'put', ...data }, { forceFormData: true, onSuccess: () => closeModal() });
+            router.post(route('admin.assets.update', data.id), { _method: 'put', ...data }, { forceFormData: true, onSuccess: () => closeModal(), onError: failed => setError(failed) });
         } else {
             transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [] }));
             post(route('admin.assets.store'), { forceFormData: true, onSuccess: () => closeModal() });
@@ -1671,6 +1671,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         </div>
                     </div>
                     
+                    {errors.asset && <p role="alert" className="mt-6 text-sm text-red-600">{errors.asset}</p>}
                     <div className="mt-8 flex justify-end gap-3 border-t border-gray-100 pt-6">
                         <SecondaryButton type="button" onClick={closeModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
                         <PrimaryButton type="submit" disabled={processing} className="font-black uppercase tracking-wider text-xs bg-indigo-600 hover:bg-indigo-700">
