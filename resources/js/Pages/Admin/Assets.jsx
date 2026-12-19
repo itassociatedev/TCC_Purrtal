@@ -191,6 +191,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [selectedAssets, setSelectedAssets] = useState([]);
     const [showOnlySelected, setShowOnlySelected] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
+    const [searchRows, setSearchRows] = useState(10);
+    const [showAllMatches, setShowAllMatches] = useState(false);
     const paginationScrollY = useRef(null);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -540,9 +542,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         return processed;
     }, [filteredAssets, selectedAssets, showOnlySelected]);
 
-    // 10 rows per page normally. While searching or filtering, the page grows to fit every match, so there is nothing to page through.
+    // 10 rows per page normally. While searching or filtering, the user picks the number of rows (10 at first), or shows every
+    // match at once. Showing thousands of rows freezes the page, so that is not the default.
     const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
-    const pageSize = isFiltering ? Math.max(10, displayedAssets.length) : 10;
+    const pageSize = !isFiltering ? 10 : showAllMatches ? Math.max(10, displayedAssets.length) : searchRows;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
         const start = (currentPage - 1) * pageSize;
@@ -1520,7 +1523,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                         {/* 🟢 NEW: SCROLL FOOTER */}
                         <div className="bg-white px-5 py-3 border-t border-gray-200 flex flex-wrap gap-3 items-center justify-between">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                            {isFiltering && (
+                                <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
+                                    {!showAllMatches && <span className="flex items-center gap-1">Rows <PageNumberInput label="Rows per page" value={searchRows} max={Math.max(10, safeAssets.length)} onChange={rows => { setSearchRows(rows); setCurrentPage(1); }} /></span>}
+                                    <button type="button" onClick={() => { setShowAllMatches(!showAllMatches); setCurrentPage(1); }} className="rounded border px-2 py-1 text-xs">{showAllMatches ? `Show ${searchRows} rows` : 'Show all matches'}</button>
+                                </div>
+                            )}
                             <p className="text-sm text-gray-500 font-medium">Showing <span className="font-bold text-gray-900">{displayedAssets.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, displayedAssets.length)}</span> of <span className="font-bold text-gray-900">{displayedAssets.length}</span> filtered result(s).</p>
+                            </div>
                             <div className="flex items-center gap-2">
                                 <button type="button" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Previous</button>
                                 <span className="flex items-center gap-1 text-xs font-bold text-gray-600">Page <PageNumberInput value={currentPage} max={totalPages} onChange={changePage} /> of {totalPages}</span>
