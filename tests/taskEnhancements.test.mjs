@@ -7,7 +7,7 @@ import {prepareTaskImport} from '../resources/js/Pages/Tasks/taskCsv.mjs';
 import {defaultSettings} from '../resources/js/Pages/Tasks/taskSettings.mjs';
 import {assignmentDirectory} from '../resources/js/Pages/Tasks/assignmentDirectory.mjs';
 test('bulk task import preserves approval policy, rejects duplicates and never imports claimed approval',()=>{
- const config=defaultSettings(),people=assignmentDirectory(config),leader=people.find(person=>person.baseRole==='Team Leader'),person=people.find(person=>person.baseRole==='Employee');
+ const config=defaultSettings(),people=assignmentDirectory(config),leader=people.find(person=>person.baseRole==='Team Leader'),person=people.find(person=>person.baseRole==='Employee'&&person.department===leader.department&&(leader.availableBranches||[leader.branch]).includes(person.branch));
  const scope={role:'Team Leader',actor:leader.name,department:leader.department};
  const row={title:'Imported work',description:'Do the work',assignee:person.name,department:person.department,branch:person.branch,priority:'Medium',starting_date:'2026-10-25',deadline:'2026-10-26',status:'Completed',submission:'Claimed approval'};
  const imported=prepareTaskImport([row],[],config,scope,'2026-10-25');

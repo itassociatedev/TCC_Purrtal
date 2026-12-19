@@ -22,6 +22,7 @@ class TaskModuleRecord extends Model
             (int) $this->id,
         );
 
-        return [...$payload, '_serverKey' => $this->client_key, '_serverVersion' => $this->version];
+        // Read-only reviewer identity keeps client filters aligned with server authorization.
+        return [...$payload, 'scoring'=>\App\Services\TaskScoring::snapshot($this), '_serverReviewerId' => $this->reviewer_id, '_serverKey' => $this->client_key, '_serverVersion' => $this->version];
     }
 }

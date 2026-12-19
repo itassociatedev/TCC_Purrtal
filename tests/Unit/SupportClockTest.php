@@ -34,15 +34,17 @@ test('Not Set accumulates support time without inventing targets and legacy tick
     expect($sla->snapshot($ticket, '2026-10-27T01:00:00Z')['resolution_remaining'])->toBe(25200);
 });
 
-test('paused and resolved timers stop while response timing continues through pauses', function () {
+test('completed resolution stops its timer while preserving the response milestone', function () {
     $ticket = new Ticket(['sla_policy' => config('ticket-sla'), 'sla_received_at' => '2026-10-27T00:00:00Z',
         'priority' => 'critical', 'sla_state' => ['elapsed' => 3600, 'running_since' => null,
-            'paused_at' => '2026-10-27T01:00:00Z']]);
+            'acknowledged_at' => '2026-10-27T00:10:00Z', 'resolved_at' => '2026-10-27T01:00:00Z',
+            'resolution_result' => ['target' => 14400, 'elapsed' => 3600]]]);
     $view = (new TicketSla)->snapshot($ticket, '2026-10-27T02:00:00Z');
     expect($view['resolution_elapsed'])->toBe(3600);
-    expect($view['response_elapsed'])->toBe(7200);
-    expect($view['resolution_status'])->toBe('Paused');
-    expect($view['resolution_deadline'])->toBeNull();
+    expect($view['response_elapsed'])->toBe(600);
+    expect($view['resolution_status'])->toBe('Completed');
+    expect($view)->not->toHaveKey('paused');
+    expect($view)->not->toHaveKey('pause_reason');
 });
 
 test('a deadline at closing time does not drift to the next morning', function () {

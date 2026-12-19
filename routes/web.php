@@ -82,15 +82,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/spreadsheet-import/read', [\App\Http\Controllers\SpreadsheetImportController::class, 'read'])->middleware('throttle:20,1');
     Route::post('/spreadsheet-import/template', [\App\Http\Controllers\SpreadsheetImportController::class, 'template'])->middleware('throttle:20,1');
 
-    Route::post('/task-module/preview-activity', function (Request $request) {
-        abort_unless(app()->environment(['local','testing']) && config('task_module.preview_enabled') && strtolower(trim($request->user()->role?->name ?? ''))==='admin',403);
-        $data=$request->validate(['person'=>'required|string|max:255','events'=>'required|array|max:30','events.*.action'=>'required|string|max:255','events.*.title'=>'required|string|max:255']);
-        foreach($data['events'] as $event) \App\Services\LoggerService::log('Task Module','Preview: '.$event['action'],'[Admin preview as '.$data['person'].'] '.$event['title']);
-        return response()->noContent();
-    })->middleware('throttle:60,1')->name('tasks.preview-activity');
     Route::get('/task-module/settings/task-ids', [\App\Http\Controllers\TaskIdSettingsController::class,'show'])->name('tasks.ids.show');
     Route::post('/task-module/settings/task-ids', [\App\Http\Controllers\TaskIdSettingsController::class,'update'])->name('tasks.ids.update');
     Route::get('/task-module/records', [\App\Http\Controllers\TaskModuleController::class, 'index'])->name('tasks.records.index');
+    Route::get('/task-module/settings/scoring', [\App\Http\Controllers\TaskScoringController::class,'show'])->name('tasks.scoring.show');
+    Route::post('/task-module/settings/scoring', [\App\Http\Controllers\TaskScoringController::class,'update'])->name('tasks.scoring.update');
     Route::get('/task-module/leaderboard', [\App\Http\Controllers\TaskModuleController::class, 'leaderboard'])->middleware('throttle:30,1')->name('tasks.records.leaderboard');
     Route::post('/task-module/records', [\App\Http\Controllers\TaskModuleController::class, 'store'])->middleware('throttle:60,1')->name('tasks.records.store');
     Route::post('/task-module/turnover-batch', [\App\Http\Controllers\TaskModuleController::class, 'turnoverBatch'])->middleware('throttle:20,1')->name('tasks.turnover.batch');
@@ -106,7 +102,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         $serverReady = config('task_module.server_enabled') && \Illuminate\Support\Facades\Schema::hasTable('task_module_records') && \Illuminate\Support\Facades\Schema::hasTable('task_module_events');
         abort_if(app()->environment('production') && !$serverReady, 503, 'Shared Task Module storage must be configured before use.');
         abort_if($request->query('view') === 'Workspace Setup' && !$isTaskAdmin, 403);
+        abort_if($request->query('view') === 'Team Progress' && !\App\Services\TaskScoring::canView($request->user()),403);
         return Inertia::render('Tasks/Index', [
+            'taskLeaderboardAllowed' => \App\Services\TaskScoring::canView($request->user()),
             'taskIdFormat' => \App\Services\TaskIdSettings::current(),
             'taskAdmin' => $isTaskAdmin,
             'taskViewer' => [
@@ -140,6 +138,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
     })->name('tasks.index');
 
     Route::prefix('tickets')->name('tickets.')->group(function () {
+        Route::get('/faq/{faq}', [\App\Http\Controllers\TicketFaqController::class, 'show'])->whereNumber('faq')->name('faq.show');
+        Route::get('/admin/faqs', [\App\Http\Controllers\TicketFaqController::class, 'index'])->name('faq.admin');
+        Route::get('/admin/faqs/approvals', [\App\Http\Controllers\TicketFaqController::class, 'approvals'])->name('faq.approvals');
+        Route::patch('/admin/faqs/approvals/{edit}', [\App\Http\Controllers\TicketFaqController::class, 'review'])->whereNumber('edit')->name('faq.review');
+        Route::delete('/admin/faqs/{faq}', [\App\Http\Controllers\TicketFaqController::class, 'destroy'])->whereNumber('faq')->name('faq.destroy');
+        Route::post('/admin/faqs', [\App\Http\Controllers\TicketFaqController::class, 'store'])->name('faq.store');
+        Route::patch('/admin/faqs/{faq}', [\App\Http\Controllers\TicketFaqController::class, 'update'])->whereNumber('faq')->name('faq.update');
+
         // Record IDs are numeric: unknown text paths must not match write-only endpoints.
         // Named screen paths share the existing role and filter checks.
         foreach (['dashboard', 'all', 'open', 'closed', 'assigned', 'leaderboard', 'locations', 'revisions', 'handover', 'admin'] as $view) {

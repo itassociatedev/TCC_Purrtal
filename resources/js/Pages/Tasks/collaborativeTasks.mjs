@@ -8,7 +8,8 @@ export function validateCollaborativeSubmission(task, changes) {
 }
 // Corporate Services uses the EVP base workflow, so it shares the same creation capability.
 export const canCreateCollaborative = role => ['EVP', 'Operations Manager', 'Team Leader', 'Corporate Services', 'Chief Vet'].includes(role);
-export const canOwnCollaborative = person => canCreateCollaborative(person?.baseRole) || person?.role === 'Corporate Services' || person?.roleGroup === 'Corporate Services';
+// Creation and final approval are separate permissions; match the server's final-owner list.
+export const canOwnCollaborative = person => ['EVP', 'Operations Manager', 'Team Leader'].includes(person?.baseRole) || person?.role === 'Corporate Services' || person?.roleGroup === 'Corporate Services';
 // Monitoring can be owned by department leaders, branch managers, or Corporate Services.
 export const canMonitorCollaborative = person => ['Team Leader', 'Operations Manager', 'Chief Vet'].includes(person?.baseRole) || person?.employeeType === 'Supervisor' || (person?.role === 'Corporate Services' || person?.roleGroup === 'Corporate Services');
 // Department filters apply to TLs; OM and Corporate monitoring spans departments.
@@ -73,7 +74,7 @@ export function createCollaborativeMain(draft, tasks, config, context, monitorin
 export const canCompleteMainTask = (task, tasks, context) => isCollaborativeTask(task) && !task.parentId
     && canCreateCollaborative(context.role) && context.actor === task.assignee && !['Completed', 'Denied'].includes(task.status)
     && dependencyBlockers(task, tasks).length === 0;
-// User-requested cleanup targets only the two incorrect root tasks and their descendants.
+// Legacy compatibility hook: loading tasks must never delete stored collaborations.
 export function removeIncorrectCollaborations(tasks) {
     return tasks;
 }

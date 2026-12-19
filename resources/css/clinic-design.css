@@ -202,14 +202,14 @@ html[data-clinic-appearance=updated] .clinic-shell :is(button,a)[class*="bg-blue
 html[data-clinic-appearance=updated] .clinic-shell :is(button,a)[class*="bg-violet-6"],
 html[data-clinic-appearance=updated] .clinic-shell .tm-primary,
 html[data-clinic-appearance=updated] .clinic-shell .tm-tabs button.active,
-html[data-clinic-appearance=updated] .clinic-shell button[aria-pressed=true],
+html[data-clinic-appearance=updated] .clinic-shell button[aria-pressed=true]:not(.ticket-faq-library-item),
 html[data-clinic-appearance=updated] .clinic-shell button[aria-selected=true]{background:#111!important;color:#fff!important;border-color:#111!important}
 html[data-clinic-appearance=updated] .clinic-shell :is(button,a):focus-visible{outline-color:#111;--tw-ring-color:#11111140}
 html[data-clinic-appearance=updated] :is(.clinic-shell,.clinic-guest) :is(input,select,textarea):focus{border-color:#111;--tw-ring-color:#11111140}
 html[data-clinic-appearance=updated] :is(.clinic-shell,.clinic-guest) :is(input[type=checkbox],input[type=radio]){color:var(--clinic-dark-ink, #111);--tw-ring-color:#11111140}
 html[data-clinic-appearance=updated] .clinic-signin-card button.bg-gray-800{background:#111}
 html[data-clinic-appearance=updated] .clinic-signin-card button.bg-gray-800:hover{background:#292929}
-html[data-clinic-appearance=updated] .clinic-appearance button[aria-pressed=true]{background:#111;color:#fff}
+html[data-clinic-appearance=updated] .clinic-appearance button[aria-pressed=true]:not(.ticket-faq-library-item){background:#111;color:#fff}
 /* Restrained color accents, with black interaction highlights retained. */
 html[data-clinic-appearance=updated]{--clinic-accent-soft:#eff1fb;--clinic-accent-line:#dce1f3;--clinic-accent-ink:#59658f;--clinic-canvas:#f5f6fa}
 html[data-clinic-appearance=updated][data-clinic-theme=dark]{--clinic-accent-soft:#252d45;--clinic-accent-line:#414c6b;--clinic-accent-ink:#b3bfeb;--clinic-canvas:#131923}

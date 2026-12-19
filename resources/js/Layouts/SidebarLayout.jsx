@@ -1,9 +1,9 @@
+import useTicketNotificationSounds from '@/Components/useTicketNotificationSounds';
 import { mergeNotificationList } from '@/Components/notificationList.mjs';
 import DisplaySettings from '@/Components/DisplaySettings';
 import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown from '@/Components/Dropdown';
 import FlashMessage from '@/Components/FlashMessage';
-import { readRolePreview, rolePreviewStorageKey } from '@/Components/rolePreview.mjs';
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { cloneElement, useEffect, useRef, useState } from 'react';
@@ -17,7 +17,7 @@ export default function SidebarLayout({
     activeSidebarLinkLabel = null,
     headerClassName = '',
     notificationSlot = null,
-    previewProfile = null,
+    onTriggerAddModal = null,
 }) {
 
     const formatTimeAgo = (dateString) => {
@@ -36,7 +36,7 @@ export default function SidebarLayout({
     return date.toLocaleDateString();
     };
 
-    const { auth, taskPreviewEnabled = false, devAccountSwitcher } = usePage().props;
+    const { auth, devAccountSwitcher } = usePage().props;
     const [settingsOpen,setSettingsOpen]=useState(false);
     const [installPrompt, setInstallPrompt] = useState(null);
     const [supportsHomeScreenInstall, setSupportsHomeScreenInstall] = useState(false);
@@ -80,25 +80,8 @@ export default function SidebarLayout({
             window.alert('In the Share menu, choose “Add to Home Screen,” then confirm.');
         }
     };
-    const [storedRolePreview, setGlobalRolePreview] = useState(() => readRolePreview(auth.user?.id));
-    const globalRolePreview = taskPreviewEnabled ? storedRolePreview : null;
-    const previewKey = rolePreviewStorageKey(auth.user?.id);
-    useEffect(() => {
-        const syncPreview = event => setGlobalRolePreview(event?.detail ?? readRolePreview(auth.user?.id));
-        window.addEventListener('tcc-role-preview-change', syncPreview);
-        window.addEventListener('storage', syncPreview);
-        return () => {
-            window.removeEventListener('tcc-role-preview-change', syncPreview);
-            window.removeEventListener('storage', syncPreview);
-        };
-    }, [previewKey, auth.user?.id]);
-    const displayedProfile = globalRolePreview?.active ? globalRolePreview : taskPreviewEnabled ? previewProfile : null;
-    const moduleDepartment = displayedProfile?.department?.name || displayedProfile?.department || auth.user?.department?.name;
-    // Actual IT navigation follows the server's position classifier; task previews retain their department context.
-    const isItUser = globalRolePreview?.active
-        ? ['it', 'information technology'].includes(String(moduleDepartment || '').trim().toLowerCase())
-        : ['leader', 'member'].includes(auth.user?.ticketing_role);
-
+    // Navigation and notification recipients always follow the signed-in account.
+    const isItUser = ['leader', 'member'].includes(auth.user?.ticketing_role);
 
     const safeSidebarLinks = Array.isArray(sidebarLinks) ? sidebarLinks : [];
     const safeNotifications = Array.isArray(auth?.notifications) ? auth.notifications : [];
@@ -194,7 +177,7 @@ export default function SidebarLayout({
     // Ignore polling responses started before a notification mutation.
     const ticketFeedRevision = useRef(0);
     const pendingNotificationReads = useRef(new Set());
-    const ticketPreviewPerson = userRole === 'admin' && displayedProfile?.active ? displayedProfile.name : null;
+    const ticketPreviewPerson = null;
     const ticketFeedParams = ticketPreviewPerson ? { preview_person: ticketPreviewPerson } : {};
     useEffect(() => {
         setTicketFeed(null);
@@ -215,6 +198,7 @@ export default function SidebarLayout({
     }, [isItUser, auth?.user?.id, ticketPreviewPerson]);
     // Ticket notifications never enter the regular portal list or badge.
     const itNotifications = ticketFeed?.notifications || (ticketPreviewPerson ? [] : auth.ticketNotifications) || [];
+    useTicketNotificationSounds(itNotifications, `${auth?.user?.id}:${ticketPreviewPerson || 'self'}`, ticketFeed !== null);
     const itUnreadCount = ticketFeed?.unread ?? (ticketPreviewPerson ? 0 : auth.ticketUnreadNotificationsCount) ?? itNotifications.filter(item => !item.read_at).length;
 
     // 🟢 Calculate hasMore dynamically
@@ -365,8 +349,7 @@ export default function SidebarLayout({
     };
 
     const routeToDutyMeal = getFirstDutyMealRoute();
-    const canShowAdminModule = hasAnyAdminPermission()
-        && (!globalRolePreview?.active || globalRolePreview.showAdminAccess === true);
+    const canShowAdminModule = hasAnyAdminPermission();
     const hasHrModule = hasHRModuleAccess(auth);
     const hasPrpoModule = moduleHasAccess(auth, 'prpo_');
     const hasAttendanceModule = moduleHasAccess(auth, 'attendance');
@@ -973,7 +956,7 @@ export default function SidebarLayout({
                                 <button className="inline-flex min-h-[36px] sm:min-h-[42px] items-center gap-1 sm:gap-2 rounded-full border border-slate-200 bg-white/90 px-2.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-all duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none">
 
                                     {/* Hide text on mobile, truncate if it gets too long on desktop */}
-                                    <span className="hidden sm:block max-w-[100px] lg:max-w-[150px] truncate">{displayedProfile?.name || user?.name}</span>
+                                    <span className="hidden sm:block max-w-[100px] lg:max-w-[150px] truncate">{user?.name}</span>
 
                                     {/* Show simple user icon on mobile instead */}
                                     <svg className="h-4 w-4 sm:hidden text-slate-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">

@@ -73,7 +73,6 @@ class HandleInertiaRequests extends Middleware
             && ($user->email === $devSwitcherEmail || $request->session()->has('dev_switcher_original_user_id'));
 
         return [
-            'taskPreviewEnabled' => app()->environment(['local', 'testing']) && config('task_module.preview_enabled') && strtolower(trim($user?->role?->name ?? '')) === 'admin',
             ...parent::share($request),
             'auth' => [
                 'user' => $user ? [

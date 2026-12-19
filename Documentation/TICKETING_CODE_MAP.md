@@ -6,12 +6,16 @@ See [current system guide](TICKETING.md), [SLA reference](SLA_IMPLEMENTATION.md)
 
 ## Current additions and integration boundaries
 
+- `TicketFaqTroubleshooting.jsx` gates the FAQ-prefilled support button using the approved checklist and version-specific page state. `TicketFaq` includes checklist content in the approval field allowlist; the 2026-12-17 checklist migration adds its enabled flag/steps. `FaqAdmin.jsx` edits steps and `FaqApprovals.jsx` compares proposals. HTTP and component regressions cover validation, approval, locking and reset behavior.
+
+- `TicketFaqController`, `TicketFaq`, `TicketFaqEditRequest`, the 2026-12-17 migration, `FaqAdmin.jsx`, `FaqApprovals.jsx` and `ticketFaqNavigation.mjs` implement IT member proposals and supervisor approval/deletion. Soft deletion preserves audits; versioned row locks prevent stale writes. Publication remains supervisor-only. See [FAQ workflow](FAQ_APPROVALS.md).
+
 - `TicketPriorityController`, `TicketPriority`, `TicketPrioritySettings`, `TicketSlaSettings.jsx` and the 2026-11-12 priority migration implement supervisor-only hour-based settings. Routes support create/update, removal (delete unused/archive used) and restoration. No color-management endpoint exists.
 - `Index.jsx` gets dynamic priority labels for selectors/filters/cards; `TicketSlaPerformance.jsx` uses the same labels for breach rows. Custom ticket priority text has no dedicated color; custom dashboard cards default blue.
 - `TicketSubmissionAcknowledgement.jsx` displays a one-time receipt with configured operating hours and All my tickets guidance. It does not acknowledge the SLA. The upper-right role badge has been removed.
 - `TicketLeaderboard.php` supplies per-resolver average support seconds/sample counts; the component and XLSX display support minutes. Pie slices use filled SVG sectors.
 - `TicketController::assignDuringHandover` validates assignment/priority/status under active-grant locks. It does not delegate global SLA administration, approval or closure.
-- `TicketSla::apply` rejects pause for every caller; `resume` is retained for legacy paused tickets. The demo factory records a vendor-wait update instead of pausing.
+- `TicketSla::apply` validates supported actions before side effects. Both pause and legacy resume are rejected; revision resubmission and ticket reopening retain their own lifecycle timing. There is no paused display/state or pause-reason configuration.
 - `Ticket::withAllocatedTicketCode` uses `ticket_annual_counters`; category-only and location-category-only counters are historical migration artifacts.
 - `verify-ticket-no-pause.php`, `verify-ticket-priority-settings.php`, `verify-ticket-handover-actions.php`, `verify-ticket-submission-receipt.php` and `verify-ticket-leaderboard-sla.php` are the focused installed-schema regression scripts. Transactional scripts roll back fixtures and fake notifications; the leaderboard checker is read-only.
 
@@ -186,7 +190,7 @@ TicketSlaSettings.jsx and TicketPriorityController now accept response_hours, re
 
 ### 2026-11-13 - Remove SLA pause permission for all roles
 
-Removed the Pause resolution timer action and pause-reason form from Tickets/Index.jsx. TicketController rejects pause actions and pause_reason payloads; TicketSla::apply independently rejects pause for every role and no longer implements pausing. Existing paused tickets retain Resume resolution timer so their clocks can continue without backdating historical waiting time. Automatic resolution completion and review-hold/revision behavior are unchanged. No ticket data or elapsed time was rewritten. Tests: tests/verify-ticket-no-pause.php covers server rejection for supervisor/member/employee, unchanged state/history and legacy resume. Recent ticket feature changes are committed to taskmodule-ticketing-merge; local launcher/process files are excluded.
+Removed the Pause resolution timer action and pause-reason form from Tickets/Index.jsx. TicketController rejects pause actions and pause_reason payloads; TicketSla::apply independently rejects pause for every role and no longer implements pausing. Historical behavior at this date: existing paused tickets retained Resume resolution timer. This compatibility feature was subsequently removed on 16 December 2026 after the last paused local ticket was deleted. Automatic resolution completion and review-hold/revision behavior are unchanged. No ticket data or elapsed time was rewritten. Tests: tests/verify-ticket-no-pause.php covers server rejection for supervisor/member/employee, unchanged state/history and legacy resume. Recent ticket feature changes are committed to taskmodule-ticketing-merge; local launcher/process files are excluded.
 
 
 ### 2026-11-19: Priority removal implementation
@@ -298,3 +302,28 @@ Focused checks: [workload and deep links](../tests/verify-ticket-workload-filter
 ## 21 November 2026 - EVP position capability
 
 TicketAccess::canViewLeaderboard now checks `ticketing.leaderboard_viewer_positions` against User::position. Branch access reuses the capability and no longer treats the EVP database role as an exception. LocalEvpAccountSeeder and LocalRoleAccountsSeeder resolve the existing EVP position; no title/role creation occurs. The EVP regression covers employee 377, position-based access with admin role, denial for role-only EVP identities, all-branch access and unchanged management/export denials.
+
+
+## 24 November 2026 - Priority-based resolution points
+
+- `app/Services/TicketResolutionScore.php`: frozen award capture and audited historical-priority reconstruction.
+- `app/Services/TicketSla.php`: capture on resolution; clear on reopening/revision; resolved activity evidence.
+- `app/Services/TicketLeaderboard.php`: point aggregation/ranking, separate completion counts, exports and resolver attribution.
+- `app/Models/TicketPriority.php`, `TicketPrioritySettings.php`, `TicketPriorityController.php`: integer score, description and supervisor validation.
+- `database/migrations/2026_11_24_000001_add_ticket_priority_scoring.php`: priority fields, initial scores and existing-ticket backfill.
+- `resources/js/Components/TicketSlaSettings.jsx`: admin score/description inputs; `TicketLeaderboard.jsx`: points, podium and captured-score drill-down; `resources/js/Pages/Tickets/Index.jsx`: creation dropdown descriptions; `TicketController.php`: description props.
+- `tests/Feature/TicketPriorityScoringTest.php`: defaults, permission/validation boundaries, freeze, reopen, historical backfill, custom priority, archival, rankings, periods, exports and closure.
+
+
+## 24 November 2026 - Recover dismissed ticket reviews
+
+`TicketAccess::feedbackResolverId/canLeaveFeedback` centralize resolver attribution and manual-review eligibility. `TicketController` adds `can_submit_feedback` to list/deep-link tickets and treats `feedback_dismissed` separately from submitted `feedback` under the existing ticket row lock. `Tickets/Index.jsx` shares TicketRowActions between desktop rows/mobile tiles and shows Leave A Review beside View for eligible closed tickets and reuses `TicketRatingDialog` from TicketFeedbackQueue.jsx. No new routes or database columns. Tests: tests/Feature/TicketFeedbackRecoveryTest.php and the updated form submission regression.
+
+
+## 24 November 2026 - Ticket Time Completion points
+
+- `TicketResolutionScore::deadline`: reconstructs active support segments from receipt/activity and projects the saved allowance, preserving holds/reopen gaps. `capture`: frozen Priority + calendar-lateness Time score and evidence. `backfill`: one-time audited upgrade.
+- `TicketPriority`, `TicketPriorityController`, `TicketPrioritySettings`: time_completion_points and bounded point settings. `TicketSla`: captures effective deadline at permanent resolution.
+- `2026_11_24_000002_add_ticket_completion_scoring.php`: Time field/defaults and historic award upgrades.
+- `TicketSlaSettings.jsx`: Time Completion field/explanation. `TicketLeaderboard.jsx` and `TicketLeaderboard.php`: score component/deadline display and export.
+- `TicketPriorityScoringTest.php`: timing boundaries, calendar overnight gaps, corrections, holds, validation and frozen awards.
