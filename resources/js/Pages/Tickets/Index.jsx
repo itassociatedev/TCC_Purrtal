@@ -502,7 +502,8 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
     // Build the form for this role; Laravel independently validates every submitted field.
     const faqQuestions = usePage().props.faqQuestions || [];
     const faqPrefill = usePage().props.faqPrefill || {};
-    const form = useForm({ branch_id: branches.find(b => b.id === actor.branch_id)?.id || branches[0]?.id || (ticketLocations.length ? `location:${ticketLocations[0].id}` : ''), subject: faqPrefill.subject || '', description: faqPrefill.description || '', category: faqPrefill.category || '', priority: '',
+    const myAssets = usePage().props.myAssets || [];
+    const form = useForm({ branch_id: branches.find(b => b.id === actor.branch_id)?.id || branches[0]?.id || (ticketLocations.length ? `location:${ticketLocations[0].id}` : ''), subject: faqPrefill.subject || '', description: faqPrefill.description || '', category: faqPrefill.category || '', asset_id: '', priority: '',
         employee_department: actor.department || '', affected_asset: faqPrefill.affected_asset || '', operational_impact: '',
         supporting_links: '' });
     useEffect(() => { if (creationPage && faqPrefill.subject) form.setData(data => ({...data, ...faqPrefill})); }, [creationPage, faqPrefill.subject, faqPrefill.category, faqPrefill.affected_asset, faqPrefill.description]);
@@ -510,10 +511,11 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
         e.preventDefault();
         // One URL per line becomes a validated JSON array. No image upload occurs.
         form.transform(data => {
-            const { branch_id, ...intake } = data;
+            const { branch_id, asset_id, ...intake } = data;
             const location = String(branch_id).startsWith('location:');
             // The server supplies creation time; no client timestamp is submitted.
             return { ...intake, ...(location ? { ticket_location_id: branch_id.slice(9) } : { branch_id }),
+            ...(data.category === 'asset' && { asset_id }),
             supporting_links: data.supporting_links.split(/\r?\n/).map(url => url.trim()).filter(Boolean),
         }; });
         form.post(ticketRoute('store'), { preserveScroll: true, onSuccess: () => {
@@ -672,8 +674,11 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                     <label>Ticket subject<input required maxLength={180} value={form.data.subject} onChange={e => form.setData('subject', e.target.value)} /></label>
                     
                     
-                    <label>Affected system, equipment, application or service<input required maxLength={255} value={form.data.affected_asset} onChange={e => form.setData('affected_asset', e.target.value)} /></label>
-                    <label>Ticket category<select required value={form.data.category} onChange={e => form.setData('category', e.target.value)}><option value="" disabled>Select category</option>{categories.map(c => <option key={c} value={c}>{c}{categoryExamples[c] ? ` (e.g. ${categoryExamples[c]})` : ''}</option>)}</select></label>
+                    <label>Ticket category<select required value={form.data.category} onChange={e => form.setData('category', e.target.value)}><option value="" disabled>Select category</option><option value="asset" disabled={!myAssets.length}>Report an asset ({myAssets.length ? 'an item assigned to you' : 'no assets assigned to you'})</option>{categories.map(c => <option key={c} value={c}>{c}{categoryExamples[c] ? ` (e.g. ${categoryExamples[c]})` : ''}</option>)}</select></label>
+                    {/* An asset report is saved as a Hardware ticket linked to the chosen asset. */}
+                    {form.data.category === 'asset'
+                        ? <label>Your asset<select required value={form.data.asset_id} onChange={e => form.setData('asset_id', e.target.value)}><option value="" disabled>Select your asset</option>{myAssets.map(asset => <option key={asset.id} value={asset.id} disabled={asset.reported}>{asset.asset_tag} — {asset.name}{asset.reported ? ' (already reported)' : ''}</option>)}</select></label>
+                        : <label>Affected system, equipment, application or service<input required maxLength={255} value={form.data.affected_asset} onChange={e => form.setData('affected_asset', e.target.value)} /></label>}
                     {/* Initial priority starts the SLA target immediately; leadership can reclassify without resetting time. */}
                     <label>Initial priority<select required value={form.data.priority} onChange={e => form.setData('priority', e.target.value)}><option value="" disabled>Select priority</option>{Object.entries(selectablePriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}{priorityDescriptions[value] ? ` - ${priorityDescriptions[value]}` : ''}</option>)}</select></label>
                     <label>Details of issue<textarea required rows={5} maxLength={10000} placeholder="Describe what happened or the service you need…" value={form.data.description} onChange={e => form.setData('description', e.target.value)} /></label>
