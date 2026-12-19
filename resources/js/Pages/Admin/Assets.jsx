@@ -193,6 +193,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [currentPage, setCurrentPage] = useState(1);
     const [searchRows, setSearchRows] = useState(10);
     const [showAllMatches, setShowAllMatches] = useState(false);
+    const [searchVersion, setSearchVersion] = useState('new');
     const paginationScrollY = useRef(null);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -543,9 +544,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, [filteredAssets, selectedAssets, showOnlySelected]);
 
     // 10 rows per page normally. While searching or filtering, the user picks the number of rows (10 at first), or shows every
-    // match at once. Showing thousands of rows freezes the page, so that is not the default.
+    // match at once. Showing thousands of rows freezes the page, so that is not the default. The Old version always shows every match.
     const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
-    const pageSize = !isFiltering ? 10 : showAllMatches ? Math.max(10, displayedAssets.length) : searchRows;
+    const pageSize = !isFiltering ? 10 : (searchVersion === 'old' || showAllMatches) ? Math.max(10, displayedAssets.length) : searchRows;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
         const start = (currentPage - 1) * pageSize;
@@ -1524,7 +1525,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         {/* 🟢 NEW: SCROLL FOOTER */}
                         <div className="bg-white px-5 py-3 border-t border-gray-200 flex flex-wrap gap-3 items-center justify-between">
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                            {isFiltering && (
+                            {isFiltering && searchVersion === 'new' && (
                                 <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
                                     {!showAllMatches && <span className="flex items-center gap-1">Rows <PageNumberInput label="Rows per page" value={searchRows} max={Math.max(10, safeAssets.length)} onChange={rows => { setSearchRows(rows); setCurrentPage(1); }} /></span>}
                                     <button type="button" onClick={() => { setShowAllMatches(!showAllMatches); setCurrentPage(1); }} className="rounded border px-2 py-1 text-xs">{showAllMatches ? `Show ${searchRows} rows` : 'Show all matches'}</button>
@@ -1538,6 +1539,13 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <button type="button" disabled={currentPage === totalPages} onClick={() => changePage(currentPage + 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Next</button>
                             </div>
                         </div>
+                    </div>
+
+                    <div role="group" aria-label="Asset search version" className="-mt-3 mb-6 flex items-center gap-2 text-xs font-bold text-gray-600">
+                        Search version
+                        {[['old', 'Old'], ['new', 'New-Miel']].map(([version, name]) => (
+                            <button key={version} type="button" aria-pressed={searchVersion === version} onClick={() => { setSearchVersion(version); setCurrentPage(1); }} className={`rounded border px-3 py-2 ${searchVersion === version ? 'border-indigo-600 bg-indigo-600 text-white' : ''}`}>{name}</button>
+                        ))}
                     </div>
                     </>}
                     
