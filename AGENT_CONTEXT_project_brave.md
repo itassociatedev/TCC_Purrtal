@@ -4,6 +4,54 @@ Read this first if you are an AI agent picking up this work. Written 2026-11-25 
 (IT Associate, The Cat Clinic). Longer background: `PROJECT_BRAVE_OVERVIEW.md`, merge plan:
 `PROJECT_BRAVE_MERGE_TO_MAIN_GUIDE.md`, PDF spec: `mockups/asset-pdf/README.md`.
 
+## 0a. If you pulled `project-brave-miel` (2026-12-19), read this first
+
+Where this differs from the older sections below, this section wins. It covers the code up to `68fd397`.
+
+**Do this after pulling**
+
+1. Run `php artisan migrate`. Two migrations are new since `project-brave-merge`: the OneDrive columns on
+   `archived_assets`, and Nico's rename of `personal` accountability to `individual` (it rewrites existing rows, so back
+   up your database first). `project-brave-nico` already has the rename.
+2. Run `npm run build`, or keep `npm run dev` running.
+3. Check the OneDrive values in your `.env` (`ONEDRIVE_PHOTO_SETUP.md`). **Archiving an asset now fails if OneDrive is off.**
+
+**What changed**
+
+- **Archive proof photos go to OneDrive** (`9b253c2`). `AssetArchiver::archive()` refuses a proof photo that has no
+  OneDrive upload. The OneDrive copy is kept permanently on purpose, so restoring an asset does not delete it.
+- **`personal` is now `individual`** for asset accountability, in code, data and PDFs.
+- **ACL levels are enforced on changes** (`68fd397`, `AdminMiddleware`). View = read only, edit = change, full = also
+  delete. Asset Management routes still use `AssetAccess` (position based), not these levels.
+- **No self-promotion** (`68fd397`, `EmployeeController::refusePrivilegeEscalation()`). Nobody can change their own role
+  or position, Admins included. Giving a role that opens Access Control, or editing an account that has one, needs edit
+  rights on Access Control. `UsersImport` also refuses to change the importer's own position. Keep these checks when
+  resolving merge conflicts, and do not fix them again.
+
+**Running tests: turn OneDrive off first**
+
+Six tests archive assets without faking OneDrive. With OneDrive enabled in `.env`, they can **upload test photos to the
+real clinic OneDrive**. Always run with it off:
+
+```powershell
+$env:ONEDRIVE_ENABLED='false'; php vendor/bin/pest
+```
+
+If PHP says `could not find driver`, run
+`php -d extension=pdo_sqlite -d extension=sqlite3 vendor/pestphp/pest/bin/pest` instead.
+
+With OneDrive off these six fail, which is expected until they are fixed:
+
+- `AssetAccessControlTest`: the associate archive, supervisor restore and inventory restore tests (3)
+- `AssetAccountabilityHistoryTest`: archive and restore keep history, restore rebuilds a shared group (2)
+- `AssetQrCodeTest`: the code survives archive and restore (1)
+
+The fix is to fake OneDrive in those tests. Do not loosen the check in `AssetArchiver`. Check with Jamiero before
+starting, so it is not done twice. Other failing tests: `HANDOVER_failing_tests_other_modules.md`.
+
+**Not in this branch:** `d6c061b` (simpler serial number heading on the accountability PDF) is on
+`project-brave-ivan` and `project-brave-merge` only.
+
 ## 0. Latest state (2026-12-06), read this before the older sections
 
 **`project-brave-merge` is the shared team branch** (since 2026-12-07): it holds the ivan + miel merge plus the fixes

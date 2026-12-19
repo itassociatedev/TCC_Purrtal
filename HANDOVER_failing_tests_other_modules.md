@@ -23,6 +23,8 @@ Current state: **44 failed, 103 passed** with built assets (`public/build`). Wit
 
 ## 1. Access control: `tests/Feature/AclPermissionLevelsTest.php` (10 failing)
 
+> **Fixed on `project-brave-miel` in `68fd397` (19 Dec 2026).** Nothing left to do here.
+
 - **Cause:** `beforeEach` runs `$this->artisan('migrate:fresh')` on top of the global `RefreshDatabase` (`tests/Pest.php`). On SQLite, `migrate:fresh` runs `VACUUM`, which can't run inside the test transaction.
 - **Fix (test):** delete that `beforeEach`. `RefreshDatabase` already gives each test a clean database.
 - **Then 1 more fails**, "admin protected route returns 401 for guests and 403…". The test expects 401/403, but:
