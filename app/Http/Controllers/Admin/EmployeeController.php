@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use App\Models\User;
 use App\Models\Department;
 use App\Models\Position;
@@ -74,6 +75,7 @@ class EmployeeController extends Controller
             'branch_ids' => 'required|array',
             'branch_ids.*' => 'exists:branches,id',
         ]);
+        $this->refusePrivilegeEscalation($request);
         
         try {
             // Check if the PERSON CREATING the user is an Admin
@@ -302,6 +304,7 @@ class EmployeeController extends Controller
             'branch_ids' => 'required|array|min:1',
             'branch_ids.*' => 'exists:branches,id',
         ]);
+        $this->refusePrivilegeEscalation($request, $user);
 
         try {
             $actorRole = Auth::user()->role ? strtolower(Auth::user()->role->name) : '';
@@ -329,6 +332,33 @@ class EmployeeController extends Controller
             return redirect()->back()->with('success', 'Employee updated successfully.');
         } catch (\Exception $e) {
             return redirect()->back()->with('error', 'An error occurred while updating the employee: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Roles decide ACL access and positions decide asset access, so nobody changes their own. Admin and any
+     * other role that opens Access Control can only be given, or edited, by someone who can edit Access Control
+     * (editing includes the email: changing it and sending a reset link would take the account over).
+     */
+    private function refusePrivilegeEscalation(Request $request, ?User $target = null): void
+    {
+        $actor = Auth::user();
+
+        if ($target?->is($actor)) {
+            foreach (['role_id' => 'role', 'position_id' => 'position'] as $field => $label) {
+                if ((int) $request->input($field) !== (int) $actor->$field) {
+                    throw ValidationException::withMessages([$field => "You cannot change your own {$label}. Ask another administrator."]);
+                }
+            }
+        }
+
+        if ($actor->canEditModule('access_control')) {
+            return;
+        }
+
+        $withNewRole = (new User)->setRelation('role', Role::find($request->input('role_id')));
+        if ($withNewRole->canAccessModule('access_control') || $target?->canAccessModule('access_control')) {
+            throw ValidationException::withMessages(['role_id' => 'Only someone who can edit Access Control can give this role or edit an account that has it.']);
         }
     }
 

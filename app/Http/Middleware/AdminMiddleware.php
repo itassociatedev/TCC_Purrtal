@@ -59,6 +59,11 @@ class AdminMiddleware
             return $this->userCanAccessAssetRoute($user, (string) $routeName);
         }
 
+        // Same levels as the ACL page: view = read only, edit = change, full = also delete.
+        if (!$request->isMethodSafe()) {
+            return $request->isMethod('DELETE') ? $user->canDeleteModule($module) : $user->canEditModule($module);
+        }
+
         if ($user->canAccessModule($module)) {
             return true;
         }
