@@ -17,6 +17,7 @@ class TicketFeedbackRecoveryTest extends TestCase {
         Schema::create('branch_user',fn(Blueprint $t)=>[$t->unsignedBigInteger('user_id'),$t->unsignedBigInteger('branch_id')]);
         Schema::create('ticket_preview_users',fn(Blueprint $t)=>$t->unsignedBigInteger('user_id'));
         Schema::create('tickets',function(Blueprint $t){$t->id();foreach(['creator_id','assigned_to','branch_id','ticket_location_id'] as $key)$t->unsignedBigInteger($key)->nullable();foreach(['subject','employee_name','description','category','status','priority','ticket_code'] as $key)$t->string($key)->nullable();$t->boolean('is_preview')->default(true);$t->json('sla_state')->nullable();$t->json('sla_policy')->nullable();$t->timestamp('sla_received_at')->nullable();$t->timestamp('closed_at')->nullable();$t->timestamps();});
+        Schema::create('asset_staff_requests',fn(Blueprint $t)=>[$t->id(),$t->unsignedBigInteger('ticket_id')->nullable()]); // Ticket status changes look for a linked asset request.
         Schema::create('ticket_activities',function(Blueprint $t){$t->id();$t->unsignedBigInteger('ticket_id');$t->unsignedBigInteger('actor_id')->nullable();$t->string('type');$t->text('message');$t->json('details')->nullable();$t->timestamp('created_at');});
         (require database_path('migrations/2026_11_12_000001_create_ticket_priorities_table.php'))->up();
         Schema::table('ticket_priorities',fn(Blueprint $t)=>$t->timestamp('archived_at')->nullable());

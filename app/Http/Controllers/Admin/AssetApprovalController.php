@@ -259,10 +259,10 @@ class AssetApprovalController extends Controller
             'canHandOff' => AssetAccess::canManageAssetDelegations($user),
             'changeHandoffs' => AssetAccess::canManageAssetDelegations($user) ? $handoffFor('asset_change_request_id') : [],
             'photoHandoffs' => AssetAccess::canManageAssetDelegations($user) ? $handoffFor('asset_photo_submission_id') : [],
-            // Staff issue reports and return requests (sent from My Assets) are handled here too.
+            // Staff issue reports and return requests are handled in their ticket; queuedFor lists the ones still handled here.
             'canHandleStaffRequests' => $canHandleStaffRequests = AssetStaffRequestController::canHandle($user),
             'openStaffRequestCount' => $canHandleStaffRequests
-                ? AssetStaffRequest::whereIn('status', AssetStaffRequestController::ACTIVE_STATUSES)
+                ? AssetStaffRequest::queuedFor($user)
                     ->when(!AssetStaffRequestController::handlesAll($user), fn ($query) => $query->whereIn('id', AssetAccess::handedOffStaffRequestIds($user) ?: [0]))
                     ->count()
                 : 0,

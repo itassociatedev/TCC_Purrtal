@@ -5,10 +5,10 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetApprovalHandoff;
-use App\Models\AssetAssignment;
 use App\Models\AssetStaffRequest;
 use App\Models\SystemLog;
 use App\Services\AssetAccountabilityService;
+use App\Services\AssetTickets;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
@@ -19,7 +19,8 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
- * IT's queue of employee issue reports and return requests (Staff Requests tab on the Assets page).
+ * IT's queue of employee issue reports and return requests. Requests with a ticket are worked on in the
+ * ticket; AssetStaffRequest::scopeQueuedFor decides which ones are still listed as active here.
  * Status changes are not accountability changes, so they are not queued for approval.
  * Confirming a return releases the asset and goes through the approval queue like unassign.
  */
@@ -72,10 +73,10 @@ class AssetStaffRequestController extends Controller
         $scope = $request->query('scope') === 'closed' ? 'closed' : 'active';
         $user = $request->user();
         $onlyIds = self::handlesAll($user) ? null : AssetAccess::handedOffStaffRequestIds($user);
-        $requests = AssetStaffRequest::with(['user:id,name', 'handledBy:id,name', 'assignment:id,asset_tag,accountability_type,is_team_leader'])
+        $requests = AssetStaffRequest::with(['user:id,name', 'handledBy:id,name', 'assignment:id,asset_tag,accountability_type,is_team_leader', 'ticket'])
             ->when($onlyIds !== null, fn ($query) => $query->whereIn('id', $onlyIds ?: [0]))
             ->when($scope === 'active',
-                fn ($query) => $query->whereIn('status', self::ACTIVE_STATUSES)->oldest(),
+                fn ($query) => $query->queuedFor($user)->oldest(),
                 fn ($query) => $query->whereNotIn('status', self::ACTIVE_STATUSES)->latest('resolved_at')->limit(100))
             ->get();
 
@@ -103,6 +104,7 @@ class AssetStaffRequestController extends Controller
                     'description' => $row->description,
                     'photo_url' => $row->photo_path ? Storage::disk('public')->url($row->photo_path) : null,
                     'status' => $row->status,
+                    'ticket_code' => $row->ticket?->ticket_code,
                     'created_at' => $row->created_at?->toIso8601String(),
                     'employee' => $row->user?->name,
                     'asset_id' => $row->asset_id,
@@ -139,6 +141,9 @@ class AssetStaffRequestController extends Controller
         DB::transaction(function () use ($request, $staffRequest, $data) {
             $row = AssetStaffRequest::whereKey($staffRequest->id)->lockForUpdate()->firstOrFail();
             $this->ensureActive($row);
+            if ($row->ticket_id && !($row->kind === 'return' && $data['status'] === 'rejected')) {
+                throw ValidationException::withMessages(['request' => "Work on this in its ticket ({$row->ticket?->ticket_code})."]);
+            }
 
             $closing = $data['status'] !== 'in_progress';
             $row->update([
@@ -149,6 +154,9 @@ class AssetStaffRequestController extends Controller
             ]);
             if ($closing) {
                 $this->closeHandoffs($row);
+            }
+            if ($row->ticket_id) {
+                app(AssetTickets::class)->record($row, 'asset_return_declined', "Return declined: {$data['resolution_note']}");
             }
 
             $this->log($request, $row, match ($data['status']) {
@@ -188,10 +196,7 @@ class AssetStaffRequestController extends Controller
                 throw ValidationException::withMessages(['request' => 'This asset no longer exists (it may have been archived). Reject the request instead.']);
             }
             // The request belongs to one assignment: if the asset left and came back, it must not release the new one.
-            $stillHolds = AssetAssignment::open()->where('asset_id', $asset->id)->where('user_id', $row->user_id)
-                ->when($row->assignment_id, fn ($query, $id) => $query->whereKey($id))
-                ->exists();
-            if (!$stillHolds) {
+            if (!$row->stillHeld()) {
                 throw ValidationException::withMessages(['request' => 'This request is outdated: the asset was returned or reassigned after it was sent. Reject the request instead.']);
             }
 
@@ -211,6 +216,7 @@ class AssetStaffRequestController extends Controller
             ]);
 
             $this->closeHandoffs($row);
+            app(AssetTickets::class)->record($row, 'asset_return_confirmed', "Return confirmed. The asset was received and is now In Storage. Condition: {$data['condition_on_return']}.");
             $this->log($request, $row, "confirmed as returned (condition: {$data['condition_on_return']})");
         });
 

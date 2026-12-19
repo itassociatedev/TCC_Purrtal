@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\{Branch, Ticket, TicketAssignmentHandover, TicketLocation, User};
 use App\Notifications\TicketNotification;
+use App\Services\AssetTickets;
 use App\Services\TicketAccess;
 use App\Services\TicketSla;
 use App\Services\TicketPrioritySettings;
@@ -94,7 +95,7 @@ class TicketController extends Controller
         $request->session()->put('tickets.per_page', $perPage);
         // Scope every list to live or preview data before applying other filters.
         // Eager loading prevents separate relationship queries for every table row.
-        $query = Ticket::where('is_preview', $preview)->with(['creator:id,name,role_id,position_id', 'creator.position:id,name', 'branch:id,name', 'ticketLocation:id,name', 'assignee:id,name', 'activities.actor:id,name']);
+        $query = Ticket::where('is_preview', $preview)->with(['creator:id,name,role_id,position_id', 'creator.position:id,name', 'branch:id,name', 'ticketLocation:id,name', 'assignee:id,name', 'activities.actor:id,name', 'assetRequest.asset', 'assetRequest.assignment']);
         if ($role === 'employee') $query->where('creator_id', $actor->id);
         // Employee summary ignores table filters, but always enforces identity and
         // live/preview isolation. Open includes resolved tickets awaiting closure.
@@ -346,12 +347,13 @@ class TicketController extends Controller
         $selectedTicket = null;
         if (!empty($filters['selected_ticket'])) {
             $detailQuery = Ticket::where('is_preview', $preview)
-                ->with(['creator:id,name,role_id,position_id', 'creator.position:id,name', 'branch:id,name', 'ticketLocation:id,name', 'assignee:id,name', 'activities.actor:id,name']);
+                ->with(['creator:id,name,role_id,position_id', 'creator.position:id,name', 'branch:id,name', 'ticketLocation:id,name', 'assignee:id,name', 'activities.actor:id,name', 'assetRequest.asset', 'assetRequest.assignment']);
             if ($role === 'employee') $detailQuery->where('creator_id', $actor->id);
             $selectedTicket = $detailQuery->findOrFail($filters['selected_ticket']);
             $selectedTicket->setAttribute('member_submission', $role === 'leader' && $selectedTicket->isMemberSubmission());
             $selectedTicket->setAttribute('sla', $sla->snapshot($selectedTicket));
             $selectedTicket->setAttribute('can_submit_feedback', TicketAccess::canLeaveFeedback($selectedTicket,$actor));
+            app(AssetTickets::class)->attach([$selectedTicket], $actor);
         }
         // Only published FAQ content may prefill a ticket; identity, branch and priority remain unchanged.
         $faq = $request->routeIs('tickets.create') && ctype_digit((string)$request->query('faq', ''))
@@ -387,9 +389,10 @@ class TicketController extends Controller
                 $ticket->setAttribute('can_submit_feedback', TicketAccess::canLeaveFeedback($ticket,$actor));
                 $ticket->setAttribute('sla', $sla->snapshot($ticket));
                 return $ticket;
-            }),
+            })->tap(fn ($page) => app(AssetTickets::class)->attach($page->items(), $actor)),
             'filters' => ['location_filter' => $locationFilter, 'branch_filter' => $branchFilter, 'assignee_filter' => $assigneeFilter, 'resolver_filter' => $resolverFilter, 'leaderboard_period' => $filters['leaderboard_period'] ?? 'all', 'priority_filter' => $priorityFilter, 'closed_period' => $filters['closed_period'] ?? '', 'date_from' => $filters['date_from'] ?? '', 'date_to' => $filters['date_to'] ?? '', 'status_filter' => $statusFilter, 'sort' => $sort, 'direction' => $direction, 'sort_active' => $request->filled('sort'), 'view' => $legacyStatusView ? 'all' : $view, 'search' => $filters['search'] ?? '', 'report_period' => $filters['report_period'] ?? 'all', 'per_page' => $perPage],
             'categories' => config('ticketing.categories'),
+            'assetConditions' => $role === 'employee' ? [] : (app(\App\Services\AssetDropdownOptionService::class)->forForms()['conditions'] ?? []),
             // The shared role/department exceptions may choose any affected branch.
             'departments' => \App\Models\Department::orderBy('name')->get(['id', 'name']),
             'ticketLocations' => TicketLocation::query()
@@ -575,23 +578,7 @@ class TicketController extends Controller
             'supporting_links.*' => ['required', 'string', 'max:2048', 'url:http,https'],
         ]);
         // Preserve the account department name as a historical ticket snapshot.
-        // Creation and SLA receipt use the same server timestamp. User-supplied
-        // issue/emergency times and removed intake fields are not accepted.
-        $received = now()->utc();
-        // Derive identity fields on the server. Commit ticket and database notifications together.
-        $submittedTicket = DB::transaction(function () use ($actor, $preview, $data, $received, $it) {
-            if (isset($data['ticket_location_id']) && !TicketLocation::lockForUpdate()->find($data['ticket_location_id'])) {
-                throw \Illuminate\Validation\ValidationException::withMessages(['ticket_location_id' => 'That location was removed. Select another location.']);
-            }
-            $ticket = Ticket::create($data + ['creator_id' => $actor->id, 'employee_name' => $actor->name, 'is_preview' => $preview,
-                'created_at' => $received, 'assigned_to' => $it ? $actor->id : null]);
-            app(TicketSla::class)->enroll($ticket, $actor, $received);
-            // Test tickets persist for testing but must not notify real staff.
-            if ($preview) return $ticket;
-            $team = User::with(['role','position','department'])->where('status','Active')->get()->filter(fn ($user) => TicketAccess::notificationRole($user) !== 'employee');
-            Notification::send($team, new TicketNotification($ticket->id, "New ticket #{$ticket->ticket_code}: {$ticket->subject}"));
-            return $ticket;
-        });
+        $submittedTicket = app(\App\Services\TicketIntake::class)->submit($actor, $data, $preview);
         $response = redirect()->route('tickets.dashboard')
             ->with('success', $preview ? 'Test ticket submitted. Live notifications were not sent.' : 'Ticket submitted. The IT team has been notified.');
         // Flash only after the transaction commits, never for failed validation or IT submissions.

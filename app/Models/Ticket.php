@@ -9,6 +9,17 @@ class Ticket extends Model
 {
     public const REVIEW_HOLD_STATUSES = ['revision_requested', 'rejected'];
 
+    protected static function booted(): void
+    {
+        // An asset issue or return follows its ticket, whichever ticket action changed the status.
+        static::updated(function (Ticket $ticket) {
+            if ($ticket->wasChanged('status')) app(\App\Services\AssetTickets::class)->sync($ticket);
+        });
+    }
+
+    /** The issue report or return request this ticket was opened from, if any. */
+    public function assetRequest() { return $this->hasOne(AssetStaffRequest::class); }
+
     public function isMemberSubmission(): bool
     {
         return $this->creator && \App\Services\TicketAccess::role($this->creator) === 'member';

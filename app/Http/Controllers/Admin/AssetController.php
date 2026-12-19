@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\AssetPhotoSubmission;
+use App\Models\AssetStaffRequest;
 use App\Models\Branch;
 use App\Models\Department;
 use App\Models\Supplier;
@@ -17,6 +18,7 @@ use App\Services\AssetBranchLocationService;
 use App\Services\AssetDropdownOptionService;
 use App\Services\AssetTagGenerator;
 use App\Services\ImageOptimizer;
+use App\Services\TicketAccess;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use App\Support\SharedTeam;
@@ -503,7 +505,19 @@ class AssetController extends Controller
                 'acknowledgment_method' => $row->acknowledgment_method,
             ]);
 
-        return response()->json(['history' => $rows]);
+        $opensTickets = TicketAccess::role($user) !== 'employee';
+        $tickets = AssetStaffRequest::with('ticket')
+            ->where('asset_id', $asset->id)->whereHas('ticket')->latest('id')->limit(20)->get()
+            ->map(fn (AssetStaffRequest $row) => [
+                'id' => $row->ticket_id,
+                'code' => $row->ticket->ticket_code,
+                'subject' => $row->ticket->subject,
+                'status' => $row->ticket->status,
+                'created_at' => $row->ticket->created_at?->toIso8601String(),
+                'can_open' => $opensTickets || (int) $row->ticket->creator_id === (int) $user->id,
+            ]);
+
+        return response()->json(['history' => $rows, 'tickets' => $tickets]);
     }
 
     public function bulkTransfer(Request $request)

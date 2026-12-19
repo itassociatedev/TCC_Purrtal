@@ -8,6 +8,7 @@ use App\Models\AssetAssignment;
 use App\Models\AssetStaffRequest;
 use App\Models\SystemLog;
 use App\Services\AssetAccountabilityService;
+use App\Services\AssetTickets;
 use App\Services\ImageOptimizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * An employee reports an issue with, or asks to return, an asset they hold. Not queued for approval:
- * it is the employee's own record. IT handles it from the Staff Requests tab.
+ * it is the employee's own record. It opens an IT ticket linked to the asset (AssetTickets).
  */
 class AssetStaffRequestController extends Controller
 {
@@ -99,6 +100,7 @@ class AssetStaffRequestController extends Controller
                 'status' => 'open',
             ]);
 
+            app(AssetTickets::class)->open($staffRequest, $asset, $request->user());
             $this->log($request, $asset, $staffRequest);
 
             return $staffRequest;
@@ -107,6 +109,10 @@ class AssetStaffRequestController extends Controller
 
     private function respond(Request $request, AssetStaffRequest $staffRequest, string $message)
     {
+        if ($code = $staffRequest->ticket?->ticket_code) {
+            $message .= " Ticket: {$code}.";
+        }
+
         return $request->expectsJson()
             ? response()->json(['message' => $message, 'request_id' => $staffRequest->id], 201)
             : back()->with('success', $message);

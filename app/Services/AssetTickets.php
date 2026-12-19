@@ -1,0 +1,144 @@
+<?php
+
+namespace App\Services;
+
+use App\Http\Controllers\Admin\AssetStaffRequestController;
+use App\Models\Asset;
+use App\Models\AssetChangeRequest;
+use App\Models\AssetStaffRequest;
+use App\Models\Branch;
+use App\Models\Ticket;
+use App\Models\User;
+use App\Support\AssetAccess;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Links an asset issue report or return request (asset_staff_requests) to the IT ticket that handles it.
+ * The ticket carries the work. Changing who holds the asset stays an asset change: confirming a return
+ * goes through Asset Approvals when IT staff do it.
+ */
+class AssetTickets
+{
+    private const ISSUES = ['damaged' => 'Damaged', 'needs_repair' => 'Needs repair', 'lost' => 'Lost', 'stolen' => 'Stolen', 'other' => 'Issue'];
+
+    /** Opens the ticket. Without a known branch no ticket can be numbered, so the request stays in Asset Approvals. */
+    public function open(AssetStaffRequest $row, Asset $asset, User $user): ?Ticket
+    {
+        $branchId = Branch::where('name', $asset->branch)->value('id') ?? $user->branch_id;
+        if (!$branchId) {
+            return null;
+        }
+
+        $label = "{$asset->asset_tag} — {$asset->name}";
+        $isReturn = $row->kind === 'return';
+        $ticket = app(TicketIntake::class)->submit($user, [
+            'branch_id' => $branchId,
+            'subject' => mb_substr(($isReturn ? 'Return' : self::ISSUES[$row->issue_type] ?? 'Issue').": {$label}", 0, 180),
+            'description' => $row->description ?: 'The employee wants to return this asset.',
+            'category' => $isReturn ? 'Other' : 'Hardware',
+            // IT leadership sets the real urgency, as with every ticket.
+            'priority' => TicketPrioritySettings::defaultKey(),
+            'employee_department' => $user->department?->name,
+            'affected_asset' => mb_substr($label, 0, 255),
+            'operational_impact' => $isReturn ? 'Asset return request from My Assets.' : 'Asset issue reported from My Assets.',
+        ]);
+        $row->update(['ticket_id' => $ticket->id]);
+
+        return $ticket;
+    }
+
+    /** The request follows its ticket, so My Assets shows the same status. Runs inside the ticket's transaction. */
+    public function sync(Ticket $ticket): void
+    {
+        $row = AssetStaffRequest::where('ticket_id', $ticket->id)->lockForUpdate()->first();
+        if (!$row) {
+            return;
+        }
+
+        $status = match ($ticket->status) {
+            'not_started' => 'open',
+            'resolved', 'closed' => 'resolved',
+            'rejected' => 'rejected',
+            default => 'in_progress',
+        };
+
+        if ($row->kind === 'return') {
+            // Confirming or declining closes a return. Without either, the ticket can only be resolved when the
+            // asset already left the employee another way (unassigned, transferred or archived).
+            if (!in_array($row->status, AssetStaffRequestController::ACTIVE_STATUSES, true)) {
+                return;
+            }
+            if ($status === 'resolved' && $row->stillHeld()) {
+                throw ValidationException::withMessages(['status' => 'Confirm or decline the asset return first. If you already confirmed it, wait for the approval in Asset Approvals.']);
+            }
+        }
+
+        $closed = in_array($status, ['resolved', 'rejected'], true);
+        $row->update([
+            'status' => $status,
+            'handled_by' => Auth::id() ?? $row->handled_by,
+            'resolution_note' => $status === 'resolved' ? ($ticket->sla_state['resolution_documentation']['resolution_details'] ?? null) : null,
+            'resolved_at' => $closed ? ($row->resolved_at ?? now()) : null,
+        ]);
+    }
+
+    /** Writes an asset event in the ticket's history and tells the employee who sent the request. */
+    public function record(AssetStaffRequest $row, string $type, string $message): void
+    {
+        if ($ticket = $row->ticket) {
+            app(TicketSla::class)->activity($ticket, Auth::user(), $type, $message);
+            app(TicketSla::class)->notify($ticket, $message);
+        }
+    }
+
+    /** Adds what the ticket window shows about the asset. Takes all tickets of a page, so permissions are checked once. */
+    public function attach(iterable $tickets, User $actor): void
+    {
+        $tickets = collect($tickets);
+        $rows = $tickets->pluck('assetRequest')->filter();
+        if ($rows->isNotEmpty()) {
+            $visible = AssetAccess::allows($actor, AssetAccess::VIEW_LIST) ? AssetAccess::visibleIds($actor, $rows->pluck('asset_id')) : [];
+            $waiting = AssetChangeRequest::where('action', 'admin.assets.confirm-return')->where('status', 'pending')
+                ->whereIn('target_id', $rows->pluck('id'))->pluck('target_id')->map(fn ($id) => (int) $id)->all();
+            $handedOff = AssetAccess::handedOffStaffRequestIds($actor);
+            $handlesAll = AssetStaffRequestController::handlesAll($actor);
+            $assigns = AssetAccess::allows($actor, AssetAccess::ASSIGN);
+            $direct = AssetAccess::canDirectly($actor, AssetAccess::ASSIGN);
+            $leader = TicketAccess::role($actor) === 'leader';
+        }
+
+        foreach ($tickets as $ticket) {
+            $row = $ticket->assetRequest;
+            $ticket->unsetRelation('assetRequest');
+            if (!$row) {
+                continue;
+            }
+
+            $asset = $row->asset;
+            $open = $row->kind === 'return' && in_array($row->status, AssetStaffRequestController::ACTIVE_STATUSES, true);
+            $held = $open && $row->stillHeld();
+            $isWaiting = $held && in_array($row->id, $waiting, true);
+            $handed = in_array($row->id, $handedOff, true);
+            $ticket->setAttribute('asset', [
+                'id' => $row->id,
+                'kind' => $row->kind,
+                'status' => $row->status,
+                'asset_id' => $row->asset_id,
+                'asset_tag' => $asset?->asset_tag,
+                'asset_name' => $asset?->name,
+                'condition' => $asset?->condition,
+                'branch' => $asset?->branch,
+                'holder' => $asset?->assigned_personnel,
+                'photo_url' => $row->photo_path ? Storage::disk('public')->url($row->photo_path) : null,
+                'can_open' => in_array((int) $row->asset_id, $visible, true),
+                'already_released' => $open && !$held,
+                'waiting_approval' => $isWaiting,
+                'can_confirm' => $held && !$isWaiting && $assigns && ($leader || (int) $ticket->assigned_to === (int) $actor->id),
+                'confirms_directly' => $direct || $handed,
+                'can_decline' => $open && ($handlesAll || $handed),
+            ]);
+        }
+    }
+}
