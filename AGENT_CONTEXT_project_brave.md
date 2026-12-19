@@ -6,11 +6,12 @@ Read this first if you are an AI agent picking up this work. Written 2026-11-25 
 
 ## 0a. If you pulled `project-brave-miel` (2026-12-19), read this first
 
-Where this differs from the older sections below, this section wins. It covers the code up to the offline photo handling.
+Where this differs from the older sections below, this section wins. It covers the code up to the `beta` merge and the asset ticket link.
 
 **Do this after pulling**
 
-1. Run `php artisan migrate`. Three migrations are new since `project-brave-merge`: the OneDrive columns on
+1. Run `php artisan migrate`. `beta` adds eight migrations (ticket FAQs, task and ticket scoring) and the ticket link adds
+   one. Also new since `project-brave-merge`: the OneDrive columns on
    `archived_assets`, the `held_archive_proofs` table, and Nico's rename of `personal` accountability to `individual` (it rewrites existing rows, so back
    up your database first). `project-brave-nico` already has the rename.
 2. Run `npm run build`, or keep `npm run dev` running.
@@ -56,6 +57,14 @@ Where this differs from the older sections below, this section wins. It covers t
 - **Newer changes are not silently undone.** Edit and Transfer send the `updated_at` they opened with, and an older one is
   refused (`AssetController::refuseIfChangedSinceOpened()`). Approving a request older than the asset needs
   `approve_anyway`, after the page shows both versions (`AssetChangeApprovalService::newerAssets()`). Bulk approval skips these.
+- **`beta` is merged in (up to `5c8d958`).** The old "View as role" preview is gone. The DEV account switcher stays.
+  `php artisan db:seed --class=TicketFaqSeeder` adds 50 starter FAQs; it is optional and has not been run for you.
+- **Asset issue and return requests open an IT ticket.** `AssetStaffRequest.ticket_id` links them.
+  - Create tickets through `TicketIntake`. Link, sync and alerts are in `AssetTickets`. Do not copy that logic.
+  - The ticket status drives the issue status (`Ticket::booted()`). A return ticket cannot be resolved while its return is
+    still waiting for a decision.
+  - An employee with no branch, on an asset with no branch, gets no ticket: the request stays in Asset Approvals.
+  - Tests that build their own small database and change a ticket's status also need an `asset_staff_requests` table.
 - **OneDrive reuses the server's own app sign-in** for about an hour (encrypted in the cache). No person signs in. After
   changing app permissions in Microsoft, run `php artisan cache:clear`.
 
