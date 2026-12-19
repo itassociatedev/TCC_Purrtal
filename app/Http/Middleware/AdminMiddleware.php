@@ -108,7 +108,10 @@ class AdminMiddleware
             'admin.assets.missing-details' => AssetAccess::allows($user, AssetAccess::EDIT),
             'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),
             'admin.assets.shared-team' => AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN),
-            'admin.assets.export-excel', 'admin.assets.log-export' => AssetAccess::allows($user, AssetAccess::EXPORT),
+            'admin.assets.export-excel', 'admin.assets.log-export',
+            'admin.assets.tasks.export', 'admin.assets.tasks.download' => AssetAccess::allows($user, AssetAccess::EXPORT),
+            // Each background task is only readable by the user who started it.
+            'admin.assets.tasks.show' => true,
             'admin.assets.template', 'admin.assets.log-template',
             'admin.assets.import-batches', 'admin.assets.import-batches.download' => $importOrReverse,
             'admin.assets.sticker', 'admin.assets.stickers', 'admin.assets.stickers.pdf' => AssetAccess::canPrintAssetStickers($user),

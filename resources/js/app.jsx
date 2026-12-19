@@ -4,6 +4,7 @@ import '../css/clinic-preferences.css';
 import '../css/clinic-dark.css';
 import './Utils/displayPreferences.mjs';
 import './bootstrap';
+import TaskProgress from './Components/Assets/TaskProgress';
 
 import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
@@ -55,7 +56,7 @@ createInertiaApp({
     setup({ el, App, props }) {
         const root = createRoot(el);
 
-        root.render(<App {...props} />);
+        root.render(<><App {...props} /><TaskProgress /></>);
     },
     progress: {
         color: '#4B5563',

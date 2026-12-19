@@ -17,6 +17,9 @@ use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use App\Support\AssetImportHeaderMatcher;
 use App\Support\AssetImportWorksheetSelector;
+use App\Support\AssetTask;
+use App\Jobs\RunAssetImport;
+use Illuminate\Http\UploadedFile;
 use App\Support\ImportedPersonnelMatcher;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -142,9 +145,6 @@ class AssetImportController extends Controller
             'file' => ['required', 'file', 'mimes:csv,txt,xlsx,xls', 'max:20480'],
             'fallback_branch' => ['nullable', 'string', 'max:255'],
         ]);
-        // A masterlist can hold over a thousand rows, more than the usual 30 seconds allows.
-        $timeLimit = (int) ini_get('max_execution_time');
-        if ($timeLimit > 0 && $timeLimit < 300) set_time_limit(300);
         $file = $request->file('file');
         $storedPath = $file->store('asset-imports', 'local');
         if (!is_string($storedPath)) {
@@ -152,205 +152,233 @@ class AssetImportController extends Controller
 
             return back()->withErrors(['file' => 'The workbook could not be saved. No assets were imported.']);
         }
+        $hash = hash_file('sha256', $file->getRealPath());
+        $task = (string) $request->input('background');
+        // An approval replays the saved request: that one must finish here, so its reviewer sees the result.
+        $background = preg_match('/^[a-z0-9]{10,40}$/', $task) && ! $request->attributes->has('asset_change_request') && AssetTask::workerRunning();
+        if ($background && AssetImportBatch::where(['file_hash' => $hash, 'status' => 'processing'])->where('created_at', '>', now()->subHour())->exists()) {
+            return back()->withErrors(['file' => 'This file is already being imported. Wait for it to finish.']);
+        }
         $batch = AssetImportBatch::create([
             'uploaded_by' => Auth::id(),
             'original_filename' => $file->getClientOriginalName(),
             'stored_path' => $storedPath,
-            'file_hash' => hash_file('sha256', $file->getRealPath()),
+            'file_hash' => $hash,
             'status' => 'processing',
         ]);
+        $fallbackBranch = trim((string) $request->input('fallback_branch')) ?: null;
+
+        if ($background) {
+            AssetTask::put(Auth::id(), $task, ['type' => 'import', 'state' => 'queued', 'label' => $file->getClientOriginalName()]);
+            RunAssetImport::dispatch(Auth::id(), $batch->id, $task, $fallbackBranch);
+
+            return back();
+        }
 
         try {
-            $sheets = Excel::toArray(null, $file);
-            $rows = [];
-            $headers = [];
-            $headerRowIndex = null;
-            $workbookBranch = null;
-            $sheetOrder = array_keys($sheets);
-            if (in_array(strtolower($file->getClientOriginalExtension()), ['xls', 'xlsx'], true)) {
-                $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($file->getRealPath());
-                $worksheetNames = $reader->listWorksheetNames($file->getRealPath());
-                $sheetOrder = AssetImportWorksheetSelector::preferredOrder($worksheetNames, count($sheets));
-            }
-
-            // Some masterfiles have title, summary, and grouped-header rows before
-            // the actual table. Find the sheet/row containing the asset columns.
-            foreach ($sheetOrder as $sheetIndex) {
-                $sheetRows = $sheets[$sheetIndex];
-                foreach (array_slice($sheetRows, 0, 60, true) as $index => $candidate) {
-                    $candidateHeaders = array_map([self::class, 'normalizeImportHeader'], $candidate);
-                    if (AssetImportHeaderMatcher::isMasterlist($candidateHeaders)) {
-                        $rows = $sheetRows;
-                        $headers = $candidateHeaders;
-                        $headerRowIndex = $index;
-                        break 2;
-                    }
-                }
-            }
-
-            if ($headerRowIndex === null) {
-                abort(422, 'No masterlist header was found. Include an Asset Name/Name column and asset details such as Branch, Area or Serial No. Tags are generated automatically when omitted.');
-            }
-
-            // Use the workbook-level branch as the fallback for rows that do not
-            // carry their own branch value (e.g. the Project Brave masterfile).
-            foreach (array_slice($rows, 0, $headerRowIndex) as $metadataRow) {
-                foreach ($metadataRow as $column => $value) {
-                    // The masterfile label is "Branch:" (with a colon) followed by the branch name in the next cell.
-                    if (rtrim(self::normalizeImportHeader($value), ' :') === 'branch') {
-                        $workbookBranch = trim((string) ($metadataRow[$column + 1] ?? '')) ?: null;
-                        break 2;
-                    }
-                }
-            }
-
-            $rows = array_slice($rows, $headerRowIndex + 1);
-            $created = 0; $updated = 0; $unmatchedPersonnelCount = 0;
-            $unreadDates = 0; $keptTeams = []; $waitingTags = [];
-            $branchCodes = self::branchCodeMap();
-
-            $fallbackBranch = trim((string) $request->input('fallback_branch')) ?: null;
-            $employees = User::query()->get(['id', 'name']);
-
-            $importCtx = AccountabilityContext::fromRequest($request, 'import');
-            $accountability = app(AssetAccountabilityService::class);
-            $tagsInReview = array_map('strtolower', AssetTagGenerator::waitingTags());
-            DB::transaction(function () use ($rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, $accountability, $tagsInReview, &$created, &$updated, &$unmatchedPersonnelCount, &$unreadDates, &$keptTeams, &$waitingTags) {
-                $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
-                // Remarks beside a "Verification Flag" column are the checker's notes about the list, not about the asset.
-                $importRemarks = in_array('remarks', $headers, true) && ! in_array('verification flag', $headers, true);
-                $assocRows = $this->matchMasterlistRows($assocRows, $workbookBranch ?: $fallbackBranch);
-                foreach ($this->expandImportRows($assocRows, $workbookBranch ?: $fallbackBranch) as $row) {
-                    $tag = trim((string) ($row['tag'] ?? $row['asset tag'] ?? $row['assettag'] ?? $row['asset_tag'] ?? ''));
-                    $name = trim((string) ($row['name'] ?? $row['asset name'] ?? $row['asst name'] ?? ''));
-                    if ($tag === '' && $name === '') continue;
-                    if ($tag === '') {
-                        // No tag in the workbook: use the next branch number (GH-00378) when the branch
-                        // is known; otherwise keep the old random placeholder so the row still imports.
-                        $tagBranchCode = AssetTagGenerator::codeForBranch(trim((string) ($row['branch'] ?? '')) ?: $workbookBranch ?: $fallbackBranch);
-                        $tag = $tagBranchCode
-                            ? app(AssetTagGenerator::class)->next($tagBranchCode)
-                            : 'AST-' . strtoupper(substr(hash('sha256', $name . microtime(true)), 0, 8));
-                    }
-
-                    $asset = Asset::whereRaw('LOWER(asset_tag) = ?', [strtolower($tag)])->first();
-                    $isNew = !$asset;
-                    if ($isNew && in_array(strtolower($tag), $tagsInReview, true)) {
-                        $waitingTags[] = $tag;
-                        continue;
-                    }
-                    $rowBranch = trim((string) ($row['branch'] ?? ''));
-                    // An asset keeps its tag when it moves to another branch, so the tag only decides for new assets.
-                    $branch = $isNew
-                        ? (self::branchFromAssetTag($tag, $branchCodes) ?? $rowBranch ?: $workbookBranch ?: $fallbackBranch)
-                        : self::importedBranch($asset, $rowBranch, $branchCodes);
-                    $person = '';
-                    foreach (['assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'] as $personnelKey) {
-                        $person = trim((string) ($row[$personnelKey] ?? ''));
-                        if ($person !== '') break;
-                    }
-                    $user = $person ? ImportedPersonnelMatcher::match($person, $employees) : null;
-                    $before = $asset?->getAttributes();
-                    $holders = $isNew ? null : $accountability->holders($asset);
-                    // A shared asset belongs to its team, so a list of names never takes it away. One matched
-                    // person who is not in the team does: that is a transfer.
-                    $severalNames = str_contains($person, ',');
-                    $inTeam = $user && ! $severalNames && in_array($user->id, $holders['ids'] ?? [], true);
-                    $staysShared = $holders && $holders['type'] === 'shared' && $holders['ids']
-                        && (! $user || $severalNames || $inTeam);
-                    $keepHolder = ! $isNew && ($person === ''
-                        ? (filled($asset->assigned_personnel) || $holders['ids'])
-                        : $staysShared);
-                    if ($person !== '' && ! $user && ! $keepHolder) $unmatchedPersonnelCount++;
-                    if ($person !== '' && $keepHolder && ! $inTeam
-                        && self::nameSet($person) !== self::nameSet($asset->accountableUsers->pluck('name')->implode(','))) {
-                        $keptTeams[] = $tag;
-                    }
-                    $importDate = function (array $cells) use ($row, &$unreadDates): ?string {
-                        foreach ($cells as $cell) {
-                            $value = trim((string) ($row[$cell] ?? ''));
-                            if ($value === '') continue;
-                            $date = self::parseImportDate($value);
-                            if ($date === null && preg_match('/\d/', $value)) $unreadDates++;
-
-                            return $date;
-                        }
-
-                        return null;
-                    };
-                    $asset ??= new Asset();
-                    $values = [
-                        'name' => $name ?: 'Unnamed Asset', 'asset_tag' => $tag,
-                        'serial_no' => $row['serial no.'] ?? $row['serial no'] ?? null,
-                        'model_no' => $row['model no.'] ?? $row['model no'] ?? null,
-                        'color' => $row['color'] ?? null, 'category' => $row['category'] ?? null,
-                        'classification' => $row['asset classification'] ?? $row['classification'] ?? $row['noncurrent/supplies'] ?? null, 'department' => $row['department'] ?? null,
-                        'branch' => $branch, 'area' => $row['area'] ?? null, 'supplier_name' => $row['supplier'] ?? null,
-                        'purchase_date' => $importDate(self::IMPORT_CELLS['purchase_date']),
-                        'warranty_expiration' => $importDate(self::IMPORT_CELLS['warranty_expiration']),
-                        'condition' => $row['condition'] ?? 'Good', 'asset_status' => $person ? 'Assigned' : ($row['status'] ?? 'New'),
-                        'qty' => max(1, (int) ($row['qty'] ?? $row['quantity'] ?? 1)),
-                        'unit_value' => (float) preg_replace('/[^0-9.\-]/', '', (string) ($row['unit value'] ?? $row['value'] ?? 0)),
-                    ];
-                    foreach (['sticker_code' => 'sticker code', 't_number' => 't-number'] as $column => $header) {
-                        $code = trim((string) ($row[$header] ?? ''));
-                        if ($code !== '') $values[$column] = $code;
-                    }
-                    $remarks = $importRemarks ? trim((string) ($row['remarks'] ?? '')) : '';
-                    if ($remarks !== '') $values['remarks'] = $remarks;
-                    // Already in Purrtal: a missing, empty or unreadable cell keeps what is there.
-                    if (! $isNew) {
-                        foreach (self::IMPORT_CELLS as $column => $cells) {
-                            $filled = array_filter($cells, fn ($cell) => trim((string) ($row[$cell] ?? '')) !== '');
-                            if (! $filled || $values[$column] === null) unset($values[$column]);
-                        }
-                    }
-                    if ($keepHolder) unset($values['asset_status']);
-                    $asset->fill($values);
-                    $asset->total_value = $asset->qty * $asset->unit_value;
-                    $movesTeam = $staysShared && $asset->isDirty(['branch', 'department']);
-                    $asset->save();
-                    if (! $keepHolder) {
-                        $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
-                    } elseif ($movesTeam) {
-                        try {
-                            $accountability->assignTeam($asset, $asset->user_id, $importCtx);
-                        } catch (ValidationException) {
-                            $keptTeams[] = $tag; // Nobody works there: the old team keeps it until IT decides.
-                        }
-                    }
-                    // Undoing the import needs the whole group, not only assets.user_id.
-                    if ($holders && $accountability->holders($asset) !== $holders) $before['__holders'] = $holders;
-                    $afterHash = hash('sha256', json_encode($asset->fresh()->getAttributes(), JSON_UNESCAPED_UNICODE));
-                    $batch->items()->create(['asset_id' => $asset->id, 'created_by_batch' => $isNew, 'before_values' => $before, 'after_hash' => $afterHash]);
-                    $isNew ? $created++ : $updated++;
-                }
-            });
-            $batch->update(['created_count' => $created, 'updated_count' => $updated, 'status' => 'completed']);
-            $message = "Import complete: {$created} created, {$updated} updated.";
-            if ($unmatchedPersonnelCount > 0) {
-                $message .= " Warning: {$unmatchedPersonnelCount} row(s) had personnel names that could not be matched uniquely; those names were kept as text without an employee assignment.";
-            }
-            if ($unreadDates > 0) {
-                $message .= " Warning: {$unreadDates} date(s) were not full dates (for example only a year), so they were not imported. Write the month, day and year.";
-            }
-            if ($keptTeams) {
-                $message .= ' Warning: '.count($keptTeams).' shared asset(s) kept their current team because the file names other people: '.self::shortList($keptTeams).'. Use the Accountability editor to change them.';
-            }
-            if ($waitingTags) {
-                $message .= ' Warning: '.count($waitingTags).' row(s) were skipped because their tag is waiting for photo approval: '.self::shortList($waitingTags).'.';
-            }
-
-            return back()->with('success', $message);
-        } catch (UniqueConstraintViolationException) {
-            $batch->update(['status' => 'failed']);
-
-            return back()->withErrors(['file' => 'Someone else added an asset with the same tag during this import, so nothing was imported. Import the file again.']);
+            return back()->with('success', $this->runImport($batch, $file, $fallbackBranch, AccountabilityContext::fromRequest($request, 'import')));
         } catch (\Throwable $e) {
             $batch->update(['status' => 'failed']);
-            Log::error('Asset workbook import failed', ['exception' => $e]);
-            return back()->withErrors(['file' => 'Import failed: ' . $e->getMessage()]);
+            if (! $e instanceof UniqueConstraintViolationException) Log::error('Asset workbook import failed', ['exception' => $e]);
+
+            return back()->withErrors(['file' => self::failureMessage($e)]);
         }
+    }
+
+    public static function failureMessage(?\Throwable $e): string
+    {
+        return $e instanceof UniqueConstraintViolationException
+            ? 'Someone else added an asset with the same tag during this import, so nothing was imported. Import the file again.'
+            : 'Import failed: '.($e?->getMessage() ?: 'the import stopped before it finished.');
+    }
+
+    /** Reads the workbook and saves its rows. Returns the summary shown to the user; throws when nothing was imported. */
+    public function runImport(AssetImportBatch $batch, UploadedFile $file, ?string $fallbackBranch, AccountabilityContext $importCtx, ?callable $progress = null): string
+    {
+        // A masterlist can hold over a thousand rows, more than the usual 30 seconds allows.
+        $timeLimit = (int) ini_get('max_execution_time');
+        if ($timeLimit > 0 && $timeLimit < 300) set_time_limit(300);
+        $sheets = Excel::toArray(null, $file);
+        $rows = [];
+        $headers = [];
+        $headerRowIndex = null;
+        $workbookBranch = null;
+        $sheetOrder = array_keys($sheets);
+        if (in_array(strtolower($file->getClientOriginalExtension()), ['xls', 'xlsx'], true)) {
+            $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($file->getRealPath());
+            $worksheetNames = $reader->listWorksheetNames($file->getRealPath());
+            $sheetOrder = AssetImportWorksheetSelector::preferredOrder($worksheetNames, count($sheets));
+        }
+
+        // Some masterfiles have title, summary, and grouped-header rows before
+        // the actual table. Find the sheet/row containing the asset columns.
+        foreach ($sheetOrder as $sheetIndex) {
+            $sheetRows = $sheets[$sheetIndex];
+            foreach (array_slice($sheetRows, 0, 60, true) as $index => $candidate) {
+                $candidateHeaders = array_map([self::class, 'normalizeImportHeader'], $candidate);
+                if (AssetImportHeaderMatcher::isMasterlist($candidateHeaders)) {
+                    $rows = $sheetRows;
+                    $headers = $candidateHeaders;
+                    $headerRowIndex = $index;
+                    break 2;
+                }
+            }
+        }
+
+        if ($headerRowIndex === null) {
+            abort(422, 'No masterlist header was found. Include an Asset Name/Name column and asset details such as Branch, Area or Serial No. Tags are generated automatically when omitted.');
+        }
+
+        // Use the workbook-level branch as the fallback for rows that do not
+        // carry their own branch value (e.g. the Project Brave masterfile).
+        foreach (array_slice($rows, 0, $headerRowIndex) as $metadataRow) {
+            foreach ($metadataRow as $column => $value) {
+                // The masterfile label is "Branch:" (with a colon) followed by the branch name in the next cell.
+                if (rtrim(self::normalizeImportHeader($value), ' :') === 'branch') {
+                    $workbookBranch = trim((string) ($metadataRow[$column + 1] ?? '')) ?: null;
+                    break 2;
+                }
+            }
+        }
+
+        $rows = array_slice($rows, $headerRowIndex + 1);
+        $created = 0; $updated = 0; $unmatchedPersonnelCount = 0;
+        $unreadDates = 0; $keptTeams = []; $waitingTags = [];
+        $branchCodes = self::branchCodeMap();
+
+        $employees = User::query()->get(['id', 'name']);
+
+        $accountability = app(AssetAccountabilityService::class);
+        $tagsInReview = array_map('strtolower', AssetTagGenerator::waitingTags());
+        DB::transaction(function () use ($progress, $rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, $accountability, $tagsInReview, &$created, &$updated, &$unmatchedPersonnelCount, &$unreadDates, &$keptTeams, &$waitingTags) {
+            $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
+            // Remarks beside a "Verification Flag" column are the checker's notes about the list, not about the asset.
+            $importRemarks = in_array('remarks', $headers, true) && ! in_array('verification flag', $headers, true);
+            $assocRows = $this->matchMasterlistRows($assocRows, $workbookBranch ?: $fallbackBranch);
+            $expanded = $this->expandImportRows($assocRows, $workbookBranch ?: $fallbackBranch);
+            foreach (array_values($expanded) as $position => $row) {
+                if ($progress && $position % 25 === 0) $progress($position, count($expanded));
+                $tag = trim((string) ($row['tag'] ?? $row['asset tag'] ?? $row['assettag'] ?? $row['asset_tag'] ?? ''));
+                $name = trim((string) ($row['name'] ?? $row['asset name'] ?? $row['asst name'] ?? ''));
+                if ($tag === '' && $name === '') continue;
+                if ($tag === '') {
+                    // No tag in the workbook: use the next branch number (GH-00378) when the branch
+                    // is known; otherwise keep the old random placeholder so the row still imports.
+                    $tagBranchCode = AssetTagGenerator::codeForBranch(trim((string) ($row['branch'] ?? '')) ?: $workbookBranch ?: $fallbackBranch);
+                    $tag = $tagBranchCode
+                        ? app(AssetTagGenerator::class)->next($tagBranchCode)
+                        : 'AST-' . strtoupper(substr(hash('sha256', $name . microtime(true)), 0, 8));
+                }
+
+                $asset = Asset::whereRaw('LOWER(asset_tag) = ?', [strtolower($tag)])->first();
+                $isNew = !$asset;
+                if ($isNew && in_array(strtolower($tag), $tagsInReview, true)) {
+                    $waitingTags[] = $tag;
+                    continue;
+                }
+                $rowBranch = trim((string) ($row['branch'] ?? ''));
+                // An asset keeps its tag when it moves to another branch, so the tag only decides for new assets.
+                $branch = $isNew
+                    ? (self::branchFromAssetTag($tag, $branchCodes) ?? $rowBranch ?: $workbookBranch ?: $fallbackBranch)
+                    : self::importedBranch($asset, $rowBranch, $branchCodes);
+                $person = '';
+                foreach (['assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'] as $personnelKey) {
+                    $person = trim((string) ($row[$personnelKey] ?? ''));
+                    if ($person !== '') break;
+                }
+                $user = $person ? ImportedPersonnelMatcher::match($person, $employees) : null;
+                $before = $asset?->getAttributes();
+                $holders = $isNew ? null : $accountability->holders($asset);
+                // A shared asset belongs to its team, so a list of names never takes it away. One matched
+                // person who is not in the team does: that is a transfer.
+                $severalNames = str_contains($person, ',');
+                $inTeam = $user && ! $severalNames && in_array($user->id, $holders['ids'] ?? [], true);
+                $staysShared = $holders && $holders['type'] === 'shared' && $holders['ids']
+                    && (! $user || $severalNames || $inTeam);
+                $keepHolder = ! $isNew && ($person === ''
+                    ? (filled($asset->assigned_personnel) || $holders['ids'])
+                    : $staysShared);
+                if ($person !== '' && ! $user && ! $keepHolder) $unmatchedPersonnelCount++;
+                if ($person !== '' && $keepHolder && ! $inTeam
+                    && self::nameSet($person) !== self::nameSet($asset->accountableUsers->pluck('name')->implode(','))) {
+                    $keptTeams[] = $tag;
+                }
+                $importDate = function (array $cells) use ($row, &$unreadDates): ?string {
+                    foreach ($cells as $cell) {
+                        $value = trim((string) ($row[$cell] ?? ''));
+                        if ($value === '') continue;
+                        $date = self::parseImportDate($value);
+                        if ($date === null && preg_match('/\d/', $value)) $unreadDates++;
+
+                        return $date;
+                    }
+
+                    return null;
+                };
+                $asset ??= new Asset();
+                $values = [
+                    'name' => $name ?: 'Unnamed Asset', 'asset_tag' => $tag,
+                    'serial_no' => $row['serial no.'] ?? $row['serial no'] ?? null,
+                    'model_no' => $row['model no.'] ?? $row['model no'] ?? null,
+                    'color' => $row['color'] ?? null, 'category' => $row['category'] ?? null,
+                    'classification' => $row['asset classification'] ?? $row['classification'] ?? $row['noncurrent/supplies'] ?? null, 'department' => $row['department'] ?? null,
+                    'branch' => $branch, 'area' => $row['area'] ?? null, 'supplier_name' => $row['supplier'] ?? null,
+                    'purchase_date' => $importDate(self::IMPORT_CELLS['purchase_date']),
+                    'warranty_expiration' => $importDate(self::IMPORT_CELLS['warranty_expiration']),
+                    'condition' => $row['condition'] ?? 'Good', 'asset_status' => $person ? 'Assigned' : ($row['status'] ?? 'New'),
+                    'qty' => max(1, (int) ($row['qty'] ?? $row['quantity'] ?? 1)),
+                    'unit_value' => (float) preg_replace('/[^0-9.\-]/', '', (string) ($row['unit value'] ?? $row['value'] ?? 0)),
+                ];
+                foreach (['sticker_code' => 'sticker code', 't_number' => 't-number'] as $column => $header) {
+                    $code = trim((string) ($row[$header] ?? ''));
+                    if ($code !== '') $values[$column] = $code;
+                }
+                $remarks = $importRemarks ? trim((string) ($row['remarks'] ?? '')) : '';
+                if ($remarks !== '') $values['remarks'] = $remarks;
+                // Already in Purrtal: a missing, empty or unreadable cell keeps what is there.
+                if (! $isNew) {
+                    foreach (self::IMPORT_CELLS as $column => $cells) {
+                        $filled = array_filter($cells, fn ($cell) => trim((string) ($row[$cell] ?? '')) !== '');
+                        if (! $filled || $values[$column] === null) unset($values[$column]);
+                    }
+                }
+                if ($keepHolder) unset($values['asset_status']);
+                $asset->fill($values);
+                $asset->total_value = $asset->qty * $asset->unit_value;
+                $movesTeam = $staysShared && $asset->isDirty(['branch', 'department']);
+                $asset->save();
+                if (! $keepHolder) {
+                    $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
+                } elseif ($movesTeam) {
+                    try {
+                        $accountability->assignTeam($asset, $asset->user_id, $importCtx);
+                    } catch (ValidationException) {
+                        $keptTeams[] = $tag; // Nobody works there: the old team keeps it until IT decides.
+                    }
+                }
+                // Undoing the import needs the whole group, not only assets.user_id.
+                if ($holders && $accountability->holders($asset) !== $holders) $before['__holders'] = $holders;
+                $afterHash = hash('sha256', json_encode($asset->fresh()->getAttributes(), JSON_UNESCAPED_UNICODE));
+                $batch->items()->create(['asset_id' => $asset->id, 'created_by_batch' => $isNew, 'before_values' => $before, 'after_hash' => $afterHash]);
+                $isNew ? $created++ : $updated++;
+            }
+        });
+        $batch->update(['created_count' => $created, 'updated_count' => $updated, 'status' => 'completed']);
+        $message = "Import complete: {$created} created, {$updated} updated.";
+        if ($unmatchedPersonnelCount > 0) {
+            $message .= " Warning: {$unmatchedPersonnelCount} row(s) had personnel names that could not be matched uniquely; those names were kept as text without an employee assignment.";
+        }
+        if ($unreadDates > 0) {
+            $message .= " Warning: {$unreadDates} date(s) were not full dates (for example only a year), so they were not imported. Write the month, day and year.";
+        }
+        if ($keptTeams) {
+            $message .= ' Warning: '.count($keptTeams).' shared asset(s) kept their current team because the file names other people: '.self::shortList($keptTeams).'. Use the Accountability editor to change them.';
+        }
+        if ($waitingTags) {
+            $message .= ' Warning: '.count($waitingTags).' row(s) were skipped because their tag is waiting for photo approval: '.self::shortList($waitingTags).'.';
+        }
+
+        return $message;
     }
 
     /**

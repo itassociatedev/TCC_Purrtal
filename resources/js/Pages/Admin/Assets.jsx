@@ -1,6 +1,9 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Head, useForm, router, usePage, Link } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
+import axios from 'axios';
+import { newTaskId, trackTask } from '@/Utils/assetTasks';
+import SortTh, { useSort } from '@/Components/SortTh';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -473,10 +476,22 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
     const pageSize = !isFiltering ? 10 : (searchVersion === 'old' || showAllMatches) ? Math.max(10, displayedAssets.length) : searchRows;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
+    const [sortedAssets, sorting] = useSort(displayedAssets, {
+        status: asset => asset?.asset_status || 'New',
+        personnel: asset => (asset?.accountable_users?.find(user => user.pivot?.is_team_leader) || asset?.accountable_users?.[0])?.name || asset?.user?.name || asset?.assigned_personnel,
+        branch: asset => getBranchValue(asset?.branch),
+        months: asset => -Date.parse(asset?.purchase_date),
+        photo: asset => (String(asset?.image_path || '').trim() ? 'With photo' : ''),
+        qty: asset => Number(asset?.qty || 1),
+        unit_value: asset => parseFloat(asset?.unit_value || 0),
+        total_value: asset => parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty) || 0),
+        accumulated: asset => getDepreciationData(asset).accumulated,
+        current: asset => getDepreciationData(asset).current,
+    }, () => setCurrentPage(1));
     const paginatedAssets = useMemo(() => {
         const start = (currentPage - 1) * pageSize;
-        return displayedAssets.slice(start, start + pageSize);
-    }, [displayedAssets, currentPage, pageSize]);
+        return sortedAssets.slice(start, start + pageSize);
+    }, [sortedAssets, currentPage, pageSize]);
     useEffect(() => {
         if (currentPage > totalPages) setCurrentPage(totalPages);
     }, [currentPage, totalPages]);
@@ -878,12 +893,16 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
             const formData = new FormData();
             formData.append('file', importFile);
             if (importFallbackBranch) formData.append('fallback_branch', importFallbackBranch);
+            const task = newTaskId();
+            formData.append('background', task);
 
             router.post(route('admin.assets.import-workbook'), formData, {
                 forceFormData: true, preserveScroll: true,
                 onSuccess: (page) => {
                     closeImportModal();
-                    setAlertDialog({ isOpen: true, title: 'Import Complete', message: page?.props?.flash?.success || 'Your assets have been successfully imported!', type: 'success' });
+                    // A message means the import was sent for approval; otherwise the progress box takes over.
+                    if (page?.props?.flash?.success) setAlertDialog({ isOpen: true, title: 'Import', message: page.props.flash.success, type: 'success' });
+                    else trackTask(task);
                 },
                 onError: (err) => { setImportError(err.file || "Import failed."); setIsUploading(false); },
                 onFinish: () => setIsUploading(false)
@@ -967,26 +986,16 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setIsExportOverviewOpen(true);
     };
 
-    // A normal form POST (not fetch), so the browser handles the file download itself, and a large selection
-    // never hits URL length limits.
-    const handleDownloadExcel = () => {
-        const form = document.createElement('form');
-        form.method = 'POST';
-        form.action = route('admin.assets.export-excel');
-        form.style.display = 'none';
-        const field = (name, value) => {
-            const input = document.createElement('input');
-            input.type = 'hidden';
-            input.name = name;
-            input.value = value;
-            form.appendChild(input);
-        };
-        field('_token', document.querySelector('meta[name="csrf-token"]')?.content || '');
-        field('ids', exportAssets.map(asset => asset.id).join(',')); // one field: PHP drops everything after 5,000 of them
-        document.body.appendChild(form);
-        form.submit();
-        setTimeout(() => form.remove(), 2000);
+    // The server builds the file in the background; the progress box offers the download when it is ready.
+    const handleDownloadExcel = async () => {
         setIsExportOverviewOpen(false);
+        const task = newTaskId();
+        try {
+            await axios.post(route('admin.assets.tasks.export'), { task, ids: exportAssets.map(asset => asset.id).join(',') });
+            trackTask(task);
+        } catch (error) {
+            setAlertDialog({ isOpen: true, title: 'Export Failed', message: error.response?.data?.message || 'The download could not be started. Try again.', type: 'error' });
+        }
     };
     const handleExport = () => {
         if (displayedAssets.length === 0) {
@@ -1261,30 +1270,30 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         {canSelectRows && (
                                             <th className="sticky left-0 z-10 bg-gray-100 px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-200"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={paginatedAssets.length > 0 && paginatedAssets.every(asset => selectedAssets.includes(asset.id))} onChange={(e) => e.target.checked ? handleSelectVisible() : paginatedAssets.forEach(asset => setSelectedAssets(prev => prev.filter(id => id !== asset.id)))} /></th>
                                         )}
-                                        <th className={`sticky z-10 bg-gray-100 ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4 border-r border-gray-200`}>Asset Name</th>
-                                        {visibleColumns.assetTag && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag</th>}
-                                        {visibleColumns.photo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Photo</th>}
-                                        {visibleColumns.serialNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Serial No.</th>}
-                                        {visibleColumns.modelNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Model No.</th>}
-                                        {visibleColumns.color && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Color</th>}
-                                        {visibleColumns.category && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Category</th>}
-                                        {visibleColumns.status && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Status</th>}
-                                        {visibleColumns.condition && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Condition</th>}
-                                        {visibleColumns.assignedPersonnel && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Assigned Personnel</th>}
-                                        {acknowledgmentEnabled && visibleColumns.acknowledgment && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</th>}
-                                        {visibleColumns.department && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</th>}
-                                        {visibleColumns.branch && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</th>}
-                                        {visibleColumns.area && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Area</th>}
-                                        {visibleColumns.supplier && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Supplier</th>}
-                                        {visibleColumns.purchasedDate && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Purchased</th>}
-                                        {visibleColumns.warrantyExp && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Warranty</th>}
-                                        {visibleColumns.depreciationMonths && <th className="px-4 py-4 text-center text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Depreciation (Months)</th>}
-                                        {visibleColumns.qty && <th className="px-4 py-4 text-center text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Qty</th>}
-                                        {visibleColumns.unitValue && <th className="px-4 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Unit Value</th>}
-                                        {visibleColumns.totalValue && <th className="px-4 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Total Value</th>}
+                                        <SortTh col="name" {...sorting} className={`sticky z-10 bg-gray-100 ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4 border-r border-gray-200`}>Asset Name</SortTh>
+                                        {visibleColumns.assetTag && <SortTh col="asset_tag" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag</SortTh>}
+                                        {visibleColumns.photo && <SortTh col="photo" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Photo</SortTh>}
+                                        {visibleColumns.serialNo && <SortTh col="serial_no" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Serial No.</SortTh>}
+                                        {visibleColumns.modelNo && <SortTh col="model_no" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Model No.</SortTh>}
+                                        {visibleColumns.color && <SortTh col="color" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Color</SortTh>}
+                                        {visibleColumns.category && <SortTh col="category" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Category</SortTh>}
+                                        {visibleColumns.status && <SortTh col="status" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Status</SortTh>}
+                                        {visibleColumns.condition && <SortTh col="condition" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Condition</SortTh>}
+                                        {visibleColumns.assignedPersonnel && <SortTh col="personnel" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Assigned Personnel</SortTh>}
+                                        {acknowledgmentEnabled && visibleColumns.acknowledgment && <SortTh col="acknowledgment_status" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</SortTh>}
+                                        {visibleColumns.department && <SortTh col="department" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</SortTh>}
+                                        {visibleColumns.branch && <SortTh col="branch" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</SortTh>}
+                                        {visibleColumns.area && <SortTh col="area" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Area</SortTh>}
+                                        {visibleColumns.supplier && <SortTh col="supplier_name" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Supplier</SortTh>}
+                                        {visibleColumns.purchasedDate && <SortTh col="purchase_date" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Purchased</SortTh>}
+                                        {visibleColumns.warrantyExp && <SortTh col="warranty_expiration" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Warranty</SortTh>}
+                                        {visibleColumns.depreciationMonths && <SortTh col="months" {...sorting} className="px-4 py-4 text-center text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Depreciation (Months)</SortTh>}
+                                        {visibleColumns.qty && <SortTh col="qty" {...sorting} className="px-4 py-4 text-center text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Qty</SortTh>}
+                                        {visibleColumns.unitValue && <SortTh col="unit_value" {...sorting} className="px-4 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Unit Value</SortTh>}
+                                        {visibleColumns.totalValue && <SortTh col="total_value" {...sorting} className="px-4 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Total Value</SortTh>}
                                         
-                                        {visibleColumns.depreciation && <th className="px-4 py-4 text-right text-xs font-black text-red-500 uppercase tracking-tighter whitespace-nowrap">Acc. Depreciation</th>}
-                                        {visibleColumns.currentValue && <th className="px-4 py-4 text-right text-xs font-black text-emerald-600 uppercase tracking-tighter whitespace-nowrap bg-emerald-50 pr-4">Current Book Value</th>}
+                                        {visibleColumns.depreciation && <SortTh col="accumulated" {...sorting} className="px-4 py-4 text-right text-xs font-black text-red-500 uppercase tracking-tighter whitespace-nowrap">Acc. Depreciation</SortTh>}
+                                        {visibleColumns.currentValue && <SortTh col="current" {...sorting} className="px-4 py-4 text-right text-xs font-black text-emerald-600 uppercase tracking-tighter whitespace-nowrap bg-emerald-50 pr-4">Current Book Value</SortTh>}
 
                                         {canManageAssets && (
                                             <th className="sticky right-0 z-10 px-6 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap bg-gray-100 border-l border-gray-200">Actions</th>

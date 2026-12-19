@@ -2,6 +2,7 @@ import { Head } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 import downloadSound from '@/Assets/sound_garage-cat-meow-7-fx-306186.mp3';
 import SidebarLayout from '@/Layouts/SidebarLayout';
+import SortTh, { useSort } from '@/Components/SortTh';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { getAssetLinks } from '@/Config/navigation';
 import PaginationControls from '@/Components/PaginationControls';
@@ -30,14 +31,16 @@ export default function AssetStickers({ auth, assets = [] }) {
         });
     }, [assets, search, branchFilter]);
 
+    const [sortedAssets, sorting] = useSort(filteredAssets, {}, () => setCurrentPage(1));
+
     // Match the Asset List: show ten rows normally, and keep filtered matches together.
     const isFiltering = search.trim().length > 0 || branchFilter !== '';
     const pageSize = isFiltering ? Math.max(10, filteredAssets.length) : 10;
     const totalPages = Math.max(1, Math.ceil(filteredAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
         const start = (currentPage - 1) * pageSize;
-        return filteredAssets.slice(start, start + pageSize);
-    }, [filteredAssets, currentPage, pageSize]);
+        return sortedAssets.slice(start, start + pageSize);
+    }, [sortedAssets, currentPage, pageSize]);
     const visibleIds = paginatedAssets.map(asset => asset.id);
     const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedAssets.includes(id));
     // The header checkbox covers only the rows on this page; Select All covers every match on all pages.
@@ -116,10 +119,10 @@ export default function AssetStickers({ auth, assets = [] }) {
                                         <th className="px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200">
                                             <input type="checkbox" aria-label="Select the rows on this page" title="Select the rows shown on this page" checked={allVisibleSelected} ref={el => { if (el) el.indeterminate = someVisibleSelected; }} onChange={toggleVisibleAssets} disabled={visibleIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" />
                                         </th>
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag / Number</th>
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</th>
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</th>
+                                        <SortTh col="name" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</SortTh>
+                                        <SortTh col="asset_tag" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag / Number</SortTh>
+                                        <SortTh col="branch" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</SortTh>
+                                        <SortTh col="department" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</SortTh>
                                     </tr>
                                 </thead>
                                 <tbody className="bg-white divide-y divide-gray-200">
