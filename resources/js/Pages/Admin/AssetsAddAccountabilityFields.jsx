@@ -28,7 +28,7 @@ export default function AssetsAddAccountabilityFields({
     leaderUserIds = [],
     branch = '',
     department = '',
-    accountabilityType = 'personal',
+    accountabilityType = 'individual',
     userId = '',
     userIds = [],
     teamLeaderId = '',
@@ -114,10 +114,10 @@ export default function AssetsAddAccountabilityFields({
                         <input
                             type="radio"
                             name="asset-accountability-type"
-                            checked={accountabilityType === 'personal'}
-                            onChange={() => handleTypeChange('personal')}
+                            checked={accountabilityType === 'individual'}
+                            onChange={() => handleTypeChange('individual')}
                         />
-                        Personal
+                        Individual
                     </label>
                     <label className="flex items-center gap-2">
                         <input
@@ -131,7 +131,7 @@ export default function AssetsAddAccountabilityFields({
                 </div>
             </div>
 
-            {accountabilityType === 'personal' ? (
+            {accountabilityType === 'individual' ? (
                 <div>
                     <label htmlFor="asset-personal-assignee" className="block text-xs font-bold text-gray-600">Assigned Employee</label>
                     <select

@@ -81,7 +81,7 @@ class AssetMasterlistImportTest extends TestCase
         $this->import([$this->row('A-1', 'T-1', 'Aircon'), $this->row('A-2', 'T-2', 'Stool')]);
         $holder = User::factory()->create();
         $asset = Asset::where('t_number', 'T-1')->firstOrFail();
-        app(AssetAccountabilityService::class)->assign($asset, 'personal', [$holder->id], $holder->id, new AccountabilityContext($this->admin, 'test'));
+        app(AssetAccountabilityService::class)->assign($asset, 'individual', [$holder->id], $holder->id, new AccountabilityContext($this->admin, 'test'));
         $asset->refresh()->update(['serial_no' => 'SN1', 'unit_value' => 500, 'purchase_date' => '2026-01-02']);
 
         $this->import([$this->row('A-1', 'T-1', 'Aircon (renamed)', [8 => 'Lobby']), $this->row('A-2', 'T-2', 'Stool')]);

@@ -26,7 +26,7 @@ class AssetMyAccountabilityTest extends TestCase
     private function give(User $user, string $tag): Asset
     {
         $asset = Asset::create(['name' => 'Item '.$tag, 'asset_tag' => $tag, 'condition' => 'Good']);
-        app(AssetAccountabilityService::class)->assign($asset, 'personal', [$user->id], $user->id, new AccountabilityContext(null, 'test'));
+        app(AssetAccountabilityService::class)->assign($asset, 'individual', [$user->id], $user->id, new AccountabilityContext(null, 'test'));
 
         return $asset;
     }
@@ -56,8 +56,8 @@ class AssetMyAccountabilityTest extends TestCase
             ->assertOk()
             ->assertInertia(function ($page) use ($laptop) {
                 $props = $page->toArray()['props'];
-                $this->assertSame(['personal' => 2, 'shared' => 1, 'pending' => 1, 'open_requests' => 1], $props['accountability']['summary']);
-                $personal = collect($props['accountability']['personal'])->keyBy('asset_tag');
+                $this->assertSame(['individual' => 2, 'shared' => 1, 'pending' => 1, 'open_requests' => 1], $props['accountability']['summary']);
+                $personal = collect($props['accountability']['individual'])->keyBy('asset_tag');
                 $this->assertTrue($personal['MKT-00001']['pending']);
                 $this->assertSame($laptop->id, $personal['MKT-00001']['id']);
                 $this->assertFalse($personal['MKT-00002']['pending']);
@@ -102,9 +102,9 @@ class AssetMyAccountabilityTest extends TestCase
             ->assertOk()
             ->assertInertia(function ($page) {
                 $props = $page->toArray()['props'];
-                $assets = collect([...$props['accountability']['personal'], ...$props['accountability']['shared']])->keyBy('asset_tag');
+                $assets = collect([...$props['accountability']['individual'], ...$props['accountability']['shared']])->keyBy('asset_tag');
                 $this->assertSame(['MKT-00001', 'MKT-00002', 'MKT-00003'], $assets->keys()->sort()->values()->all());
-                $this->assertCount(2, $props['accountability']['personal']);
+                $this->assertCount(2, $props['accountability']['individual']);
                 $this->assertCount(1, $props['accountability']['shared']);
 
                 $printer = $assets['MKT-00003']['my_accountability'];
@@ -147,12 +147,12 @@ class AssetMyAccountabilityTest extends TestCase
     {
         ['employee' => $employee, 'member' => $member, 'laptop' => $laptop] = $this->employeeWithAssets();
         $service = app(AssetAccountabilityService::class);
-        $service->assign($laptop, 'personal', [$member->id], $member->id, new AccountabilityContext(null, 'test'));
-        $service->assign($laptop, 'personal', [$employee->id], $employee->id, new AccountabilityContext(null, 'test'));
+        $service->assign($laptop, 'individual', [$member->id], $member->id, new AccountabilityContext(null, 'test'));
+        $service->assign($laptop, 'individual', [$employee->id], $employee->id, new AccountabilityContext(null, 'test'));
 
         $this->actingAs($employee)->get(route('profile.edit'))
             ->assertInertia(function ($page) {
-                $laptop = collect($page->toArray()['props']['accountability']['personal'])->firstWhere('asset_tag', 'MKT-00001')['my_accountability'];
+                $laptop = collect($page->toArray()['props']['accountability']['individual'])->firstWhere('asset_tag', 'MKT-00001')['my_accountability'];
                 $this->assertCount(2, $laptop['history']);
                 $this->assertSame('transferred', $laptop['history'][1]['release_reason']);
             });
@@ -175,7 +175,7 @@ class AssetMyAccountabilityTest extends TestCase
     {
         $this->actingAs(User::factory()->create())->get(route('profile.edit'))
             ->assertInertia(fn ($page) => $page
-                ->where('accountability.summary', ['personal' => 0, 'shared' => 0, 'pending' => 0, 'open_requests' => 0])
+                ->where('accountability.summary', ['individual' => 0, 'shared' => 0, 'pending' => 0, 'open_requests' => 0])
                 ->where('auth.user.has_assigned_assets', false)
                 ->etc());
     }

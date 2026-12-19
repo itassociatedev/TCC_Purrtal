@@ -33,7 +33,7 @@ class AssetStaffRequestTest extends TestCase
     private function personal(User $user, string $tag = 'MKT-00001'): Asset
     {
         $asset = Asset::create(['name' => 'Laptop '.$tag, 'asset_tag' => $tag, 'condition' => 'Good']);
-        app(AssetAccountabilityService::class)->assign($asset, 'personal', [$user->id], $user->id, new AccountabilityContext(null, 'test'));
+        app(AssetAccountabilityService::class)->assign($asset, 'individual', [$user->id], $user->id, new AccountabilityContext(null, 'test'));
 
         return $asset->fresh();
     }
@@ -257,7 +257,7 @@ class AssetStaffRequestTest extends TestCase
         $employee = User::factory()->create();
         $asset = $this->personal($employee);
         $request = $this->returnRequest($employee, $asset);
-        app(AssetAccountabilityService::class)->assign($asset, 'personal', [User::factory()->create()->id], null, new AccountabilityContext(null, 'test'));
+        app(AssetAccountabilityService::class)->assign($asset, 'individual', [User::factory()->create()->id], null, new AccountabilityContext(null, 'test'));
 
         $this->actingAs($this->itUser('IT Supervisor'))->post(route('admin.assets.confirm-return', $request), ['condition_on_return' => 'Good'])
             ->assertSessionHasErrors('request');

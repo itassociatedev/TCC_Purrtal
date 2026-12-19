@@ -60,7 +60,7 @@ const displayDetailValue = (field, value) => {
         return new Date(`${value}T00:00:00`).toLocaleDateString();
     }
     if (['accountability_type', 'type'].includes(field)) {
-        return String(value).toLowerCase() === 'shared' ? 'Shared' : 'Personal';
+        return String(value).toLowerCase() === 'shared' ? 'Shared' : 'Individual';
     }
     if (Array.isArray(value)) {
         return value.map(displayNestedValue).filter(Boolean).join(', ');
