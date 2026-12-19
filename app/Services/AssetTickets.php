@@ -4,12 +4,15 @@ namespace App\Services;
 
 use App\Http\Controllers\Admin\AssetStaffRequestController;
 use App\Models\Asset;
+use App\Models\AssetAssignment;
 use App\Models\AssetChangeRequest;
 use App\Models\AssetStaffRequest;
 use App\Models\Branch;
+use App\Models\SystemLog;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Support\AssetAccess;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -22,6 +25,59 @@ use Illuminate\Validation\ValidationException;
 class AssetTickets
 {
     private const ISSUES = ['damaged' => 'Damaged', 'needs_repair' => 'Needs repair', 'lost' => 'Lost', 'stolen' => 'Stolen', 'other' => 'Issue'];
+
+    /** The employee's own assets for "Report an asset" on the Create Ticket page. */
+    public function reportable(User $user): Collection
+    {
+        $reported = AssetStaffRequest::where('user_id', $user->id)->where('kind', 'issue')->whereIn('status', ['open', 'in_progress'])->pluck('asset_id')->all();
+
+        return Asset::whereIn('id', AssetAssignment::open()->where('user_id', $user->id)->select('asset_id'))->orderBy('asset_tag')->get(['id', 'name', 'asset_tag'])
+            ->map(fn (Asset $asset) => [...$asset->only(['id', 'name', 'asset_tag']), 'reported' => in_array($asset->id, $reported)]);
+    }
+
+    /** Saves and logs the employee's request. Call inside a transaction, together with its ticket. */
+    public function request(Asset $asset, AssetAssignment $assignment, User $user, string $kind, array $fields): AssetStaffRequest
+    {
+        // Lock the holder's row so two quick submissions can't both pass the duplicate check.
+        AssetAssignment::whereKey($assignment->id)->lockForUpdate()->first();
+
+        $duplicate = AssetStaffRequest::where('asset_id', $asset->id)
+            ->where('user_id', $user->id)
+            ->where('kind', $kind)
+            ->whereIn('status', ['open', 'in_progress'])
+            ->exists();
+        if ($duplicate) {
+            throw ValidationException::withMessages([
+                'request' => $kind === 'return'
+                    ? 'You already have an open return request for this asset.'
+                    : 'You already have an open issue report for this asset. IT will follow up on it.',
+            ]);
+        }
+
+        $row = AssetStaffRequest::create($fields + [
+            'asset_id' => $asset->id,
+            'assignment_id' => $assignment->id,
+            'user_id' => $user->id,
+            'kind' => $kind,
+            'status' => 'open',
+        ]);
+
+        try {
+            $what = $kind === 'return' ? 'requested a return' : 'reported an issue ('.str_replace('_', ' ', $row->issue_type).')';
+            SystemLog::create([
+                'user_id' => $user->id,
+                'action' => $kind === 'return' ? 'Request Asset Return' : 'Report Asset Issue',
+                'module' => AssetAccountabilityService::LOG_MODULE,
+                'description' => "{$asset->asset_tag}: {$user->name} {$what}. Request #{$row->id}.",
+                'ip_address' => request()->ip(),
+                'user_agent' => request()->userAgent(),
+            ]);
+        } catch (\Throwable) {
+            // Logging must not undo the request.
+        }
+
+        return $row;
+    }
 
     /** Opens the ticket. Without a known branch no ticket can be numbered, so the request stays in Asset Approvals. */
     public function open(AssetStaffRequest $row, Asset $asset, User $user): ?Ticket

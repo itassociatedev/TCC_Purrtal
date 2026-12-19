@@ -6,14 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\AssetStaffRequest;
-use App\Models\SystemLog;
-use App\Services\AssetAccountabilityService;
 use App\Services\AssetTickets;
 use App\Services\ImageOptimizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 /**
  * An employee reports an issue with, or asks to return, an asset they hold. Not queued for approval:
@@ -75,33 +72,12 @@ class AssetStaffRequestController extends Controller
     private function create(Request $request, Asset $asset, AssetAssignment $assignment, string $kind, array $fields): AssetStaffRequest
     {
         return DB::transaction(function () use ($request, $asset, $assignment, $kind, $fields) {
-            // Lock the holder's row so two quick submissions can't both pass the duplicate check.
-            AssetAssignment::whereKey($assignment->id)->lockForUpdate()->first();
-
-            $duplicate = AssetStaffRequest::where('asset_id', $asset->id)
-                ->where('user_id', $request->user()->id)
-                ->where('kind', $kind)
-                ->whereIn('status', ['open', 'in_progress'])
-                ->exists();
-            if ($duplicate) {
-                throw ValidationException::withMessages([
-                    'request' => $kind === 'return'
-                        ? 'You already have an open return request for this asset.'
-                        : 'You already have an open issue report for this asset. IT will follow up on it.',
-                ]);
+            $staffRequest = app(AssetTickets::class)->request($asset, $assignment, $request->user(), $kind, $fields);
+            if ($request->hasFile('photo')) {
+                $staffRequest->update(['photo_path' => ImageOptimizer::store($request->file('photo'), 'asset-staff-requests')]);
             }
 
-            $staffRequest = AssetStaffRequest::create($fields + [
-                'asset_id' => $asset->id,
-                'assignment_id' => $assignment->id,
-                'user_id' => $request->user()->id,
-                'kind' => $kind,
-                'photo_path' => $request->hasFile('photo') ? ImageOptimizer::store($request->file('photo'), 'asset-staff-requests') : null,
-                'status' => 'open',
-            ]);
-
             app(AssetTickets::class)->open($staffRequest, $asset, $request->user());
-            $this->log($request, $asset, $staffRequest);
 
             return $staffRequest;
         });
@@ -116,24 +92,5 @@ class AssetStaffRequestController extends Controller
         return $request->expectsJson()
             ? response()->json(['message' => $message, 'request_id' => $staffRequest->id], 201)
             : back()->with('success', $message);
-    }
-
-    private function log(Request $request, Asset $asset, AssetStaffRequest $staffRequest): void
-    {
-        try {
-            $what = $staffRequest->kind === 'return'
-                ? 'requested a return'
-                : 'reported an issue ('.str_replace('_', ' ', $staffRequest->issue_type).')';
-            SystemLog::create([
-                'user_id' => $request->user()->id,
-                'action' => $staffRequest->kind === 'return' ? 'Request Asset Return' : 'Report Asset Issue',
-                'module' => AssetAccountabilityService::LOG_MODULE,
-                'description' => "{$asset->asset_tag}: {$request->user()->name} {$what}. Request #{$staffRequest->id}.",
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-            ]);
-        } catch (\Throwable) {
-            // Logging must not undo the request.
-        }
     }
 }

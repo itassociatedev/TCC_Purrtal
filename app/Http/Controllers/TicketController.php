@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\{Branch, Ticket, TicketAssignmentHandover, TicketLocation, User};
+use App\Models\{AssetAssignment, Branch, Ticket, TicketAssignmentHandover, TicketLocation, User};
 use App\Notifications\TicketNotification;
 use App\Services\AssetTickets;
 use App\Services\TicketAccess;
@@ -384,6 +384,7 @@ class TicketController extends Controller
             'memberSummary' => $memberSummary,
             'employeeSummary' => $employeeSummary,
             'creationPage' => $request->routeIs('tickets.create'),
+            'myAssets' => $request->routeIs('tickets.create') ? app(AssetTickets::class)->reportable($actor) : [],
             'ticketRole' => $role, 'tickets' => $query->paginate($pageSize, ['*'], 'page', $perPage === 'all' ? 1 : null)->withQueryString()->through(function ($ticket) use ($sla, $role, $actor) {
                 $ticket->setAttribute('member_submission', $role === 'leader' && $ticket->isMemberSubmission());
                 $ticket->setAttribute('can_submit_feedback', TicketAccess::canLeaveFeedback($ticket,$actor));
@@ -561,6 +562,13 @@ class TicketController extends Controller
         $department = $actor->department?->name;
         if (!$department) throw \Illuminate\Validation\ValidationException::withMessages(['employee_department' => 'Your account has no assigned department. Contact your administrator.']);
         $request->merge(['employee_department' => $department]);
+        // "Report an asset" is a Hardware ticket linked to an asset the requester holds. The server names the asset.
+        $assignment = null;
+        if ($request->filled('asset_id')) {
+            $assignment = AssetAssignment::open()->with('asset')->where('user_id', $actor->id)->where('asset_id', $request->integer('asset_id'))->first();
+            if (!$assignment?->asset) throw \Illuminate\Validation\ValidationException::withMessages(['asset_id' => 'This asset is no longer assigned to you. Refresh the page and select another one.']);
+            $request->merge(['category' => 'Hardware', 'affected_asset' => mb_substr("{$assignment->asset->asset_tag} — {$assignment->asset->name}", 0, 255)]);
+        }
         $data = $request->validate([
             // A crafted request must obey the same branch scope as the dropdown.
             'branch_id' => ['nullable', 'required_without:ticket_location_id', 'prohibits:ticket_location_id', 'integer', Rule::in(TicketAccess::branches($actor)->pluck('id')->all())],
@@ -578,7 +586,12 @@ class TicketController extends Controller
             'supporting_links.*' => ['required', 'string', 'max:2048', 'url:http,https'],
         ]);
         // Preserve the account department name as a historical ticket snapshot.
-        $submittedTicket = app(\App\Services\TicketIntake::class)->submit($actor, $data, $preview);
+        $submittedTicket = DB::transaction(function () use ($actor, $data, $preview, $assignment) {
+            $report = $assignment ? app(AssetTickets::class)->request($assignment->asset, $assignment, $actor, 'issue', ['issue_type' => 'other', 'description' => $data['description']]) : null;
+            $ticket = app(\App\Services\TicketIntake::class)->submit($actor, $data, $preview);
+            $report?->update(['ticket_id' => $ticket->id]);
+            return $ticket;
+        });
         $response = redirect()->route('tickets.dashboard')
             ->with('success', $preview ? 'Test ticket submitted. Live notifications were not sent.' : 'Ticket submitted. The IT team has been notified.');
         // Flash only after the transaction commits, never for failed validation or IT submissions.

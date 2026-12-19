@@ -71,6 +71,29 @@ class AssetTicketLinkTest extends TestCase
         });
     }
 
+    public function test_report_an_asset_on_the_ticket_form_links_a_hardware_ticket_to_the_users_own_asset(): void
+    {
+        $other = Asset::create(['name' => 'Printer', 'asset_tag' => 'ALB-00002', 'branch' => 'Alabang', 'condition' => 'Good']);
+        $this->employee->update(['department_id' => Department::firstOrCreate(['name' => 'Marketing'])->id]);
+        $listed = fn (bool $reported) => $this->get(route('tickets.create'))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('myAssets', [['id' => $this->asset->id, 'name' => 'Laptop', 'asset_tag' => 'ALB-00001', 'reported' => $reported]]));
+        $send = fn (Asset $asset) => $this->post(route('tickets.store'), ['asset_id' => $asset->id, 'category' => 'asset', 'branch_id' => $this->employee->branch_id,
+            'subject' => 'Screen is black', 'description' => 'It will not turn on.', 'priority' => 'low', 'operational_impact' => 'Cannot work.']);
+
+        $this->actingAs($this->employee);
+        $listed(false);
+        $send($other)->assertSessionHasErrors('asset_id');
+        $send($this->asset)->assertSessionHasNoErrors();
+        $send($this->asset)->assertSessionHasErrors('request');
+        $listed(true);
+
+        $ticket = Ticket::sole();
+        $this->assertSame(['Screen is black', 'Hardware', 'ALB-00001 — Laptop'], [$ticket->subject, $ticket->category, $ticket->affected_asset]);
+        $row = AssetStaffRequest::sole();
+        $this->assertSame([$ticket->id, $this->asset->id, 'issue'], [$row->ticket_id, $row->asset_id, $row->kind]);
+        $this->work($ticket, $this->leader, 'assign')->assertSessionHasNoErrors();
+    }
+
     public function test_an_issue_report_opens_a_ticket_in_the_assets_branch_and_follows_it(): void
     {
         [$row, $ticket] = $this->report('issue');
