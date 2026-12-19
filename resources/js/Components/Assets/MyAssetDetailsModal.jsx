@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { ISSUE_TYPE_LABELS } from '@/Components/Assets/StaffAssetActionModal';
@@ -101,6 +102,7 @@ export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) 
                                             <li key={request.id} className="text-xs text-gray-700 flex flex-wrap items-center gap-2">
                                                 <span className={`px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest ${classes}`}>{label}</span>
                                                 <span>{request.kind === 'return' ? 'Return request' : `Issue · ${ISSUE_TYPE_LABELS[request.issue_type] || request.issue_type || 'Other'}`} · {formatDate(request.created_at)}</span>
+                                                {request.ticket && <Link href={route('tickets.all', { selected_ticket: request.ticket.id })} className="font-bold text-indigo-700 hover:underline">Ticket {request.ticket.ticket_code}</Link>}
                                                 {request.resolution_note && <span className="text-gray-500">— {request.resolution_note}</span>}
                                             </li>
                                         );

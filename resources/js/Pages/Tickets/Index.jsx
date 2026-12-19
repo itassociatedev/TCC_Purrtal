@@ -4,6 +4,7 @@ import { claimFlashEvent } from '@/Components/flashEvents.mjs';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
+import TicketAssetPanel from '@/Components/TicketAssetPanel';
 import TicketSubmissionAcknowledgement from '@/Components/TicketSubmissionAcknowledgement';
 import TicketFeedbackQueue, { TicketRatingDialog } from '@/Components/TicketFeedbackQueue';
 import TicketLeaderboard from '@/Components/TicketLeaderboard';
@@ -260,6 +261,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
             <div className="ticket-dialog-intake"><TicketSlaSummary ticket={ticket} /></div>
             <p className="ticket-description">{ticket.description}</p>
             <div className="ticket-dialog-intake"><TicketIntakeDetails ticket={ticket} /></div>
+            {ticket.asset && <TicketAssetPanel asset={ticket.asset} onDone={onClose} />}
             {/* Native validation otherwise stops submission before Inertia can
                 display errors. Surface its message beside the save controls too. */}
             {actions.length > 0 && <form onSubmit={submit} onInvalidCapture={e => form.setError('validation', e.target.validationMessage)}>

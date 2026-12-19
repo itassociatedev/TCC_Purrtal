@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 
 const REASON_LABELS = {
     transferred: 'Transferred',
@@ -34,9 +34,11 @@ const formatDate = (value) => {
         : date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 };
 
+const TICKET_STATUS = { not_started: 'Not started', in_progress: 'In progress', resolved: 'Resolved', closed: 'Closed', revision_requested: 'Pending revision', rejected: 'Denied' };
+
 /** "Accountability history" section of the admin asset view modal. Loads when the asset changes. */
 export default function AssetAccountabilityHistory({ assetId, canMarkPaper = false }) {
-    const [state, setState] = useState({ loading: true, error: null, rows: [] });
+    const [state, setState] = useState({ loading: true, error: null, rows: [], tickets: [] });
     const [reloadKey, setReloadKey] = useState(0);
     const [markingId, setMarkingId] = useState(null);
 
@@ -54,11 +56,11 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
     useEffect(() => {
         if (!assetId) return undefined;
         let cancelled = false;
-        setState({ loading: true, error: null, rows: [] });
+        setState({ loading: true, error: null, rows: [], tickets: [] });
         window.axios
             .get(route('admin.assets.accountability-history', assetId))
-            .then(({ data }) => { if (!cancelled) setState({ loading: false, error: null, rows: data.history || [] }); })
-            .catch(() => { if (!cancelled) setState({ loading: false, error: 'The accountability history could not be loaded.', rows: [] }); });
+            .then(({ data }) => { if (!cancelled) setState({ loading: false, error: null, rows: data.history || [], tickets: data.tickets || [] }); })
+            .catch(() => { if (!cancelled) setState({ loading: false, error: 'The accountability history could not be loaded.', rows: [], tickets: [] }); });
 
         return () => { cancelled = true; };
     }, [assetId, reloadKey]);
@@ -130,6 +132,25 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
                         );
                     })}
                 </ol>
+            )}
+
+            {state.tickets.length > 0 && (
+                <>
+                    <h4 className="mb-3 mt-5 text-[11px] font-black uppercase tracking-wider text-gray-400">Tickets about this asset</h4>
+                    <ul className="space-y-2">
+                        {state.tickets.map((ticket) => (
+                            <li key={ticket.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700">
+                                <span className="min-w-0 break-words">
+                                    {ticket.can_open
+                                        ? <Link href={route('tickets.all', { selected_ticket: ticket.id })} className="font-bold text-indigo-700 hover:underline">{ticket.code}</Link>
+                                        : <span className="font-bold">{ticket.code}</span>}
+                                    {' · '}{ticket.subject} · {formatDate(ticket.created_at)}
+                                </span>
+                                <span className="font-bold">{TICKET_STATUS[ticket.status] || ticket.status}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </>
             )}
         </section>
     );

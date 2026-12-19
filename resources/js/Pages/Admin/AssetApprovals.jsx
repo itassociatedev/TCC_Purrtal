@@ -490,6 +490,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
                                 {row.asset_condition ? ` · condition: ${row.asset_condition}` : ''}
                                 {row.asset_branch ? ` · ${row.asset_branch}` : ''}
                                 {!row.asset_exists ? ' · asset no longer exists' : ''}
+                                {row.ticket_code ? ` · Ticket ${row.ticket_code}` : ''}
                             </p>
                             {(row.handled_by || row.resolution_note) && (
                                 <p className="text-xs text-gray-500">
@@ -507,7 +508,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
 
                     {active && !action && (
                         <div className="flex flex-wrap gap-2">
-                            {row.status === 'open' && (
+                            {row.status === 'open' && !row.ticket_code && (
                                 <button type="button" disabled={busy} onClick={() => setStatus('in_progress')} className="rounded-md border border-sky-200 bg-white px-3 py-1.5 text-sm font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50">Mark in progress</button>
                             )}
                             {isReturn

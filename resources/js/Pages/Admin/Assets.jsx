@@ -759,6 +759,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setIsAssetPhotoExpanded(false);
         setIsViewModalOpen(true);
     };
+    // A ticket links to its asset with ?view_asset=<id>.
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        const asset = safeAssets.find(item => String(item?.id) === url.searchParams.get('view_asset'));
+        if (!asset) return;
+        url.searchParams.delete('view_asset');
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        openViewModal(asset);
+    }, []);
     const closeViewModal = () => {
         setIsViewModalOpen(false);
         setIsAssetPhotoExpanded(false);
