@@ -512,6 +512,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/stickers/pdf', [\App\Http\Controllers\Admin\AssetController::class, 'stickerPdf'])->name('.assets.stickers.pdf');
     Route::get('/asset-entry', [\App\Http\Controllers\Admin\AssetController::class, 'entry'])->name('.assets.entry');
     Route::match(['get', 'post'], '/assets/export-excel', [\App\Http\Controllers\Admin\AssetController::class, 'exportExcel'])->name('.assets.export-excel');
+    Route::get('/assets/shared-team', [\App\Http\Controllers\Admin\AssetController::class, 'sharedTeam'])->name('.assets.shared-team');
     Route::get('/assets/next-tag', [\App\Http\Controllers\Admin\AssetController::class, 'nextTag'])->name('.assets.next-tag');
     Route::post('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'store'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.store');
     Route::put('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'update'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.update');

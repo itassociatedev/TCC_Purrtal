@@ -8,6 +8,8 @@ use App\Models\SystemLog;
 use App\Models\User;
 use App\Notifications\AssetAssignedNotification;
 use App\Support\AccountabilityContext;
+use App\Support\AssetAccess;
+use App\Support\SharedTeam;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -24,7 +26,54 @@ class AssetAccountabilityService
     public const LOG_MODULE = 'Accountability Management Module';
 
     /**
-     * Replace the asset's current holders.
+     * Share the asset with its whole team (see SharedTeam). The people come from the asset's branch and department,
+     * never from the form; a leader who may not lead that team is replaced by the one who should.
+     */
+    public function assignTeam(Asset $asset, ?int $leaderId, AccountabilityContext $ctx): void
+    {
+        $members = SharedTeam::members($asset->branch, $asset->department);
+        if ($members->isEmpty()) {
+            throw ValidationException::withMessages(['user_ids' => "{$asset->asset_tag} cannot be shared: {$asset->department} has no active employees in this branch."]);
+        }
+
+        $this->assign($asset, 'shared', $members->pluck('id')->all(), SharedTeam::leaderId($members, $leaderId), $ctx);
+    }
+
+    /**
+     * Bring shared assets back in line after staff changed department, branch, position or status.
+     * Disabled people who still hold one stay on it until IT clears it.
+     *
+     * @param  array<int, ?string>|null  $departments  names of the departments that changed; null checks every shared asset
+     */
+    public function refreshTeams(?array $departments, AccountabilityContext $ctx): void
+    {
+        $keys = $departments === null ? null : array_map(fn ($name) => AssetAccess::canonicalDepartment((string) $name), $departments);
+        $teams = [];
+
+        foreach (Asset::active()->where('accountability_type', 'shared')->whereNotNull('department')->get() as $asset) {
+            $holders = array_keys($this->currentHolders($asset));
+            if ($holders === [] || ($keys !== null && !in_array(AssetAccess::canonicalDepartment($asset->department), $keys, true))) {
+                continue;
+            }
+
+            try {
+                $members = $teams[$asset->branch.'|'.$asset->department] ??= SharedTeam::members($asset->branch, $asset->department);
+            } catch (ValidationException) {
+                continue; // Old asset without a usable branch: nobody can tell which team it belongs to.
+            }
+
+            $disabled = User::whereIn('id', $holders)->where('status', 'Disabled')->pluck('id')->all();
+            if ($members->isNotEmpty()) {
+                $this->assign($asset, 'shared', [...$members->pluck('id')->all(), ...$disabled], SharedTeam::leaderId($members, $asset->user_id), $ctx);
+            } elseif ($disabled === []) {
+                $this->release($asset, 'removed_from_group', $ctx);
+            }
+        }
+    }
+
+    /**
+     * Replace the asset's current holders. Anything that shares an asset must call assignTeam() instead, so the
+     * whole-department rule applies; only restoring an archived asset sets a shared group directly.
      * Individual: 0 or 1 user. Shared: at least 1 user and a leader (added to the users if missing).
      *
      * @param  array<int|string>  $userIds
@@ -66,7 +115,8 @@ class AssetAccountabilityService
             $unchanged = $this->sameHolders($before, $after)
                 && $beforeType === $type
                 && $beforeUserId === $leaderId
-                && ($leaderId === null || $asset->assigned_personnel === $users[$leaderId]->name);
+                && ($leaderId === null || $asset->assigned_personnel === $users[$leaderId]->name)
+                && !AssetAssignment::open()->where('asset_id', $asset->id)->whereNotIn('user_id', $userIds)->exists();
             if ($unchanged) {
                 return;
             }
@@ -170,8 +220,9 @@ class AssetAccountabilityService
     /**
      * Bring the history rows in line with the new holder set.
      * Kept with the same type and leader flag: untouched (no re-acknowledgment).
-     * Kept but type or leader flag changed: updated in place.
-     * Removed: closed. Added: opened.
+     * Kept but the leader flag changed: updated in place.
+     * Kept but the type changed (individual to shared or back): closed and a new row opened, so both show in the history.
+     * Any other open row: closed, even if the holder list no longer mentions that person. Added: opened.
      *
      * @param  array<int, array{0: bool, 1: string}>  $before
      * @param  array<int, array{0: bool, 1: string}>  $after
@@ -180,21 +231,24 @@ class AssetAccountabilityService
     {
         $open = AssetAssignment::where('asset_id', $asset->id)->whereNull('released_at')->get()->keyBy('user_id');
 
-        $removed = array_diff_key($before, $after);
-        if ($removed) {
+        // Filter on user_id: Eloquent's Collection::only() matches model ids, not array keys.
+        $removed = $open->reject(fn ($row) => isset($after[(int) $row->user_id]))->values();
+        if ($removed->isNotEmpty()) {
             $someoneStays = array_intersect_key($before, $after) !== [];
             $reason = $after === [] ? 'unassigned' : ($type === 'shared' && $someoneStays ? 'removed_from_group' : 'transferred');
-            // Filter on user_id: Eloquent's Collection::only() matches model ids, not array keys.
-            $this->closeRows($open->filter(fn ($row) => isset($removed[(int) $row->user_id]))->values(), $reason, $ctx);
+            $this->closeRows($removed, $reason, $ctx);
         }
 
         foreach ($after as $userId => [$isLeader, $rowType]) {
             $row = $open->get($userId);
-            if ($row) {
-                if ($row->is_team_leader !== $isLeader || $row->accountability_type !== $rowType) {
-                    $row->update(['is_team_leader' => $isLeader, 'accountability_type' => $rowType]);
+            if ($row && $row->accountability_type === $rowType) {
+                if ($row->is_team_leader !== $isLeader) {
+                    $row->update(['is_team_leader' => $isLeader]);
                 }
                 continue;
+            }
+            if ($row) {
+                $this->closeRows(collect([$row]), 'type_changed', $ctx);
             }
 
             $created = AssetAssignment::create([
@@ -219,6 +273,9 @@ class AssetAccountabilityService
     {
         if ($ctx->actor && $ctx->actor->id === $user->id) {
             return; // Assigned it to themselves.
+        }
+        if ($ctx->source === 'staff_change') {
+            return; // Joining a department can add many shared assets at once; My Assets lists them.
         }
 
         try {

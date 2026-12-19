@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Asset;
+use App\Models\AssetAssignment;
 use App\Models\AssetApprovalHandoff;
 use App\Models\AssetPhotoSubmission;
 use App\Support\AssetAudit;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class AssetPhotoController extends Controller
@@ -198,9 +200,6 @@ class AssetPhotoController extends Controller
                     $teamLeaderId = $accountabilityType === 'shared'
                         ? (isset($accountability['team_leader_id']) ? (int) $accountability['team_leader_id'] : null)
                         : ($accountableIds[0] ?? null);
-                    if ($accountabilityType === 'shared' && (!$teamLeaderId || !in_array($teamLeaderId, $accountableIds, true))) {
-                        throw new \RuntimeException('The pending asset is missing a valid shared-accountability team leader.');
-                    }
 
                     // Holder columns are written by AssetAccountabilityService once the asset exists.
                     unset($assetData['_accountability'], $assetData['user_id'], $assetData['accountability_type']);
@@ -211,7 +210,10 @@ class AssetPhotoController extends Controller
                     $this->applyDerivedAssetFields($asset);
                     $asset->save();
 
-                    if ($accountableIds) {
+                    if ($accountabilityType === 'shared') {
+                        // The team as it is now; people may have moved while the photo waited.
+                        app(AssetAccountabilityService::class)->assignTeam($asset, $teamLeaderId, $this->photoAccountabilityContext($locked));
+                    } elseif ($accountableIds) {
                         app(AssetAccountabilityService::class)->assign(
                             $asset,
                             $accountabilityType,
@@ -228,6 +230,14 @@ class AssetPhotoController extends Controller
                     $oldImagePath = $asset->image_path;
                     if ($locked->submission_type === 'asset_update') {
                         $assetData = $locked->asset_data ?? [];
+                        // Submissions made before 2026-12-19 hold a copy of the whole asset (it has an id), not only what
+                        // changed. If the asset was handed over since, that copy must not bring the old holder back.
+                        if (isset($assetData['id']) && AssetAssignment::where('asset_id', $asset->id)
+                            ->where(fn ($query) => $query->where('assigned_at', '>=', $locked->created_at)->orWhere('released_at', '>=', $locked->created_at))
+                            ->exists()) {
+                            unset($assetData['user_id'], $assetData['assigned_personnel'], $assetData['asset_status'],
+                                $assetData['branch'], $assetData['department'], $assetData['area']);
+                        }
                         unset($assetData['image_path'], $assetData['photo_path'], $assetData['id'], $assetData['created_at'], $assetData['updated_at']);
                         // Same rule as AssetController::update(): only a different user_id changes the holder,
                         // and that is refused on shared assets. Imported free-text names stay as they are.
@@ -246,7 +256,11 @@ class AssetPhotoController extends Controller
                         }
                         $asset->fill($assetData);
                         $this->applyDerivedAssetFields($asset);
+                        $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
                         $asset->save();
+                        if ($movesTeam) {
+                            app(AssetAccountabilityService::class)->assignTeam($asset, $asset->user_id, $this->photoAccountabilityContext($locked));
+                        }
                         if ($changesHolder) {
                             app(AssetAccountabilityService::class)->assign(
                                 $asset,
@@ -281,6 +295,10 @@ class AssetPhotoController extends Controller
                 }
             }
             Log::warning('Asset photo approval failed.', ['submission_id' => $submission->id, 'exception' => $e->getMessage()]);
+
+            if ($e instanceof ValidationException) {
+                return $e->getMessage();
+            }
 
             return OneDriveAssetPhotoService::isTemporaryFailure($e)
                 ? self::ONEDRIVE_UNREACHABLE

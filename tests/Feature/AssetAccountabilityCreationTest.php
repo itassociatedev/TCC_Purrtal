@@ -464,15 +464,16 @@ class AssetAccountabilityCreationTest extends TestCase
         ]);
     }
 
-    public function test_shared_asset_creation_syncs_all_selected_employees_and_the_team_leader(): void
+    public function test_shared_asset_creation_syncs_the_whole_team_and_the_team_leader(): void
     {
         $admin = $this->adminUser();
-        $employee = User::factory()->create(['name' => 'Shared Employee']);
-        $leader = User::factory()->create(['name' => 'Shared Team Leader']);
+        $employee = User::factory()->create(['name' => 'Shared Employee', ...\Tests\Support\AssetTestPositions::team('Cashier', 'Makati', 'Cashier Assistant')]);
+        $leader = User::factory()->create(['name' => 'Shared Team Leader', ...\Tests\Support\AssetTestPositions::team('Cashier', 'Makati', 'Cashier Team Leader')]);
 
         $this->actingAs($admin)->post(route('admin.assets.store'), [
             'name' => 'Shared Asset',
             'branch' => 'Makati',
+            'department' => 'Cashier',
             'condition' => 'Good',
             'asset_status' => 'New',
             'accountability_type' => 'shared',
@@ -504,8 +505,8 @@ class AssetAccountabilityCreationTest extends TestCase
         config(['services.onedrive.enabled' => true]);
 
         $admin = $this->adminUser();
-        $employee = User::factory()->create(['name' => 'Pending Shared Employee']);
-        $leader = User::factory()->create(['name' => 'Pending Shared Leader']);
+        $employee = User::factory()->create(['name' => 'Pending Shared Employee', ...\Tests\Support\AssetTestPositions::team('Cashier', 'Makati', 'Cashier Assistant')]);
+        $leader = User::factory()->create(['name' => 'Pending Shared Leader', ...\Tests\Support\AssetTestPositions::team('Cashier', 'Makati', 'Cashier Team Leader')]);
         $it = Department::create(['name' => 'IT']);
         $reviewerRole = $this->positionNamed('IT Team Leader');
         $reviewer = User::factory()->create(['department_id' => $it->id, 'position_id' => $reviewerRole->id]);
@@ -513,6 +514,7 @@ class AssetAccountabilityCreationTest extends TestCase
         $this->actingAs($admin)->post(route('admin.assets.store'), [
             'name' => 'Photo Review Shared Asset',
             'branch' => 'Makati',
+            'department' => 'Cashier',
             'condition' => 'Good',
             'asset_status' => 'New',
             'accountability_type' => 'shared',

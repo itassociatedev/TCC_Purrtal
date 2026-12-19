@@ -209,8 +209,14 @@ class OneDriveAssetPhotoService
             }
         }
 
-        if (preg_match('/^(GH|MKT|ALB)(?:[-_\s]|\d|$)/i', trim($asset->asset_tag), $match)) {
-            return strtoupper($match[1]);
+        // Sub-locations (FPV Facility, Back Office) use the folder of their main branch.
+        if ($code = AssetTagGenerator::mainBranchCode($branch)) {
+            return $code;
+        }
+
+        if (preg_match('/^([a-z]+)(?:[-_\s]|\d|$)/i', trim($asset->asset_tag), $match)
+            && ($code = AssetTagGenerator::mainBranchCode($match[1]))) {
+            return $code;
         }
 
         throw new RuntimeException('The asset branch could not be matched to a configured OneDrive branch folder.');

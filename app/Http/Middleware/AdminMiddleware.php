@@ -106,6 +106,7 @@ class AdminMiddleware
             'admin.assets.index' => true,
             'admin.assets.entry' => AssetAccess::canOpenEntry($user),
             'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),
+            'admin.assets.shared-team' => AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN),
             'admin.assets.export-excel', 'admin.assets.log-export' => AssetAccess::allows($user, AssetAccess::EXPORT),
             'admin.assets.template', 'admin.assets.log-template',
             'admin.assets.import-batches', 'admin.assets.import-batches.download' => $importOrReverse,

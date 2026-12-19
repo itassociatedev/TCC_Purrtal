@@ -2,6 +2,7 @@
 
 namespace Tests\Support;
 
+use App\Models\Branch;
 use App\Models\Department;
 use App\Models\Position;
 
@@ -17,6 +18,18 @@ final class AssetTestPositions
         'IT Associate' => 'IT Associate',
         'IT Intern' => 'IT Intern',
     ];
+
+    /** User attributes that put someone in a real team, so shared assets of that branch and department include them. */
+    public static function team(string $department, string $branch, string $position): array
+    {
+        $departmentId = Department::firstOrCreate(['name' => $department])->id;
+
+        return [
+            'department_id' => $departmentId,
+            'branch_id' => Branch::firstOrCreate(['name' => $branch])->id,
+            'position_id' => Position::firstOrCreate(['name' => $position], ['department_id' => $departmentId])->id,
+        ];
+    }
 
     public static function idFor(string $role): ?int
     {

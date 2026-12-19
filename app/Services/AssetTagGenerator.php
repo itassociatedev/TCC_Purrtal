@@ -67,6 +67,15 @@ class AssetTagGenerator
         return null;
     }
 
+    /** Like codeForBranch(), but a sub-location gives its main branch: FPV Facility (MPF) gives MKT. */
+    public static function mainBranchCode(?string $branch): ?string
+    {
+        $code = self::codeForBranch($branch);
+        $parent = $code ? AssetBranchLocationService::parentBranchName($code) : null;
+
+        return $parent ? self::codeForBranch($parent) : $code;
+    }
+
     /** Highest tag number in use for a branch code (saved assets and new assets still waiting for photo approval). */
     public function highest(string $code): int
     {

@@ -144,6 +144,16 @@ class AssetBranchLocationService
         return null;
     }
 
+    /** Name of the main branch a sub-location code (MPF, MBO) belongs to, or null if the code is not a sub-location. */
+    public static function parentBranchName(string $code): ?string
+    {
+        if (self::hasLocationTable()) {
+            return AssetBranchLocation::with('parent:id,name')->whereRaw('LOWER(code) = ?', [mb_strtolower($code)])->first()?->parent?->name;
+        }
+
+        return collect(self::DEFAULT_LOCATIONS)->firstWhere('code', strtoupper($code))['parent'] ?? null;
+    }
+
     public static function tagCodeNames(): array
     {
         if (self::hasLocationTable()) {

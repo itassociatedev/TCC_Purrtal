@@ -32,6 +32,7 @@ use App\Models\AssetPhotoSubmission;
 use App\Services\AssetArchiver;
 use App\Services\OneDriveAssetPhotoService;
 use App\Support\AssetAccess;
+use App\Support\SharedTeam;
 use App\Support\AssetAudit;
 use App\Support\AssetImportHeaderMatcher;
 use App\Support\AssetImportWorksheetSelector;
@@ -414,14 +415,13 @@ class AssetController extends Controller
         $userIds = array_values(array_unique(array_map('intval', $validated['user_ids'] ?? [])));
         $leaderId = null;
         if ($type === 'shared') {
-            $leaderId = isset($validated['team_leader_id']) ? (int) $validated['team_leader_id'] : null;
-            if (!$userIds) {
-                throw ValidationException::withMessages(['user_ids' => 'Select at least one employee for shared accountability.']);
-            }
+            // The whole team, whatever the form sent. Checked here too, so a photo submission fails now and not at review.
+            $team = SharedTeam::members($validated['branch'] ?? null, $validated['department'] ?? null);
+            $userIds = $team->pluck('id')->all();
+            $leaderId = SharedTeam::leaderId($team, isset($validated['team_leader_id']) ? (int) $validated['team_leader_id'] : null);
             if (!$leaderId) {
-                throw ValidationException::withMessages(['team_leader_id' => 'Select a team leader for shared accountability.']);
+                throw ValidationException::withMessages(['user_ids' => 'This department has no active employees in this branch.']);
             }
-            if (!in_array($leaderId, $userIds, true)) $userIds[] = $leaderId;
         } else {
             $leaderId = isset($validated['user_id']) ? (int) $validated['user_id'] : ($userIds[0] ?? null);
             $userIds = $leaderId ? [$leaderId] : [];
@@ -514,19 +514,13 @@ class AssetController extends Controller
 
     private function syncCreatedAssetAccountability(Asset $asset, array $accountability): void
     {
-        $type = $accountability['type'] ?? 'individual';
-        $ids = array_values(array_unique(array_map('intval', $accountability['user_ids'] ?? [])));
-        $leaderId = isset($accountability['team_leader_id']) ? (int) $accountability['team_leader_id'] : null;
-        if ($type === 'individual') {
-            $ids = array_slice($ids, 0, 1);
-            $leaderId = $ids[0] ?? null;
+        $ctx = AccountabilityContext::fromRequest(request(), 'create');
+        if ($accountability['type'] === 'shared') {
+            app(AssetAccountabilityService::class)->assignTeam($asset, $accountability['team_leader_id'], $ctx);
+        } elseif ($userId = $accountability['user_ids'][0] ?? null) {
+            app(AssetAccountabilityService::class)->assign($asset, 'individual', [$userId], $userId, $ctx);
         }
-        if (!$ids) {
-            // No employee: the asset keeps the status from the form, so there is nothing to assign.
-            return;
-        }
-
-        app(AssetAccountabilityService::class)->assign($asset, $type, $ids, $leaderId, AccountabilityContext::fromRequest(request(), 'create'));
+        // Individual with no employee: the asset keeps the status from the form, so there is nothing to assign.
     }
 
 public function update(Request $request, Asset $asset)
@@ -574,6 +568,11 @@ public function update(Request $request, Asset $asset)
             return back()->withErrors(['user_id' => 'This asset has shared accountability. Use the Accountability editor to change holders.']);
         }
 
+        // Only unassigning puts a held asset in storage; a status on its own would leave it stored and still assigned.
+        if ($asset->user_id && !$changesHolder && $validated['asset_status'] === 'In Storage' && $asset->asset_status !== 'In Storage') {
+            return back()->withErrors(['asset_status' => 'Someone is still accountable for this asset. Unassign it first, and it moves to In Storage by itself.']);
+        }
+
         if ($request->hasFile('image')) {
             if (AssetPhotoSubmission::where('asset_id', $asset->id)->where('status', 'pending')->exists()) {
                 return back()->withErrors(['image' => 'This asset already has a photo or asset update waiting for IT review.']);
@@ -585,7 +584,8 @@ public function update(Request $request, Asset $asset)
                 $pendingAsset->deviation = round((strtotime($pendingAsset->warranty_expiration) - strtotime($pendingAsset->purchase_date)) / 86400) . ' Days';
             }
             $pendingAsset->total_value = ($pendingAsset->unit_value * $pendingAsset->qty);
-            $this->stageAssetPhoto($request, $asset->id, 'asset_update', $pendingAsset->getAttributes());
+            // Only what changed: approving must not put back values that others changed while the photo waited.
+            $this->stageAssetPhoto($request, $asset->id, 'asset_update', $pendingAsset->getDirty());
 
             return back()->with('success', 'Asset changes and photo were submitted for IT review. Current asset details remain unchanged until approval.');
         }
@@ -596,7 +596,7 @@ public function update(Request $request, Asset $asset)
         if ($asset->user_id || $changesHolder) {
             $except[] = 'assigned_personnel';
         }
-        $asset->fill($request->except($except));
+        $asset->fill(collect($validated)->except($except)->all());
 
         //泙 HANDLE IMAGE UPDATE
         if (!empty($asset->purchase_date) && !empty($asset->warranty_expiration)) {
@@ -607,19 +607,32 @@ public function update(Request $request, Asset $asset)
         }
 
         $asset->total_value = ($asset->unit_value * $asset->qty);
-        $asset->save();
+        $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
 
-        if ($changesHolder) {
-            app(AssetAccountabilityService::class)->assign(
-                $asset,
-                'individual',
-                $newHolderId ? [$newHolderId] : [],
-                $newHolderId,
-                AccountabilityContext::fromRequest($request, 'edit')
-            );
-        }
+        DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam) {
+            $asset->save();
+            $ctx = AccountabilityContext::fromRequest($request, 'edit');
+            if ($changesHolder) {
+                app(AssetAccountabilityService::class)->assign($asset, 'individual', $newHolderId ? [$newHolderId] : [], $newHolderId, $ctx);
+            } elseif ($movesTeam) {
+                app(AssetAccountabilityService::class)->assignTeam($asset, $asset->user_id, $ctx);
+            }
+        });
 
         return back()->with('success', 'Asset updated successfully.');
+    }
+
+    /** The people a shared asset in this branch and department belongs to, and who may lead them. */
+    public function sharedTeam(Request $request)
+    {
+        $user = $request->user();
+        abort_unless(AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN), 403);
+        $members = SharedTeam::members((string) $request->query('branch'), (string) $request->query('department'));
+
+        return response()->json([
+            'members' => $members->map(fn (User $member) => ['id' => $member->id, 'name' => $member->name, 'position' => $member->position?->name]),
+            'leader_ids' => SharedTeam::leaders($members)->pluck('id'),
+        ]);
     }
 
     /** Accountability history of one asset, newest first. Same visibility as the asset overview. */
@@ -886,10 +899,6 @@ public function update(Request $request, Asset $asset)
         $type = $data['accountability_type'] ?? 'individual';
         if ($type === 'individual') $ids = array_slice($ids, 0, 1);
         $leader = !empty($data['team_leader_id']) ? (int) $data['team_leader_id'] : ($type === 'individual' ? ($ids[0] ?? null) : null);
-        if ($type === 'shared' && (!$ids || !$leader)) {
-            return back()->withErrors(['team_leader_id' => 'Select at least one employee and a team leader for shared accountability.']);
-        }
-        if ($leader && !in_array($leader, $ids, true)) $ids[] = $leader;
 
         // The transfer form always sends branch and department, empty when the user picked none.
         // Empty means "keep the asset's current value", not "clear it".
@@ -905,7 +914,9 @@ public function update(Request $request, Asset $asset)
                 if ($location) {
                     $asset->update($location);
                 }
-                $service->assign($asset, $type, $ids, $leader, $ctx);
+                $type === 'shared'
+                    ? $service->assignTeam($asset, $leader, $ctx)
+                    : $service->assign($asset, $type, $ids, $leader, $ctx);
             }
         });
 
@@ -958,29 +969,19 @@ public function update(Request $request, Asset $asset)
             'area' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $ids = array_values(array_unique(array_map('intval', $data['user_ids'] ?? [])));
-        if ($data['type'] === 'individual') {
-            $ids = array_slice($ids, 0, 1);
-            $leader = $ids[0] ?? null;
-        } else {
-            if (count($ids) < 1) return back()->withErrors(['user_ids' => 'Select at least one employee for shared accountability.']);
-            $leader = !empty($data['team_leader_id']) ? (int) $data['team_leader_id'] : null;
-            if (!$leader) return back()->withErrors(['team_leader_id' => 'Select the team leader for shared accountability.']);
-            if (!in_array($leader, $ids, true)) $ids[] = $leader;
-        }
-        DB::transaction(function () use ($request, $asset, $data, $ids, $leader) {
+        DB::transaction(function () use ($request, $asset, $data) {
             $asset->update([
                 'branch' => $data['branch'] ?? $asset->branch,
                 'department' => $data['department'] ?? $asset->department,
                 'area' => $data['area'] ?? $asset->area,
             ]);
-            app(AssetAccountabilityService::class)->assign(
-                $asset,
-                $data['type'],
-                $ids,
-                $leader,
-                AccountabilityContext::fromRequest($request, 'editor')
-            );
+            $ctx = AccountabilityContext::fromRequest($request, 'editor');
+            if ($data['type'] === 'shared') {
+                app(AssetAccountabilityService::class)->assignTeam($asset, isset($data['team_leader_id']) ? (int) $data['team_leader_id'] : null, $ctx);
+            } else {
+                $id = isset($data['user_ids'][0]) ? (int) $data['user_ids'][0] : null;
+                app(AssetAccountabilityService::class)->assign($asset, 'individual', $id ? [$id] : [], $id, $ctx);
+            }
         });
 
         return back()->with('success', 'Asset accountability updated.');

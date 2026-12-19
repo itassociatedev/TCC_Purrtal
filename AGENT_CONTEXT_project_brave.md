@@ -32,6 +32,28 @@ Where this differs from the older sections below, this section wins. It covers t
   or position, Admins included. Giving a role that opens Access Control, or editing an account that has one, needs edit
   rights on Access Control. `UsersImport` also refuses to change the importer's own position. Keep these checks when
   resolving merge conflicts, and do not fix them again.
+- **Shared assets belong to a whole team, decided in one place** (`app/Support/SharedTeam.php`). The team is every active
+  employee of the asset's department in the asset's branch. Departments in `config/asset-accountability.php`
+  (`roving_departments`: IT and Audit) count in every branch. The server ignores any list of people the browser sends.
+  - Always share through `AssetAccountabilityService::assignTeam()`. Screens use `SharedTeamField.jsx`, which asks
+    `admin.assets.shared-team`. Do not write the rule again in PHP or JS.
+  - The person shown: Team Leader or Chief Vet, then supervisor, then other managers. With none of these, the team
+    member who comes first in the Organizational Directory.
+  - When staff are added, moved, imported or enabled again, `EmployeeController` updates the shared assets
+    (`refreshTeams()`). A disabled holder stays until IT clears the asset. A team with nobody left puts it In Storage.
+- **Waiting photo edits store only the changed fields.** Approving an old one no longer brings back an old holder.
+- **React reads `accountable_users`**, not `accountableUsers`: Laravel sends relations in snake_case.
+
+**To do later (nobody has started): split `AssetController.php`**
+
+It is about 1,950 lines and does many jobs. Move code by job, one job per commit, without changing behavior:
+
+1. Archive and restore: `archive`, `bulkArchive`, `restore`, `archived*`, `restoreArchivedAssetRelationships`
+2. Import: `importSpreadsheet`, `import`, `matchMasterlistRows`, `expandImportRows` and the import helpers
+3. Export, PDF and stickers: `exportExcel`, `export`, `pdf`, `sticker*`, templates and their logs
+
+Keep the route names the same: `AdminMiddleware` and `QueueAssetChangesForApproval` decide access from them. Run the
+asset tests after each step. `resources/js/Pages/Admin/Assets.jsx` (about 2,100 lines) can be split the same way.
 
 **Running tests: six of them use the real OneDrive on purpose**
 
