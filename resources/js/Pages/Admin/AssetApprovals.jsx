@@ -293,6 +293,31 @@ function Chevron({ open }) {
     );
 }
 
+/** The asset was saved after this request was sent: compare before choosing. */
+function NewerChangesNotice({ assets, busy, canApprove, onApprove }) {
+    return (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            <p className="font-semibold">This asset was changed after the request was sent. Approving replaces the current details below.</p>
+            {assets.map(asset => (
+                <div key={asset.id} className="mt-3 overflow-x-auto">
+                    <p className="text-xs">{asset.asset_tag} · last changed {formatDate(asset.changed_at)}</p>
+                    {asset.changes.length > 0 ? (
+                        <table className="mt-1 w-full text-left text-sm">
+                            <thead><tr className="text-xs"><th className="py-1 pr-4 font-semibold">Detail</th><th className="py-1 pr-4 font-semibold">Now</th><th className="py-1 font-semibold">If you approve</th></tr></thead>
+                            <tbody>
+                                {asset.changes.map(row => (
+                                    <tr key={row.label} className="border-t border-amber-200"><td className="py-1 pr-4">{row.label}</td><td className="py-1 pr-4">{row.now || 'Empty'}</td><td className="py-1 font-semibold">{row.then || 'Empty'}</td></tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    ) : <p className="mt-1 text-xs">Open the asset to check its current details first.</p>}
+                </div>
+            ))}
+            {canApprove && <button type="button" disabled={busy} onClick={onApprove} className="mt-3 rounded-md border border-amber-600 bg-white px-3 py-1.5 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50">Approve anyway</button>}
+        </div>
+    );
+}
+
 /** One request = one quiet row. Everything else (details, files, hand-off, reject reason) opens on demand. */
 function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, holder, associates, selected, onToggle }) {
     const [open, setOpen] = useState(false);
@@ -300,6 +325,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
     const [note, setNote] = useState('');
     const [busy, setBusy] = useState(false);
     const pending = change.status === 'pending';
+    const newerAssets = change.newer_assets || [];
     const [typeLabel, typeStyle] = requestTypes[change.action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
     const send = (decision, body) => router.post(route(`admin.assets.approvals.${decision}`, change.id), body, {
         preserveScroll: true,
@@ -321,6 +347,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                 <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold text-gray-900" title={change.summary}>{requestTarget(change.summary)}</span>
                     {change.failure_message && <span className="block truncate text-xs font-medium text-red-600">Could not be applied</span>}
+                    {newerAssets.length > 0 && <span className="block truncate text-xs font-medium text-amber-700">Asset changed since this request</span>}
                 </span>
                 <span className="truncate text-sm text-gray-600" title={change.requester?.name}>{change.requester?.name || 'Former user'}</span>
                 <span className="text-sm text-gray-500" title={formatDate(change.created_at)}>{timeAgo(change.created_at)}</span>
@@ -328,7 +355,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                     {pending && canApprove ? (
                         <>
                             <button type="button" disabled={busy} onClick={() => { setOpen(true); setRejecting(true); }} className="rounded-md border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Reject</button>
-                            <button type="button" disabled={busy} onClick={() => send('approve', { note: '' })} className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">Approve</button>
+                            <button type="button" disabled={busy} onClick={() => newerAssets.length > 0 ? setOpen(true) : send('approve', { note: '' })} className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{newerAssets.length > 0 ? 'Compare' : 'Approve'}</button>
                         </>
                     ) : (
                         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset ${statusPill(change.status)}`}>{change.status}</span>
@@ -339,6 +366,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
             {open && (
                 <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 pl-[3.75rem]">
                     <p className="text-sm text-gray-700">{change.summary}</p>
+                    {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}
                     {!pending && (
                         <p className="text-xs text-gray-500">
                             {change.status === 'approved' ? 'Approved' : 'Rejected'} by {change.reviewer?.name || 'Former user'}{change.approved_for?.name ? ` for ${change.approved_for.name}` : ''} · {formatDate(change.reviewed_at)}

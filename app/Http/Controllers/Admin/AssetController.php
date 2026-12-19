@@ -348,7 +348,20 @@ class AssetController extends Controller
         // Individual with no employee: the asset keeps the status from the form, so there is nothing to assign.
     }
 
-public function update(Request $request, Asset $asset)
+    /** The forms send the time of the version they opened. If someone saved the asset since, saving would undo their change. */
+    private function refuseIfChangedSinceOpened(Request $request, Asset $asset): void
+    {
+        $request->validate(['updated_at' => ['nullable', 'date']]);
+        if ($this->isApprovalReplay($request) || !$request->filled('updated_at')) {
+            return;
+        }
+
+        if (Asset::whereKey($asset->id)->lockForUpdate()->first()?->updated_at?->gt($request->date('updated_at'))) {
+            throw ValidationException::withMessages(['asset' => 'Someone else saved this asset after you opened it, so nothing was saved. Close this window and open it again to see the new details.']);
+        }
+    }
+
+    public function update(Request $request, Asset $asset)
     {
         $user = $request->user();
         $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::EDIT) && AssetAccess::canSeeAsset($user, $asset));
@@ -403,6 +416,7 @@ public function update(Request $request, Asset $asset)
                 return back()->withErrors(['image' => 'This asset already has a photo or asset update waiting for IT review.']);
             }
 
+            $this->refuseIfChangedSinceOpened($request, $asset);
             $pendingAsset = clone $asset;
             $pendingAsset->fill(collect($validated)->except('image')->all());
             if (!empty($pendingAsset->purchase_date) && !empty($pendingAsset->warranty_expiration)) {
@@ -435,6 +449,7 @@ public function update(Request $request, Asset $asset)
         $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
 
         DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam) {
+            $this->refuseIfChangedSinceOpened($request, $asset);
             $asset->save();
             $ctx = AccountabilityContext::fromRequest($request, 'edit');
             if ($changesHolder) {
@@ -586,6 +601,7 @@ public function update(Request $request, Asset $asset)
         ]);
 
         DB::transaction(function () use ($request, $asset, $data) {
+            $this->refuseIfChangedSinceOpened($request, $asset);
             $asset->update([
                 'branch' => $data['branch'] ?? $asset->branch,
                 'department' => $data['department'] ?? $asset->department,

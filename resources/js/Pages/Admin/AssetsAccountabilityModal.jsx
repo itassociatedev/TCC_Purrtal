@@ -73,7 +73,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
         event.preventDefault();
         setIsSubmitting(true);
         // transform() returns nothing, so post() cannot be chained onto it.
-        form.transform(data => ({ ...data, branch, department, area }));
+        form.transform(data => ({ ...data, branch, department, area, updated_at: asset.updated_at }));
         form.post(route('admin.assets.accountability', asset.id), {
             preserveScroll: true,
             onSuccess: () => {
@@ -92,7 +92,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
     };
     const unassign = () => {
         setIsSubmitting(true);
-        router.post(route('admin.assets.accountability', asset.id), { type: 'individual', user_ids: [], team_leader_id: null, branch, department, area }, {
+        router.post(route('admin.assets.accountability', asset.id), { type: 'individual', user_ids: [], team_leader_id: null, branch, department, area, updated_at: asset.updated_at }, {
             preserveScroll: true,
             onSuccess: () => { setIsSubmitting(false); onSubmit?.(); onClose(); },
             onError: () => setIsSubmitting(false),

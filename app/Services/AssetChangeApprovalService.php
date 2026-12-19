@@ -13,6 +13,8 @@ use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -81,6 +83,28 @@ class AssetChangeApprovalService
         }
 
         return $change;
+    }
+
+    /** Assets this request would overwrite, where the request holds values from before it is approved. */
+    public static function assetIds(AssetChangeRequest $change): array
+    {
+        return match ($change->action) {
+            'admin.assets.update', 'admin.assets.accountability', 'admin.assets.archive' => array_filter([(int) $change->target_id]),
+            'admin.assets.bulk-transfer', 'admin.assets.bulk-archive', 'admin.assets.unassign' => array_map('intval', (array) ($change->payload['ids'] ?? [])),
+            default => [],
+        };
+    }
+
+    /** Assets saved by someone else after this request's form was opened (or, without that time, after it was sent). */
+    public static function newerAssets(AssetChangeRequest $change, Collection $assets): Collection
+    {
+        $since = $change->created_at;
+        $opened = rescue(fn () => Carbon::parse($change->payload['updated_at'] ?? $since), $since, false);
+        if ($opened->lt($since)) {
+            $since = $opened;
+        }
+
+        return $assets->filter(fn (Asset $asset) => $asset->updated_at?->gt($since))->values();
     }
 
     public function apply(AssetChangeRequest $change, User $reviewer): void

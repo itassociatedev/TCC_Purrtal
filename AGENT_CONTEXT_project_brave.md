@@ -53,6 +53,9 @@ Where this differs from the older sections below, this section wins. It covers t
     `AssetController`, put the change in its new file instead.
 - **A return request belongs to one assignment.** If the asset left and came back, the old request is refused.
 - **Accountability PDFs print the employee's main branch** (`users.branch_id`), then the first branch in their list.
+- **Newer changes are not silently undone.** Edit and Transfer send the `updated_at` they opened with, and an older one is
+  refused (`AssetController::refuseIfChangedSinceOpened()`). Approving a request older than the asset needs
+  `approve_anyway`, after the page shows both versions (`AssetChangeApprovalService::newerAssets()`). Bulk approval skips these.
 - **OneDrive reuses the server's own app sign-in** for about an hour (encrypted in the cache). No person signs in. After
   changing app permissions in Microsoft, run `php artisan cache:clear`.
 
