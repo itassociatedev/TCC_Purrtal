@@ -3,6 +3,7 @@ import axios from 'axios';
 import { router } from '@inertiajs/react';
 import { forgetTask, trackedTasks } from '@/Utils/assetTasks';
 
+const titles = { import: 'Importing', approval: 'Approving', export: 'Downloading' };
 const finished = task => task.state === 'done' || task.state === 'failed';
 
 /** Lower-right box for background imports and downloads. It lives outside the page, so it stays while the user moves around. */
@@ -29,6 +30,8 @@ export default function TaskProgress() {
                     const { data } = await axios.get(route('admin.assets.tasks.show', id));
                     if (stopped) return;
                     setTasks(old => ({ ...old, [id]: { ...data, since: old[id]?.since || Date.now() } }));
+                    // The list behind the box still says "Approving".
+                    if (data.type === 'approval' && finished(data) && route().current('admin.assets.approvals.index')) router.reload();
                 } catch (error) {
                     // Gone or not ours (expired, or the request went to approval instead): drop it. Anything else: retry.
                     if ([403, 404].includes(error.response?.status)) forgetTask(id);
@@ -45,7 +48,7 @@ export default function TaskProgress() {
     const busy = shown.filter(id => !finished(tasks[id])).length;
 
     return (
-        <section aria-label="Imports and downloads" className="fixed bottom-4 right-4 z-[60] w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-800 shadow-xl">
+        <section aria-label="Imports and downloads" className="pointer-events-auto overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-800 shadow-xl">
             <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center justify-between bg-gray-100 px-4 py-2 text-left font-bold">
                 <span>{busy ? `${busy} in progress` : 'Finished'}</span>
                 <span aria-hidden="true">{open ? '▾' : '▴'}</span>
@@ -58,7 +61,7 @@ export default function TaskProgress() {
                     return (
                         <li key={id} className="space-y-1 px-4 py-3">
                             <div className="flex items-start justify-between gap-2">
-                                <p className="min-w-0 truncate font-semibold" title={task.label}>{task.type === 'import' ? 'Importing' : 'Downloading'}: {task.label}</p>
+                                <p className="min-w-0 truncate font-semibold" title={task.label}>{finished(task) ? '' : `${titles[task.type]}: `}{task.label}</p>
                                 {(finished(task) || stuck) && <button type="button" aria-label={`Dismiss ${task.label}`} onClick={() => forgetTask(id)} className="text-gray-400 hover:text-gray-700">✕</button>}
                             </div>
                             {!finished(task) && <>
@@ -66,7 +69,7 @@ export default function TaskProgress() {
                                     <div className={`h-full bg-indigo-600 ${percent === null ? 'w-full animate-pulse' : ''}`} style={percent === null ? undefined : { width: `${percent}%` }} />
                                 </div>
                                 <p className="text-xs text-gray-500">
-                                    {stuck ? 'Still waiting. The background worker may not be running.' : task.state === 'queued' ? 'Waiting to start…' : percent === null ? (task.type === 'import' ? 'Reading the file…' : 'Preparing the file…') : `${task.done.toLocaleString()} of ${task.total.toLocaleString()} assets (${percent}%)`}
+                                    {stuck ? 'Still waiting. The background worker may not be running.' : task.state === 'queued' ? 'Waiting to start…' : percent === null ? (task.type === 'export' ? 'Preparing the file…' : 'Reading the file…') : `${task.done.toLocaleString()} of ${task.total.toLocaleString()} assets (${percent}%)`}
                                 </p>
                             </>}
                             {finished(task) && <p role="status" className={`text-xs ${task.state === 'failed' ? 'text-red-600' : 'text-gray-600'}`}>{task.message}</p>}

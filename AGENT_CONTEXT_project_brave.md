@@ -14,7 +14,8 @@ Where this differs from the older sections below, this section wins. It covers t
    developer and each server must run it. `php artisan migrate:status` must show nothing as `Pending`. If it is skipped:
    - **Missing Details** (`asset_detail_marks`) shows an error when opened;
    - archiving without internet (`held_archive_proofs`) and the asset link on tickets (`asset_staff_requests.ticket_id`) fail;
-   - pages are slower (new indexes on `notifications` and `system_logs`).
+   - pages are slower (new indexes on `notifications` and `system_logs`);
+   - sharing an asset (`asset_team_exclusions`) and sending an asset request for approval (`asset_change_requests.comparison`) fail.
 
    What is in it: `beta` adds eight migrations (ticket FAQs, task and ticket scoring) and the ticket link adds
    one. Also new since `project-brave-merge`: the OneDrive columns on
@@ -23,11 +24,19 @@ Where this differs from the older sections below, this section wins. It covers t
 2. Run `npm run build`, or keep `npm run dev` running.
 3. Check the OneDrive values in your `.env` (`ONEDRIVE_PHOTO_SETUP.md`). **Archiving an asset now fails if OneDrive is off.**
 4. The server must run `php artisan schedule:run` every minute, or held archive photos never reach OneDrive (see below).
-5. Optional: keep `php artisan queue:work assets --timeout=1700 --memory=1024` running, so asset imports and Excel downloads run in the
-   background. Without it they still work, but the user waits for them.
+5. Optional: keep `php artisan queue:work assets --timeout=1700 --memory=1024` running, so asset imports, import approvals and Excel downloads run in the
+   background. Restart it after every pull, because a running worker keeps the old code. Without it they still work, but the user waits for them.
 
 **What changed**
 
+- **People can be left out of a shared asset.** The × in `SharedTeamField.jsx` saves them per asset in `asset_team_exclusions`, and
+  `refreshTeams()` keeps them out. Missing Details starts the next assets of the same branch and department with the same people removed
+  (`sessionStorage`, until the tab closes).
+- **Requests show Before and After.** The old values are saved when the request is sent (`asset_change_requests.comparison`).
+- **Approving an import runs on the `assets` queue** (`RunAssetApproval`) with the lower-right progress box.
+- **Notifications update by themselves.** The 10-second `notifications.ticketing-feed` check now also returns the regular bell (`portal`).
+  New ones slide in at the lower right (`NotificationPopups.jsx`); more than three become one box. The IT Supervisor and active delegates
+  are told about new asset requests and photos (`AssetChangeApprovalService::notifyApprovers()`), and the requester about the decision.
 - **Archive proof photos go to OneDrive** (`9b253c2`). `AssetArchiver::archive()` refuses a proof photo that has no
   OneDrive upload. The OneDrive copy is kept permanently on purpose, so restoring an asset does not delete it.
 - **No internet: archive photos are held, not lost.** If OneDrive cannot be reached, the asset is archived anyway. The

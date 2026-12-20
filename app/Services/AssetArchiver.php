@@ -122,10 +122,11 @@ class AssetArchiver
         $attributes['archive_proof_path'] = $proofPath;
         $attributes['archive_proof_onedrive_item_id'] = $proofUpload['item_id'] ?? null;
         $attributes['archive_proof_onedrive_url'] = $proofUpload['url'] ?? null;
+        $excluded = AssetAccountabilityService::excludedIds($asset);
         $attributes['accountability_snapshot'] = DB::table('asset_user')
             ->where('asset_id', $asset->id)
             ->get()
-            ->map(fn ($row) => (array) $row)
+            ->map(fn ($row) => (array) $row + ['excluded_user_ids' => $excluded])
             ->all();
         // Taken after the snapshot, so restore can rebuild the holders. Closes the assignment history
         // rows; the archived row keeps the holder columns as they were.

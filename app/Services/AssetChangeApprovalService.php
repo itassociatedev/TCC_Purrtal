@@ -15,6 +15,8 @@ use App\Models\AssetDropdownOption;
 use App\Models\AssetImportBatch;
 use App\Models\Branch;
 use App\Models\User;
+use App\Notifications\AssetReviewFeedback;
+use App\Support\AssetAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -23,6 +25,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Support\ViewErrorBag;
@@ -54,6 +57,123 @@ class AssetChangeApprovalService
         'admin.assets.settings.branch-prefixes.update' => 'Change tag prefix',
     ];
 
+    /** Fields shown side by side on the approval page. */
+    private const COMPARED_FIELDS = [
+        'name' => 'Asset name', 'asset_tag' => 'Asset tag', 'category' => 'Category', 'classification' => 'Classification',
+        'branch' => 'Branch', 'department' => 'Department', 'area' => 'Area', 'condition' => 'Condition', 'asset_status' => 'Status',
+        'serial_no' => 'Serial no.', 'model_no' => 'Model no.', 'color' => 'Color', 'remarks' => 'Remarks', 'supplier_name' => 'Supplier',
+        'purchase_date' => 'Purchase date', 'warranty_expiration' => 'Warranty', 'unit_value' => 'Unit value', 'qty' => 'Quantity',
+    ];
+
+    /** Requests that change an asset's details or holder. */
+    private const COMPARED_ACTIONS = ['admin.assets.update', 'admin.assets.accountability', 'admin.assets.bulk-transfer', 'admin.assets.unassign'];
+
+    public static function comparedColumns(): array
+    {
+        return [...array_keys(self::COMPARED_FIELDS), 'user_id', 'assigned_personnel', 'accountability_type'];
+    }
+
+    /**
+     * Before and after for every asset in the request. Null when the request is not an edit or a transfer.
+     *
+     * @return list<array{id: int, asset_tag: ?string, name: ?string, changes: list<array{label: string, now: string, then: string}>}>|null
+     */
+    public static function comparison(AssetChangeRequest $change, ?Collection $assets = null, ?Collection $usersById = null): ?array
+    {
+        if (!in_array($change->action, self::COMPARED_ACTIONS, true)) {
+            return null;
+        }
+
+        $ids = self::assetIds($change);
+        $assets = $assets?->only($ids) ?? Asset::with('excludedUsers:id,name')->whereIn('id', $ids)->get(['id', ...self::comparedColumns()]);
+        if (!$usersById) {
+            $people = Arr::flatten(Arr::only($change->payload ?? [], ['user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids']));
+            $usersById = User::whereIn('id', array_filter($people, 'is_numeric'))->get(['id', 'name'])->keyBy('id');
+        }
+
+        return $assets->map(fn (Asset $asset) => [
+            'id' => $asset->id,
+            'asset_tag' => $asset->asset_tag,
+            'name' => $asset->name,
+            'changes' => self::changesTo($change, $asset, $usersById),
+        ])->values()->all();
+    }
+
+    /** What approving would change on an asset now: the current value and the value saved in the request. */
+    public static function changesTo(AssetChangeRequest $change, Asset $asset, Collection $usersById): array
+    {
+        $payload = $change->payload ?? [];
+        $rows = [];
+        foreach (self::COMPARED_FIELDS as $field => $label) {
+            $then = $payload[$field] ?? null;
+            // A transfer leaves empty fields as they are.
+            if (!array_key_exists($field, $payload) || is_array($then) || (blank($then) && $change->action !== 'admin.assets.update')) {
+                continue;
+            }
+            $now = $asset->getRawOriginal($field);
+            if (str_contains($field, 'date') || $field === 'warranty_expiration') {
+                [$now, $then] = [substr((string) $now, 0, 10), substr((string) $then, 0, 10)];
+            }
+            $same = is_numeric($now) && is_numeric($then) ? (float) $now === (float) $then : trim((string) $now) === trim((string) $then);
+            if (!$same) {
+                $rows[] = ['label' => $label, 'now' => (string) $now, 'then' => (string) $then];
+            }
+        }
+
+        return [...$rows, ...self::holderChanges($change->action, $payload, $asset, $usersById)];
+    }
+
+    /** Who is accountable now, and who would be. */
+    private static function holderChanges(string $action, array $payload, Asset $asset, Collection $usersById): array
+    {
+        $name = fn ($id) => $id ? ($usersById->get((int) $id)?->name ?? 'Deleted account') : '';
+        // A typed name (an import without a matching account) has no user_id, and taking the holder away clears it.
+        $person = fn ($id) => (int) $id === (int) $asset->user_id && ($id || blank($asset->assigned_personnel)) ? [] : [['label' => 'Accountable person', 'now' => (string) $asset->assigned_personnel, 'then' => $name($id)]];
+
+        if ($action === 'admin.assets.update') {
+            $id = array_key_exists('user_id', $payload) ? $payload['user_id'] : $asset->user_id;
+            if ($id || $asset->user_id) {
+                return $person($id);
+            }
+            [$now, $then] = [trim((string) $asset->assigned_personnel), trim((string) ($payload['assigned_personnel'] ?? ''))];
+
+            return !array_key_exists('assigned_personnel', $payload) || $now === $then ? [] : [['label' => 'Accountable person', 'now' => $now, 'then' => $then]];
+        }
+        if ($action === 'admin.assets.unassign') {
+            return $person(null);
+        }
+        if (!in_array($action, self::COMPARED_ACTIONS, true)) {
+            return [];
+        }
+
+        $rows = [];
+        $now = $asset->accountability_type ?: 'individual';
+        $then = $payload['type'] ?? $payload['accountability_type'] ?? 'individual';
+        if ($now !== $then) {
+            $rows[] = ['label' => 'Individual or shared', 'now' => ucfirst($now), 'then' => ucfirst($then)];
+        }
+        if ($then === 'individual') {
+            return [...$rows, ...$person($payload['user_ids'][0] ?? $payload['user_id'] ?? null)];
+        }
+        // Without a chosen leader the team's own leader is shown, and who that is gets decided on approval.
+        if (!empty($payload['team_leader_id'])) {
+            $rows = [...$rows, ...$person($payload['team_leader_id'])];
+        }
+        if (is_array($payload['excluded_user_ids'] ?? null)) {
+            $before = $asset->excludedUsers->pluck('id')->all();
+            $after = array_map('intval', $payload['excluded_user_ids']);
+            if (array_diff($before, $after) || array_diff($after, $before)) {
+                $rows[] = [
+                    'label' => 'Not included',
+                    'now' => $asset->excludedUsers->pluck('name')->sort()->implode(', '),
+                    'then' => collect($after)->map($name)->sort()->implode(', '),
+                ];
+            }
+        }
+
+        return $rows;
+    }
+
     /** $summary: what the approver reads, when the caller already knows it. */
     public function submit(Request $request, string $action, ?int $targetId = null, ?string $summary = null): AssetChangeRequest
     {
@@ -74,6 +194,7 @@ class AssetChangeApprovalService
         ]);
 
         try {
+            $change->update(['comparison' => self::comparison($change)]);
             $change->update(['files' => $this->storeFiles($request->allFiles(), $change->id)]);
         } catch (\Throwable $exception) {
             try {
@@ -96,7 +217,25 @@ class AssetChangeApprovalService
             throw $exception;
         }
 
+        self::notifyApprovers($request->user(), 'asked for your approval.', $change->summary, 'changes');
+
         return $change;
+    }
+
+    /** Tells the IT Supervisor, and whoever approves for them right now, that something is waiting. */
+    public static function notifyApprovers(User $requester, string $message, string $details, string $tab): void
+    {
+        // The request is already saved; a failed notice must not make it look refused.
+        rescue(function () use ($requester, $message, $details, $tab) {
+            $approvers = User::notDisabled()->with('position')->whereKeyNot($requester->id)
+                ->whereHas('position', fn ($position) => $position->where('name', 'like', 'IT %'))->get()
+                ->filter(fn (User $user) => AssetAccess::isItSupervisor($user) || AssetAccess::activeAssetDelegation($user));
+            Notification::send($approvers, new AssetReviewFeedback(
+                "{$requester->name} {$message}",
+                $details,
+                route('admin.assets.approvals.index', ['tab' => $tab], false)
+            ));
+        });
     }
 
     /** Assets this request would overwrite, where the request holds values from before it is approved. */
@@ -121,13 +260,14 @@ class AssetChangeApprovalService
         return $assets->filter(fn (Asset $asset) => $asset->updated_at?->gt($since))->values();
     }
 
-    public function apply(AssetChangeRequest $change, User $reviewer): void
+    /** Returns the message of the replayed action, e.g. how many assets an import created. */
+    public function apply(AssetChangeRequest $change, User $reviewer, ?callable $progress = null): ?string
     {
         $payload = $change->payload ?? [];
         $files = $this->restoreFiles($change->files ?? []);
         $request = Request::create('/asset-change-approval/apply', 'POST', $payload, [], $files);
         $session = app('session')->driver();
-        $session->forget('errors');
+        $session->forget(['errors', 'success']);
         $request->setLaravelSession($session);
         $request->setUserResolver(fn () => $reviewer);
         $request->attributes->set('asset_change_approval_bypass', true);
@@ -135,6 +275,7 @@ class AssetChangeApprovalService
         $request->attributes->set('asset_change_requested_by', $change->requested_by);
         // Lets AccountabilityContext::fromRequest() record the requester and request id.
         $request->attributes->set('asset_change_request', $change);
+        $request->attributes->set('asset_import_progress', $progress);
 
         $application = app();
         $originalRequest = $application->make('request');
@@ -146,6 +287,8 @@ class AssetChangeApprovalService
             $guard->setUser($reviewer);
             $response = $this->dispatch($change, $request);
             $this->ensureNoRedirectErrors($response);
+
+            return $session->get('success');
         } finally {
             $guard->setUser($currentUser);
             $application->instance('request', $originalRequest);

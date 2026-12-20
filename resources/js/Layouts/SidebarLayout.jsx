@@ -1,5 +1,6 @@
 import useTicketNotificationSounds from '@/Components/useTicketNotificationSounds';
 import { mergeNotificationList } from '@/Components/notificationList.mjs';
+import { newNotices } from '@/Components/noticePopups.mjs';
 import DisplaySettings from '@/Components/DisplaySettings';
 import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown from '@/Components/Dropdown';
@@ -179,6 +180,16 @@ export default function SidebarLayout({
     const pendingNotificationReads = useRef(new Set());
     const ticketPreviewPerson = null;
     const ticketFeedParams = ticketPreviewPerson ? { preview_person: ticketPreviewPerson } : {};
+    const showPortalNotifications = ({ notifications, unread, total }) => {
+        // Refresh newest alerts without duplicating IDs or dropping already loaded older rows.
+        setLocalNotifications(prev => mergeNotificationList(prev, notifications, { total, refresh: true }));
+        setLocalUnreadCount(unread);
+        setTotalNotificationsCount(total);
+    };
+    const popUpNew = notices => {
+        const fresh = newNotices(auth.user.id, notices);
+        if (fresh.length) window.dispatchEvent(new CustomEvent('new-notices', { detail: fresh }));
+    };
     useEffect(() => {
         setTicketFeed(null);
         if (!auth?.user?.id) return;
@@ -188,7 +199,10 @@ export default function SidebarLayout({
             try {
                 const revision = ticketFeedRevision.current;
                 const response = await axios.get(route('notifications.ticketing-feed'), { params: ticketFeedParams });
-                if (!stopped && revision === ticketFeedRevision.current) setTicketFeed(response.data);
+                if (stopped || revision !== ticketFeedRevision.current) return;
+                setTicketFeed(response.data);
+                showPortalNotifications(response.data.portal);
+                popUpNew([...response.data.portal.notifications, ...response.data.notifications]);
             } catch (error) { console.error('Unable to refresh IT notifications', error); }
         };
         refresh();
@@ -226,12 +240,12 @@ export default function SidebarLayout({
     };
 
     useEffect(() => {
-        // Refresh newest alerts without duplicating IDs or dropping already loaded older rows.
-        setLocalNotifications(prev => mergeNotificationList(prev, auth.notifications || [], {
-            total: auth.totalNotificationsCount ?? (auth.notifications || []).length, refresh: true,
-        }));
-        setLocalUnreadCount(auth.unreadNotificationsCount || 0);
-        setTotalNotificationsCount(auth.totalNotificationsCount || 0);
+        showPortalNotifications({
+            notifications: safeNotifications,
+            unread: auth?.unreadNotificationsCount || 0,
+            total: auth?.totalNotificationsCount ?? safeNotifications.length,
+        });
+        if (auth?.user) popUpNew([...safeNotifications, ...(auth.ticketNotifications || [])]);
     }, [auth.notifications, auth.unreadNotificationsCount, auth.totalNotificationsCount]);
 
     const markAsRead = async (notificationId, url) => {

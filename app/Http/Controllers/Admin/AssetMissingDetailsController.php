@@ -119,6 +119,8 @@ class AssetMissingDetailsController extends Controller
             'entries.*.type' => 'nullable|in:individual,shared',
             'entries.*.user_id' => 'nullable|integer',
             'entries.*.leader_id' => 'nullable|integer',
+            'entries.*.excluded_user_ids' => 'nullable|array',
+            'entries.*.excluded_user_ids.*' => 'integer',
             'entries.*.department' => 'nullable|string|max:255',
             'entries.*.from' => 'nullable|integer',
         ])['entries'];
@@ -148,7 +150,7 @@ class AssetMissingDetailsController extends Controller
     public static function describe(array $entries): array
     {
         $assets = Asset::whereIn('id', collect($entries)->flatMap(fn ($entry) => $entry['ids'] ?? [])->unique())->get(['id', 'name', 'asset_tag'])->keyBy('id');
-        $users = User::whereIn('id', array_filter([...array_column($entries, 'user_id'), ...array_column($entries, 'leader_id')]))->pluck('name', 'id');
+        $users = User::whereIn('id', array_filter([...array_column($entries, 'user_id'), ...array_column($entries, 'leader_id'), ...collect($entries)->pluck('excluded_user_ids')->flatten()]))->pluck('name', 'id');
 
         return array_map(function (array $entry) use ($assets, $users) {
             $mine = $assets->only($entry['ids'] ?? []);
@@ -160,7 +162,8 @@ class AssetMissingDetailsController extends Controller
                 },
                 'new_value' => match (true) {
                     $entry['field'] === 'keep_individual' => 'Stays with one person',
-                    ($entry['type'] ?? null) === 'shared' => 'Shared by '.$entry['department'].(($entry['leader_id'] ?? null) ? ', shown: '.($users[$entry['leader_id']] ?? 'deleted account') : ''),
+                    ($entry['type'] ?? null) === 'shared' => 'Shared by '.$entry['department'].(($entry['leader_id'] ?? null) ? ', shown: '.($users[$entry['leader_id']] ?? 'deleted account') : '')
+                        .(!empty($entry['excluded_user_ids']) ? ', not included: '.$users->only($entry['excluded_user_ids'])->implode(', ') : ''),
                     ($entry['type'] ?? null) === 'individual' => 'Individual: '.($users[$entry['user_id']] ?? 'deleted account'),
                     (bool) ($entry['none'] ?? false) => 'None or not known',
                     default => $entry['value'] ?? 'Cleared',
@@ -297,7 +300,7 @@ class AssetMissingDetailsController extends Controller
         if (AssetAccess::canonicalDepartment((string) $asset->department) !== AssetAccess::canonicalDepartment($entry['department'])) {
             $asset->update(['department' => $entry['department']]);
         }
-        $service->assignTeam($asset, $entry['leader_id'] ?? $from, AccountabilityContext::fromRequest($request, AssetAccountabilityService::SHARED_IN_BULK));
+        $service->assignTeam($asset, $entry['leader_id'] ?? $from, AccountabilityContext::fromRequest($request, AssetAccountabilityService::SHARED_IN_BULK), $entry['excluded_user_ids'] ?? null);
 
         return true;
     }

@@ -435,6 +435,8 @@ class AssetAccountabilityCreationTest extends TestCase
             'reviewed_by' => $associate->id,
             'reviewed_on_behalf_of_id' => $supervisor->id,
         ]);
+        // Nobody needs a message about a photo they approved themselves.
+        $this->assertSame(0, $associate->notifications()->count());
     }
 
 

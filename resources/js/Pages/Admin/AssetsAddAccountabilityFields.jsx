@@ -8,6 +8,7 @@ export default function AssetsAddAccountabilityFields({
     accountabilityType = 'individual',
     userId = '',
     teamLeaderId = '',
+    excludedIds = null,
     errors = {},
     onChange,
 }) {
@@ -19,6 +20,7 @@ export default function AssetsAddAccountabilityFields({
             user_id: '',
             user_ids: [],
             team_leader_id: '',
+            excluded_user_ids: null,
         });
     };
 
@@ -72,6 +74,8 @@ export default function AssetsAddAccountabilityFields({
                     department={department}
                     leaderId={teamLeaderId}
                     onLeaderChange={id => onChange({ team_leader_id: id })}
+                    excludedIds={excludedIds}
+                    onExcludedChange={ids => onChange({ excluded_user_ids: ids })}
                     error={errors.user_ids || errors.team_leader_id}
                 />
             )}

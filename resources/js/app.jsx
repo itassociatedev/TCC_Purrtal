@@ -5,6 +5,7 @@ import '../css/clinic-dark.css';
 import './Utils/displayPreferences.mjs';
 import './bootstrap';
 import TaskProgress from './Components/Assets/TaskProgress';
+import NotificationPopups from './Components/NotificationPopups';
 
 import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
@@ -56,7 +57,16 @@ createInertiaApp({
     setup({ el, App, props }) {
         const root = createRoot(el);
 
-        root.render(<><App {...props} /><TaskProgress /></>);
+        root.render((
+            <>
+                <App {...props} />
+                {/* Lower right, outside the page, so both stay while the user moves around. */}
+                <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3">
+                    <NotificationPopups />
+                    <TaskProgress />
+                </div>
+            </>
+        ));
     },
     progress: {
         color: '#4B5563',

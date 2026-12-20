@@ -108,6 +108,12 @@ class Asset extends Model
             ->orderByPivot('is_team_leader', 'desc');
     }
 
+    /** Team members left out of this shared asset. */
+    public function excludedUsers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'asset_team_exclusions');
+    }
+
     /** Accountability history rows for this asset (open and closed). */
     public function assignments()
     {

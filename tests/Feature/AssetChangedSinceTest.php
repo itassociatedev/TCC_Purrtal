@@ -104,4 +104,88 @@ class AssetChangedSinceTest extends TestCase
         $this->put(route('admin.assets.update', $asset), $this->form($asset, ['remarks' => 'New battery']))->assertSessionHasNoErrors();
         $this->assertSame(['Room 2', 'New battery'], [$asset->fresh()->area, $asset->fresh()->remarks]);
     }
+
+    public function test_the_approver_sees_the_old_details_also_after_approval(): void
+    {
+        $asset = $this->asset();
+        $this->travel(1)->minutes();
+        $this->actingAs($this->itUser('IT Associate'))->put(route('admin.assets.update', $asset), $this->form($asset, ['area' => 'Room 2']));
+        $this->travel(1)->minutes();
+        $expected = [['id' => $asset->id, 'asset_tag' => 'MKT-00001', 'name' => 'Laptop', 'changes' => [['label' => 'Area', 'now' => 'Lobby', 'then' => 'Room 2']]]];
+        $this->actingAs($this->itUser('IT Supervisor'));
+        $page = fn (string $list) => $this->get(route('admin.assets.approvals.index'))->assertInertia(fn (AssertableInertia $page) => $page->where("{$list}.data.0.comparison", $expected));
+
+        $page('requests');
+        AssetChangeRequest::query()->update(['comparison' => null]); // sent before the old details were saved
+        $page('requests');
+        AssetChangeRequest::firstOrFail()->update(['comparison' => $expected]);
+
+        $this->post(route('admin.assets.approvals.approve', AssetChangeRequest::firstOrFail()))->assertSessionHasNoErrors();
+        $this->assertSame('Room 2', $asset->fresh()->area);
+        $page('history');
+    }
+
+    public function test_a_transfer_request_shows_who_was_and_who_will_be_accountable(): void
+    {
+        $ana = User::factory()->create(['name' => 'Ana Cruz', 'status' => 'Active', ...AssetTestPositions::team('Cashier', 'Makati', 'Cashier Team Leader')]);
+        $ben = User::factory()->create(['name' => 'Ben Reyes', 'status' => 'Active', ...AssetTestPositions::team('Cashier', 'Makati', 'Cashier Assistant')]);
+        $asset = $this->asset();
+        app(\App\Services\AssetAccountabilityService::class)->assign($asset, 'individual', [$ben->id], $ben->id, new \App\Support\AccountabilityContext(null, 'test'));
+
+        $this->actingAs($this->itUser('IT Associate'))->post(route('admin.assets.accountability', $asset), [
+            'type' => 'shared', 'team_leader_id' => $ana->id, 'excluded_user_ids' => [$ben->id], 'branch' => 'Makati', 'department' => 'Cashier',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame([
+            ['label' => 'Department', 'now' => '', 'then' => 'Cashier'],
+            ['label' => 'Individual or shared', 'now' => 'Individual', 'then' => 'Shared'],
+            ['label' => 'Accountable person', 'now' => 'Ben Reyes', 'then' => 'Ana Cruz'],
+            ['label' => 'Not included', 'now' => '', 'then' => 'Ben Reyes'],
+        ], AssetChangeRequest::firstOrFail()->comparison[0]['changes']);
+
+        $this->travel(1)->minutes();
+        $this->actingAs($this->itUser('IT Supervisor'))->post(route('admin.assets.approvals.approve', AssetChangeRequest::firstOrFail()), ['approve_anyway' => true])->assertSessionHasNoErrors();
+        $this->assertSame(['Ana Cruz'], $asset->fresh()->accountableUsers->pluck('name')->all());
+    }
+
+    public function test_removing_people_counts_as_a_change_for_whoever_opened_the_asset_before(): void
+    {
+        $lea = User::factory()->create(['status' => 'Active', ...AssetTestPositions::team('Cashier', 'Makati', 'Cashier Team Leader')]);
+        [$mia, $nina] = User::factory()->count(2)->create(['status' => 'Active', ...AssetTestPositions::team('Cashier', 'Makati', 'Cashier Assistant')])->all();
+        $asset = $this->asset();
+        $asset->update(['department' => 'Cashier']);
+        app(\App\Services\AssetAccountabilityService::class)->assignTeam($asset, $lea->id, new \App\Support\AccountabilityContext(null, 'test'));
+        $opened = $asset->fresh()->updated_at->toJSON();
+        $this->travel(5)->minutes();
+        $this->actingAs($this->itUser('IT Supervisor'));
+        $save = fn (User $removed) => $this->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'team_leader_id' => $lea->id, 'excluded_user_ids' => [$removed->id], 'updated_at' => $opened]);
+
+        $save($mia)->assertSessionHasNoErrors();
+        $save($nina)->assertSessionHasErrors();
+        $this->assertSame([$mia->id], \App\Services\AssetAccountabilityService::excludedIds($asset));
+    }
+
+    public function test_a_typed_name_is_part_of_the_comparison(): void
+    {
+        $asset = $this->asset();
+        $asset->update(['assigned_personnel' => 'Old Name']);
+        $this->actingAs($this->itUser('IT Associate'))->put(route('admin.assets.update', $asset), $this->form($asset, ['assigned_personnel' => 'New Name']))->assertSessionHasNoErrors();
+        $this->post(route('admin.assets.unassign'), ['ids' => [$asset->id]])->assertSessionHasNoErrors();
+
+        $changes = AssetChangeRequest::orderBy('id')->get()->map(fn ($change) => $change->comparison[0]['changes'])->all();
+        $this->assertSame([
+            [['label' => 'Accountable person', 'now' => 'Old Name', 'then' => 'New Name']],
+            [['label' => 'Accountable person', 'now' => 'Old Name', 'then' => '']],
+        ], $changes);
+    }
+
+    public function test_a_large_request_sends_only_the_first_assets_to_the_page(): void
+    {
+        $ids = collect(range(1, 60))->map(fn ($number) => $this->asset(sprintf('MKT-%05d', $number))->id)->all();
+        $this->actingAs($this->itUser('IT Associate'))->post(route('admin.assets.bulk-transfer'), ['ids' => $ids, 'department' => 'Cashier'])->assertSessionHasNoErrors();
+
+        $this->assertCount(60, AssetChangeRequest::firstOrFail()->comparison);
+        $this->actingAs($this->itUser('IT Supervisor'))->get(route('admin.assets.approvals.index'))->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('requests.data.0.comparison', 50)->has('requests.data.0.related_assets', 50)->where('requests.data.0.asset_total', 60));
+    }
 }

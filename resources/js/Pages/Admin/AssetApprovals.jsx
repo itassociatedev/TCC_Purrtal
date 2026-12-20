@@ -8,6 +8,8 @@ import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import PhotoReview from '@/Pages/Assets/PhotoReview';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+import { trackTask } from '@/Utils/assetTasks';
+import { claimFlashEvent } from '@/Components/flashEvents.mjs';
 
 const localDateTime = date => {
     const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -27,7 +29,7 @@ const requestDetailGroups = [
 ];
 
 const hiddenRequestFields = new Set([
-    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'supplier_id', 'units',
+    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'supplier_id', 'units',
     'file', 'image', 'image_path', 'photo_path', 'accountability_form',
     'user', 'supplier', 'created_at', 'updated_at', '_token', '_method',
     'accountable_users', 'accountableUsers', 'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status',
@@ -74,7 +76,7 @@ const displayDetailValue = (field, value) => {
     return String(value);
 };
 
-function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers = [], files = [] }) {
+function ApprovalRequestDetails({ payload = {}, relatedAssets = [], assetTotal = 0, relatedUsers = [], files = [] }) {
     const photos = files.filter(file => file.download_url && String(file.mime || '').startsWith('image/'));
     const displayedFields = new Set(requestDetailGroups.flatMap(group => group.fields.map(([field]) => field)));
     const groupedFields = requestDetailGroups.map(group => ({
@@ -126,6 +128,7 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], relatedUsers
                             </span>
                         ))}
                     </div>
+                    <MoreAssets shown={relatedAssets.length} total={assetTotal} />
                 </section>
             )}
             {relatedUsers.length > 0 && (
@@ -296,8 +299,44 @@ function Chevron({ open }) {
     );
 }
 
+/** Only the first assets of a large request are sent to the page. */
+function MoreAssets({ shown, total }) {
+    return total > shown ? <p className="mt-2 text-sm text-gray-600">and {(total - shown).toLocaleString()} more assets</p> : null;
+}
+
+function ChangesTable({ rows, before, after, line }) {
+    return (
+        <table className="mt-1 w-full table-fixed text-left text-sm">
+            <thead><tr className="text-xs"><th className="w-40 py-1 pr-4 font-semibold">Detail</th><th className="py-1 pr-4 font-semibold">{before}</th><th className="py-1 font-semibold">{after}</th></tr></thead>
+            <tbody>
+                {rows.map(row => (
+                    <tr key={row.label} className={`border-t align-top ${line}`}><td className="py-1.5 pr-4">{row.label}</td><td className="break-words py-1.5 pr-4">{row.now || 'Empty'}</td><td className="break-words py-1.5 font-semibold">{row.then || 'Empty'}</td></tr>
+                ))}
+            </tbody>
+        </table>
+    );
+}
+
+/** What the request changes, next to the details the asset had when it was sent. */
+function BeforeAfter({ assets, total }) {
+    return (
+        <section className="max-h-96 space-y-4 overflow-y-auto rounded-lg border border-gray-200 bg-white p-4 text-gray-900">
+            <h3 className="text-sm font-semibold">What changes</h3>
+            {assets.map(asset => (
+                <div key={asset.id}>
+                    <p className="text-xs text-gray-600"><span className="font-mono">{asset.asset_tag}</span> {asset.name}</p>
+                    {asset.changes.length > 0
+                        ? <ChangesTable rows={asset.changes} before="Before" after="After" line="border-gray-200" />
+                        : <p className="mt-1 text-sm text-gray-600">No listed details change.</p>}
+                </div>
+            ))}
+            <MoreAssets shown={assets.length} total={total} />
+        </section>
+    );
+}
+
 /** The asset was saved after this request was sent: compare before choosing. */
-function NewerChangesNotice({ assets, busy, canApprove, onApprove }) {
+function NewerChangesNotice({ assets, total, busy, canApprove, onApprove }) {
     return (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-semibold">This asset was changed after the request was sent. Approving replaces the current details below.</p>
@@ -305,17 +344,11 @@ function NewerChangesNotice({ assets, busy, canApprove, onApprove }) {
                 <div key={asset.id} className="mt-3 overflow-x-auto">
                     <p className="text-xs">{asset.asset_tag} · last changed {formatDate(asset.changed_at)}</p>
                     {asset.changes.length > 0 ? (
-                        <table className="mt-1 w-full text-left text-sm">
-                            <thead><tr className="text-xs"><th className="py-1 pr-4 font-semibold">Detail</th><th className="py-1 pr-4 font-semibold">Now</th><th className="py-1 font-semibold">If you approve</th></tr></thead>
-                            <tbody>
-                                {asset.changes.map(row => (
-                                    <tr key={row.label} className="border-t border-amber-200"><td className="py-1 pr-4">{row.label}</td><td className="py-1 pr-4">{row.now || 'Empty'}</td><td className="py-1 font-semibold">{row.then || 'Empty'}</td></tr>
-                                ))}
-                            </tbody>
-                        </table>
+                        <ChangesTable rows={asset.changes} before="Now" after="If you approve" line="border-amber-200" />
                     ) : <p className="mt-1 text-xs">Open the asset to check its current details first.</p>}
                 </div>
             ))}
+            <MoreAssets shown={assets.length} total={total} />
             {canApprove && <button type="button" disabled={busy} onClick={onApprove} className="mt-3 rounded-md border border-amber-600 bg-white px-3 py-1.5 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50">Approve anyway</button>}
         </div>
     );
@@ -341,7 +374,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
         <div className={selected ? 'bg-indigo-50/50' : ''}>
             <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={() => setOpen(value => !value)}>
                 <span onClick={stop} className="flex">
-                    {queueActive && pending
+                    {queueActive && pending && !change.applying
                         ? <input type="checkbox" aria-label={`Select request ${change.id}`} checked={selected} onChange={onToggle} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
                         : null}
                 </span>
@@ -355,7 +388,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                 <span className="truncate text-sm text-gray-600" title={change.requester?.name}>{change.requester?.name || 'Former user'}</span>
                 <span className="text-sm text-gray-500" title={formatDate(change.created_at)}>{timeAgo(change.created_at)}</span>
                 <span onClick={stop} className="flex items-center justify-end gap-2">
-                    {pending && canApprove ? (
+                    {change.applying ? <span role="status" className="text-sm font-semibold text-gray-600">Approving…</span> : pending && canApprove ? (
                         <>
                             <button type="button" disabled={busy} onClick={() => { setOpen(true); setRejecting(true); }} className="rounded-md border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Reject</button>
                             <button type="button" disabled={busy} onClick={() => newerAssets.length > 0 ? setOpen(true) : send('approve', { note: '' })} className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{newerAssets.length > 0 ? 'Compare' : 'Approve'}</button>
@@ -369,7 +402,8 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
             {open && (
                 <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 pl-[3.75rem]">
                     <p className="text-sm text-gray-700">{change.summary}</p>
-                    {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}
+                    {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} total={change.newer_total} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}
+                    {newerAssets.length === 0 && change.comparison?.length > 0 && <BeforeAfter assets={change.comparison} total={change.asset_total} />}
                     {!pending && (
                         <p className="text-xs text-gray-500">
                             {change.status === 'approved' ? 'Approved' : 'Rejected'} by {change.reviewer?.name || 'Former user'}{change.approved_for?.name ? ` for ${change.approved_for.name}` : ''} · {formatDate(change.reviewed_at)}
@@ -386,7 +420,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                         </p>
                     )}
                     <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-                        <ApprovalRequestDetails payload={change.payload} relatedAssets={change.related_assets} relatedUsers={change.related_users} files={change.files} />
+                        <ApprovalRequestDetails payload={change.payload} relatedAssets={change.related_assets} assetTotal={change.asset_total} relatedUsers={change.related_users} files={change.files} />
                     </div>
                     {pending && canHandOff && showHandoff && (
                         <HandoffControl type="change" id={change.id} holder={holder} associates={associates} />
@@ -573,6 +607,7 @@ export default function AssetApprovals({
     canHandOff = false,
     changeHandoffs = {},
     photoHandoffs = {},
+    startedTasks = [],
     canHandleStaffRequests = false,
     openStaffRequestCount = 0,
     canConfirmReturnsDirectly = false,
@@ -612,8 +647,12 @@ export default function AssetApprovals({
         router.reload({ only: ['requests', 'pendingChangeIds', 'openStaffRequestCount'], preserveScroll: true });
     };
     const [selectedIds, setSelectedIds] = useState([]);
+    // Import approvals running in the background: show them in the progress box, once each.
+    useEffect(() => {
+        startedTasks.forEach(id => { if (claimFlashEvent(`task:${id}`)) trackTask(id); });
+    }, [startedTasks.join()]);
     const queueActive = requestView === 'queue' && canApprove;
-    const pagePendingIds = requestRows.filter(change => change.status === 'pending').map(change => change.id);
+    const pagePendingIds = requestRows.filter(change => change.status === 'pending' && !change.applying).map(change => change.id);
     const allOnPageSelected = pagePendingIds.length > 0 && pagePendingIds.every(id => selectedIds.includes(id));
     const toggleOne = id => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
     const togglePage = () => setSelectedIds(current => allOnPageSelected
@@ -662,7 +701,8 @@ export default function AssetApprovals({
             header={<h2 className="text-xl font-semibold text-gray-800">Asset Approvals</h2>}
         >
             <Head title="Asset Approvals" />
-            <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+            {/* Room at the end, so the progress box never covers the last Approve or Reject button. */}
+            <div className="mx-auto max-w-7xl space-y-6 px-4 pb-64 pt-6 sm:px-6 lg:px-8">
                 <div className="flex gap-2 border-b border-gray-200" role="tablist" aria-label="Asset approval sections">
                     <button
                         type="button"

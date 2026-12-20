@@ -203,6 +203,8 @@ class AssetController extends Controller
             'user_ids.*' => 'integer|distinct|exists:users,id',
             'accountability_type' => 'nullable|in:individual,shared',
             'team_leader_id' => 'nullable|integer|exists:users,id',
+            'excluded_user_ids' => 'nullable|array',
+            'excluded_user_ids.*' => 'integer',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120', //泙 Validates image
         ], ['qty.max' => 'You can add at most 50 assets at a time.']);
 
@@ -215,8 +217,8 @@ class AssetController extends Controller
         $userIds = array_values(array_unique(array_map('intval', $validated['user_ids'] ?? [])));
         $leaderId = null;
         if ($type === 'shared') {
-            // The whole team, whatever the form sent. Checked here too, so a photo submission fails now and not at review.
-            $team = SharedTeam::members($validated['branch'] ?? null, $validated['department'] ?? null);
+            // The whole team except the people left out, whatever else the form sent. Checked here too, so a photo submission fails now and not at review.
+            $team = SharedTeam::without(SharedTeam::members($validated['branch'] ?? null, $validated['department'] ?? null), $validated['excluded_user_ids'] ?? []);
             $userIds = $team->pluck('id')->all();
             $leaderId = SharedTeam::leaderId($team, isset($validated['team_leader_id']) ? (int) $validated['team_leader_id'] : null);
             if (!$leaderId) {
@@ -231,8 +233,9 @@ class AssetController extends Controller
             'type' => $type,
             'user_ids' => $userIds,
             'team_leader_id' => $type === 'shared' ? $leaderId : null,
+            'excluded_user_ids' => $validated['excluded_user_ids'] ?? [],
         ];
-        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'user_id', 'accountability_type'])->all();
+        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'user_id', 'accountability_type'])->all();
         if ($leaderId) {
             // The holder columns are written by AssetAccountabilityService after the asset is saved.
             unset($shared['assigned_personnel']);
@@ -334,7 +337,7 @@ class AssetController extends Controller
     {
         $ctx = AccountabilityContext::fromRequest(request(), 'create');
         if ($accountability['type'] === 'shared') {
-            app(AssetAccountabilityService::class)->assignTeam($asset, $accountability['team_leader_id'], $ctx);
+            app(AssetAccountabilityService::class)->assignTeam($asset, $accountability['team_leader_id'], $ctx, $accountability['excluded_user_ids']);
         } elseif ($userId = $accountability['user_ids'][0] ?? null) {
             app(AssetAccountabilityService::class)->assign($asset, 'individual', [$userId], $userId, $ctx);
         }
@@ -464,11 +467,16 @@ class AssetController extends Controller
     {
         $user = $request->user();
         abort_unless(AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN), 403);
+        $data = $request->validate(['asset_id' => 'nullable|integer', 'excluded' => 'nullable|array', 'excluded.*' => 'integer']);
         $members = SharedTeam::members((string) $request->query('branch'), (string) $request->query('department'));
+        // The form opens without a list: start from the people already left out of this asset.
+        $asset = isset($data['asset_id']) && !isset($data['excluded']) ? Asset::find($data['asset_id']) : null;
+        $excluded = $asset && AssetAccess::canSeeAsset($user, $asset) ? AssetAccountabilityService::excludedIds($asset) : ($data['excluded'] ?? []);
 
         return response()->json([
             'members' => $members->map(fn (User $member) => ['id' => $member->id, 'name' => $member->name, 'position' => $member->position?->name]),
-            'leader_ids' => SharedTeam::leaders($members)->pluck('id'),
+            'leader_ids' => SharedTeam::leaders($members->whereNotIn('id', $excluded)->values())->pluck('id'),
+            'excluded_ids' => $members->pluck('id')->intersect($excluded)->values(),
         ]);
     }
 
@@ -530,6 +538,8 @@ class AssetController extends Controller
             'user_ids' => 'nullable|array',
             'user_ids.*' => 'integer|exists:users,id',
             'team_leader_id' => 'nullable|integer|exists:users,id',
+            'excluded_user_ids' => 'nullable|array',
+            'excluded_user_ids.*' => 'integer',
             'branch' => 'nullable|string|max:255',
             'department' => 'nullable|string|max:255',
         ]);
@@ -555,7 +565,7 @@ class AssetController extends Controller
                     $asset->update($location);
                 }
                 $type === 'shared'
-                    ? $service->assignTeam($asset, $leader, $ctx)
+                    ? $service->assignTeam($asset, $leader, $ctx, $data['excluded_user_ids'] ?? null)
                     : $service->assign($asset, $type, $ids, $leader, $ctx);
             }
         });
@@ -604,6 +614,8 @@ class AssetController extends Controller
             'user_ids' => ['array'],
             'user_ids.*' => ['integer', 'exists:users,id'],
             'team_leader_id' => ['nullable', 'integer', 'exists:users,id'],
+            'excluded_user_ids' => ['nullable', 'array'],
+            'excluded_user_ids.*' => ['integer'],
             'branch' => ['nullable', 'string', 'max:255'],
             'department' => ['nullable', 'string', 'max:255'],
             'area' => ['nullable', 'string', 'max:255'],
@@ -618,7 +630,7 @@ class AssetController extends Controller
             ]);
             $ctx = AccountabilityContext::fromRequest($request, 'editor');
             if ($data['type'] === 'shared') {
-                app(AssetAccountabilityService::class)->assignTeam($asset, isset($data['team_leader_id']) ? (int) $data['team_leader_id'] : null, $ctx);
+                app(AssetAccountabilityService::class)->assignTeam($asset, isset($data['team_leader_id']) ? (int) $data['team_leader_id'] : null, $ctx, $data['excluded_user_ids'] ?? null);
             } else {
                 $id = isset($data['user_ids'][0]) ? (int) $data['user_ids'][0] : null;
                 app(AssetAccountabilityService::class)->assign($asset, 'individual', $id ? [$id] : [], $id, $ctx);

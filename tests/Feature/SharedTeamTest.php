@@ -276,7 +276,9 @@ class SharedTeamTest extends TestCase
             $this->travel(1)->minutes();
             $service->assign($asset, 'individual', [$new->id], $new->id, $this->ctx());
             $asset->forceFill(['area' => 'Lobby'])->save();
+            $submission->update(['submitted_by' => $old->id]);
             $this->post(route('asset-photo-review.decide', $submission), ['decision' => 'approved'])->assertSessionHasNoErrors();
+            $this->assertSame('Your asset photo submission was approved.', $old->notifications()->latest()->first()?->data['message']);
 
             $fresh = $asset->fresh();
             $this->assertSame(['Renamed', $new->id, 'New Holder', 'Lobby'], [$fresh->name, $fresh->user_id, $fresh->assigned_personnel, $fresh->area], $kind);
@@ -317,5 +319,89 @@ class SharedTeamTest extends TestCase
             $asset->id = 1;
             $this->assertSame($code, app(OneDriveAssetPhotoService::class)->upload($asset, 'x', 'image/jpeg', 'jpg', 1)['branch_code']);
         }
+    }
+
+    public function test_people_removed_from_a_shared_asset_stay_out_when_staff_change(): void
+    {
+        $leader = $this->staff('Lea Leader', 'Cashier Team Leader');
+        $mia = $this->staff('Mia Member');
+        $nina = $this->staff('Nina New', branch: 'Alabang');
+        $outsider = $this->staff('Otto Outsider', department: 'Marketing');
+        $asset = $this->asset();
+        $this->actingAs($this->admin());
+
+        $this->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'team_leader_id' => $leader->id, 'excluded_user_ids' => [$mia->id, $outsider->id]])->assertSessionHasNoErrors();
+        $this->assertSame(['Lea Leader'], $this->holderNames($asset));
+        $this->assertSame([$mia->id], AssetAccountabilityService::excludedIds($asset));
+
+        $this->moveStaff($nina, ['branch_ids' => [$leader->branch_id]]);
+        $this->assertSame(['Lea Leader', 'Nina New'], $this->holderNames($asset));
+
+        // The form opens with the saved list, and an update without a list keeps it.
+        $query = ['branch' => 'Makati', 'department' => 'Cashier'];
+        $this->getJson(route('admin.assets.shared-team', $query + ['asset_id' => $asset->id]))->assertJsonPath('excluded_ids', [$mia->id]);
+        $this->getJson(route('admin.assets.shared-team', $query + ['excluded' => [$leader->id]]))->assertJsonMissing(['leader_ids' => [$leader->id]]);
+        $this->share($asset->fresh());
+        $this->assertSame(['Lea Leader', 'Nina New'], $this->holderNames($asset));
+
+        $this->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'excluded_user_ids' => []])->assertSessionHasNoErrors();
+        $this->assertSame(['Lea Leader', 'Mia Member', 'Nina New'], $this->holderNames($asset));
+    }
+
+    public function test_somebody_must_stay_accountable(): void
+    {
+        $leader = $this->staff('Lea Leader', 'Cashier Team Leader');
+        $asset = $this->asset();
+
+        $this->actingAs($this->admin())->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'excluded_user_ids' => [$leader->id]])->assertSessionHasErrors('user_ids');
+        $this->assertSame([], $this->holderNames($asset));
+    }
+
+    public function test_removed_people_stay_out_after_archive_and_restore_and_are_forgotten_once_unassigned(): void
+    {
+        $leader = $this->staff('Lea Leader', 'Cashier Team Leader');
+        $mia = $this->staff('Mia Member');
+        $asset = $this->asset();
+        $service = app(AssetAccountabilityService::class);
+        $service->assignTeam($asset, $leader->id, $this->ctx(), [$mia->id]);
+        $this->actingAs($this->admin());
+
+        $archived = app(\App\Services\AssetArchiver::class)->archive($asset->fresh(), auth()->id(), null, \App\Services\AssetArchiver::REASON_IMPORT_REVERSAL);
+        $this->post(route('admin.assets.archived.restore', \App\Models\ArchivedAsset::latest('id')->firstOrFail()))->assertSessionHasNoErrors();
+        $restored = Asset::where('asset_tag', $asset->asset_tag)->firstOrFail();
+        $service->refreshTeams(null, $this->ctx());
+        $this->assertSame(['Lea Leader'], $this->holderNames($restored));
+
+        $service->release($restored->fresh(), 'unassigned', $this->ctx());
+        $this->assertSame([], AssetAccountabilityService::excludedIds($restored));
+    }
+
+    public function test_a_new_asset_can_be_shared_without_some_people(): void
+    {
+        $this->staff('Lea Leader', 'Cashier Team Leader');
+        $mia = $this->staff('Mia Member');
+
+        $this->actingAs($this->admin())->post(route('admin.assets.store'), [
+            'name' => 'Scanner', 'branch' => 'Makati', 'department' => 'Cashier', 'condition' => 'Good', 'asset_status' => 'New',
+            'accountability_type' => 'shared', 'excluded_user_ids' => [$mia->id],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame(['Lea Leader'], $this->holderNames(Asset::where('name', 'Scanner')->firstOrFail()));
+    }
+
+    public function test_bulk_transfer_and_missing_details_keep_removed_people_out(): void
+    {
+        $leader = $this->staff('Lea Leader', 'Cashier Team Leader');
+        $mia = $this->staff('Mia Member');
+        [$first, $second] = [$this->asset(), $this->asset('MKT-00002')];
+        $this->actingAs($this->admin());
+
+        $this->post(route('admin.assets.bulk-transfer'), ['ids' => [$first->id], 'accountability_type' => 'shared', 'excluded_user_ids' => [$mia->id]])->assertSessionHasNoErrors();
+        $this->postJson(route(\App\Http\Controllers\Admin\AssetMissingDetailsController::FILL_ACTION), ['entries' => [[
+            'ids' => [$second->id], 'field' => 'accountability', 'type' => 'shared', 'department' => 'Cashier', 'leader_id' => $leader->id, 'excluded_user_ids' => [$mia->id],
+        ]]])->assertOk();
+
+        $this->assertSame(['Lea Leader'], $this->holderNames($first));
+        $this->assertSame(['Lea Leader'], $this->holderNames($second));
     }
 }

@@ -154,7 +154,7 @@ class AssetImportController extends Controller
         }
         $hash = hash_file('sha256', $file->getRealPath());
         $task = (string) $request->input('background');
-        // An approval replays the saved request: that one must finish here, so its reviewer sees the result.
+        // An approval replays the saved request and is itself in the background already (RunAssetApproval).
         $background = preg_match('/^[a-z0-9]{10,40}$/', $task) && ! $request->attributes->has('asset_change_request') && AssetTask::workerRunning();
         if ($background && AssetImportBatch::where(['file_hash' => $hash, 'status' => 'processing'])->where('created_at', '>', now()->subHour())->exists()) {
             return back()->withErrors(['file' => 'This file is already being imported. Wait for it to finish.']);
@@ -176,7 +176,7 @@ class AssetImportController extends Controller
         }
 
         try {
-            return back()->with('success', $this->runImport($batch, $file, $fallbackBranch, AccountabilityContext::fromRequest($request, 'import')));
+            return back()->with('success', $this->runImport($batch, $file, $fallbackBranch, AccountabilityContext::fromRequest($request, 'import'), $request->attributes->get('asset_import_progress')));
         } catch (\Throwable $e) {
             $batch->update(['status' => 'failed']);
             if (! $e instanceof UniqueConstraintViolationException) Log::error('Asset workbook import failed', ['exception' => $e]);

@@ -10,6 +10,7 @@ use App\Support\AssetAudit;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Services\AssetAccountabilityService;
+use App\Services\AssetChangeApprovalService;
 use App\Services\ImageOptimizer;
 use App\Support\AccountabilityContext;
 use App\Services\OneDriveAssetPhotoService;
@@ -57,6 +58,7 @@ class AssetPhotoController extends Controller
         $contents = $this->compressedJpeg($photo);
         $path = $this->storePendingPhoto($photo, $contents);
         AssetPhotoSubmission::create(['asset_id' => $data['asset_id'], 'submission_type' => 'photo_update', 'submitted_by' => $request->user()->id, 'temporary_path' => $path]);
+        AssetChangeApprovalService::notifyApprovers($user, 'sent an asset photo for review.', (string) Asset::find($data['asset_id'])?->name, 'photos');
 
         return back()->with('success', 'Photo submitted for IT review.');
     }
@@ -216,7 +218,7 @@ class AssetPhotoController extends Controller
 
                     if ($accountabilityType === 'shared') {
                         // The team as it is now; people may have moved while the photo waited.
-                        app(AssetAccountabilityService::class)->assignTeam($asset, $teamLeaderId, $this->photoAccountabilityContext($locked));
+                        app(AssetAccountabilityService::class)->assignTeam($asset, $teamLeaderId, $this->photoAccountabilityContext($locked), $accountability['excluded_user_ids'] ?? null);
                     } elseif ($accountableIds) {
                         app(AssetAccountabilityService::class)->assign(
                             $asset,
@@ -329,6 +331,14 @@ class AssetPhotoController extends Controller
             } else {
                 Log::warning('Approved asset photo temporary copy could not be deleted.', ['submission_id' => $submission->id]);
             }
+        }
+        if ((int) $submission->submitted_by !== $reviewerId) {
+            $asset = Asset::find($submission->fresh()->asset_id);
+            $submission->submitter?->notify(new AssetReviewFeedback(
+                'Your asset photo submission was approved.',
+                $asset ? "{$asset->asset_tag} — {$asset->name}" : '',
+                route('admin.assets.entry')
+            ));
         }
 
         return null;

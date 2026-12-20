@@ -27,6 +27,7 @@ beforeEach(function () {
     Schema::dropIfExists('archived_assets');
     Schema::dropIfExists('asset_import_items');
     Schema::dropIfExists('asset_user');
+    Schema::dropIfExists('asset_team_exclusions');
     Schema::dropIfExists('asset_assignments');
     Schema::dropIfExists('asset_photo_submissions');
     Schema::dropIfExists('assets');
@@ -71,6 +72,10 @@ beforeEach(function () {
         $table->string('ip_address')->nullable();
         $table->text('user_agent')->nullable();
         $table->timestamps();
+    });
+    Schema::create('asset_team_exclusions', function (Blueprint $table) {
+        $table->unsignedBigInteger('asset_id');
+        $table->unsignedBigInteger('user_id');
     });
     Schema::create('asset_user', function (Blueprint $table) {
         $table->id();

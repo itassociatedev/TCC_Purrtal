@@ -239,7 +239,7 @@ class AssetArchiveController extends Controller
      * Holders to give back on restore: the archived asset_user rows, or for older rows with only a
      * linked user, that user as personal.
      *
-     * @return array{type: string, ids: list<int>, leader: ?int}
+     * @return array{type: string, ids: list<int>, leader: ?int, excluded?: list<int>}
      */
     private function archivedHolders(ArchivedAsset $archivedAsset): array
     {
@@ -259,7 +259,7 @@ class AssetArchiveController extends Controller
             $ids = array_slice($ids, 0, 1);
         }
 
-        return ['type' => $type, 'ids' => $ids, 'leader' => $leader];
+        return ['type' => $type, 'ids' => $ids, 'leader' => $leader, 'excluded' => $rows->first()['excluded_user_ids'] ?? []];
     }
 
     private function restoreArchivedAssetRelationships(ArchivedAsset $archivedAsset, Asset $asset): void

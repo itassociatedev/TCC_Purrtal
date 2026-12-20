@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\RunAssetApproval;
 use App\Models\Asset;
 use App\Models\AssetApprovalDelegation;
 use App\Models\AssetApprovalHandoff;
@@ -14,57 +15,29 @@ use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Services\AssetChangeApprovalService;
 use App\Support\AssetAccess;
+use App\Support\AssetTask;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use RuntimeException;
 
 class AssetApprovalController extends Controller
 {
+    /** Approving these reads a whole file, which can take minutes. */
+    private const IMPORT_ACTIONS = ['admin.assets.import', 'admin.assets.import-workbook'];
+
+    /** One transfer can hold over a thousand assets; the page shows the first ones and how many more there are. */
+    private const ASSETS_SHOWN = 50;
+
     /** Request data the approval page never shows (full user records, QR secrets, list-only flags). */
     private const HIDDEN_PAYLOAD_KEYS = [
         'accountable_users', 'accountableUsers', 'user', 'supplier', 'open_assignments', 'openAssignments',
         'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status', 'pending_assignment_ids', 'disabled_holders',
     ];
-
-    /** Fields shown side by side when an asset changed after the request was sent. */
-    private const COMPARED_FIELDS = [
-        'name' => 'Asset name', 'asset_tag' => 'Asset tag', 'category' => 'Category', 'classification' => 'Classification',
-        'branch' => 'Branch', 'department' => 'Department', 'area' => 'Area', 'condition' => 'Condition', 'asset_status' => 'Status',
-        'serial_no' => 'Serial no.', 'model_no' => 'Model no.', 'color' => 'Color', 'remarks' => 'Remarks', 'supplier_name' => 'Supplier',
-        'purchase_date' => 'Purchase date', 'warranty_expiration' => 'Warranty', 'unit_value' => 'Unit value', 'qty' => 'Quantity',
-    ];
-
-    /** What approving would change on an asset now: the current value and the value saved in the request. */
-    private static function comparison(AssetChangeRequest $change, Asset $asset, $usersById): array
-    {
-        $payload = $change->payload ?? [];
-        $rows = [];
-        foreach (self::COMPARED_FIELDS as $field => $label) {
-            $then = $payload[$field] ?? null;
-            // A transfer leaves empty fields as they are.
-            if (!array_key_exists($field, $payload) || is_array($then) || (blank($then) && $change->action !== 'admin.assets.update')) {
-                continue;
-            }
-            $now = $asset->getRawOriginal($field);
-            if (str_contains($field, 'date') || $field === 'warranty_expiration') {
-                [$now, $then] = [substr((string) $now, 0, 10), substr((string) $then, 0, 10)];
-            }
-            $same = is_numeric($now) && is_numeric($then) ? (float) $now === (float) $then : trim((string) $now) === trim((string) $then);
-            if (!$same) {
-                $rows[] = ['label' => $label, 'now' => (string) $now, 'then' => (string) $then];
-            }
-        }
-
-        $personField = $change->action === 'admin.assets.update' ? 'user_id' : 'team_leader_id';
-        if (array_key_exists($personField, $payload) && (int) $payload[$personField] !== (int) $asset->user_id) {
-            $rows[] = ['label' => 'Accountable person', 'now' => (string) $asset->assigned_personnel, 'then' => (string) $usersById->get((int) $payload[$personField])?->name];
-        }
-
-        return $rows;
-    }
 
     /** The asset a change request is about. A confirm-return request targets a staff request, not an asset. */
     private static function targetAssetId(AssetChangeRequest $change): ?int
@@ -120,12 +93,13 @@ class AssetApprovalController extends Controller
                 $payload = $change->payload ?? [];
                 return collect([$payload['user_id'] ?? null, $payload['team_leader_id'] ?? null])
                     ->merge(is_array($payload['user_ids'] ?? null) ? $payload['user_ids'] : [])
+                    ->merge(is_array($payload['excluded_user_ids'] ?? null) ? $payload['excluded_user_ids'] : [])
                     ->filter(fn ($id) => is_numeric($id))
                     ->map(fn ($id) => (int) $id);
             })->unique()->values();
             $assetsById = $assetIds->isEmpty()
                 ? collect()
-                : Asset::whereIn('id', $assetIds)->get(['id', 'image_path', 'user_id', 'assigned_personnel', 'updated_at', ...array_keys(self::COMPARED_FIELDS)])->keyBy('id');
+                : Asset::with('excludedUsers:id,name')->whereIn('id', $assetIds)->get(['id', 'image_path', 'updated_at', ...AssetChangeApprovalService::comparedColumns()])->keyBy('id');
             $usersById = $userIds->isEmpty()
                 ? collect()
                 : User::whereIn('id', $userIds)->get(['id', 'name'])->keyBy('id');
@@ -140,6 +114,7 @@ class AssetApprovalController extends Controller
                     ->values();
                 $relatedUserIds = collect([$payload['user_id'] ?? null, $payload['team_leader_id'] ?? null])
                     ->merge(is_array($payload['user_ids'] ?? null) ? $payload['user_ids'] : [])
+                    ->merge(is_array($payload['excluded_user_ids'] ?? null) ? $payload['excluded_user_ids'] : [])
                     ->filter(fn ($id) => is_numeric($id))
                     ->map(fn ($id) => (int) $id)
                     ->unique()
@@ -150,13 +125,21 @@ class AssetApprovalController extends Controller
                     : collect();
 
                 return $requestDetails($change) + [
-                    'newer_assets' => $newer->map(fn (Asset $asset) => [
+                    // Approved in the background right now.
+                    'applying' => $change->status === 'pending' && Cache::has(self::applyingKey($change->id)),
+                    'newer_total' => $newer->count(),
+                    'newer_assets' => $newer->take(self::ASSETS_SHOWN)->map(fn (Asset $asset) => [
                         'id' => $asset->id,
                         'asset_tag' => $asset->asset_tag,
                         'changed_at' => $asset->updated_at,
-                        'changes' => self::comparison($change, $asset, $usersById),
+                        'changes' => AssetChangeApprovalService::changesTo($change, $asset, $usersById),
                     ]),
-                    'related_assets' => $relatedAssetIds->map(fn (int $id) => [
+                    // Saved when the request was sent. Older requests have none: read it now, while the asset still has the old details.
+                    'comparison' => array_slice($change->comparison ?? ($change->status === 'pending' && $newer->isEmpty()
+                        ? AssetChangeApprovalService::comparison($change, $assetsById->only($relatedAssetIds->take(self::ASSETS_SHOWN)->all()), $usersById)
+                        : null) ?? [], 0, self::ASSETS_SHOWN),
+                    'asset_total' => $relatedAssetIds->count(),
+                    'related_assets' => $relatedAssetIds->take(self::ASSETS_SHOWN)->map(fn (int $id) => [
                         'id' => $id,
                         'asset_tag' => $assetsById->get($id)?->asset_tag,
                         'name' => $assetsById->get($id)?->name,
@@ -167,7 +150,8 @@ class AssetApprovalController extends Controller
                         'name' => $usersById->get($id)?->name,
                         'role' => (int) ($payload['team_leader_id'] ?? 0) === $id
                             ? 'Team leader'
-                            : ((int) ($payload['user_id'] ?? 0) === $id ? 'Assignee' : 'Accountable employee'),
+                            : (in_array($id, array_map('intval', (array) ($payload['excluded_user_ids'] ?? [])), true) ? 'Not included'
+                                : ((int) ($payload['user_id'] ?? 0) === $id ? 'Assignee' : 'Accountable employee')),
                     ])->values(),
                 ];
             });
@@ -249,6 +233,7 @@ class AssetApprovalController extends Controller
             : [];
 
         return Inertia::render('Admin/AssetApprovals', [
+            'startedTasks' => session('started_asset_tasks', []),
             'requests' => $requests,
             'pendingChangeIds' => $pendingChangeIds,
             'myRequests' => $myRequests,
@@ -331,12 +316,43 @@ class AssetApprovalController extends Controller
         abort_if($change->status !== 'pending', 422, 'Only pending asset changes can be approved.');
 
         $data = $request->validate(['note' => ['nullable', 'string', 'max:1000'], 'approve_anyway' => ['nullable', 'boolean']]);
-        $error = $this->approveOne($actor, $change, $service, $data['note'] ?? null, $request->boolean('approve_anyway'));
+        if (Cache::has(self::applyingKey($change->id))) {
+            return back()->withErrors(['approval' => self::ALREADY_APPLYING]);
+        }
+        if ($task = $this->approveInBackground($actor, $change, $data['note'] ?? null)) {
+            return back()->with('started_asset_tasks', [$task]);
+        }
+        $error = $this->approveOne($actor, $change, $service, $data['note'] ?? null, $request->boolean('approve_anyway'), null, $result);
         if ($error !== null) {
             return back()->withErrors(['approval' => $error]);
         }
 
-        return back()->with('success', 'Asset change approved and applied.');
+        return back()->with('success', in_array($change->action, self::IMPORT_ACTIONS, true) && $result
+            ? 'Approved. '.$result
+            : 'Asset change approved and applied.');
+    }
+
+    private const ALREADY_APPLYING = 'This request is being approved right now. Wait for it to finish.';
+
+    public static function applyingKey(int $changeId): string
+    {
+        return "asset-approval-{$changeId}";
+    }
+
+    /** Starts an import approval on the background worker. Null when it has to be applied in this request. */
+    private function approveInBackground(User $actor, AssetChangeRequest $change, ?string $note): ?string
+    {
+        if (!in_array($change->action, self::IMPORT_ACTIONS, true) || !AssetTask::workerRunning()) {
+            return null;
+        }
+        // Outlasts the job's own time limit, then frees the request if the worker was stopped halfway.
+        $task = 'approval'.$change->id.'x'.strtolower(Str::random(10));
+        if (Cache::add(self::applyingKey($change->id), true, now()->addMinutes(30))) {
+            AssetTask::put($actor->id, $task, ['type' => 'approval', 'state' => 'queued', 'label' => $change->summary]);
+            RunAssetApproval::dispatch($actor->id, $change->id, $task, $note);
+        }
+
+        return $task;
     }
 
     /**
@@ -355,10 +371,16 @@ class AssetApprovalController extends Controller
         $approved = 0;
         $skipped = 0;
         $failures = [];
+        $started = [];
         AssetChangeRequest::whereIn('id', array_unique($data['ids']))->orderBy('id')->get()
-            ->each(function (AssetChangeRequest $change) use ($actor, $service, $data, &$approved, &$skipped, &$failures) {
-                if ($change->status !== 'pending' || !AssetAccess::canDecide($actor, $change)) {
+            ->each(function (AssetChangeRequest $change) use ($actor, $service, $data, &$approved, &$skipped, &$failures, &$started) {
+                if ($change->status !== 'pending' || !AssetAccess::canDecide($actor, $change) || Cache::has(self::applyingKey($change->id))) {
                     $skipped++;
+
+                    return;
+                }
+                if ($task = $this->approveInBackground($actor, $change, $data['note'] ?? null)) {
+                    $started[] = $task;
 
                     return;
                 }
@@ -370,6 +392,10 @@ class AssetApprovalController extends Controller
                 }
             });
 
+        session()->flash('started_asset_tasks', $started);
+        if ($started && $approved === 0 && $failures === []) {
+            return back();
+        }
         if ($approved === 0 && $failures === []) {
             return back()->withErrors(['approval' => 'Nothing to approve: the selected requests are no longer pending.']);
         }
@@ -383,12 +409,12 @@ class AssetApprovalController extends Controller
     }
 
     /** Applies one pending request and marks it approved. Returns null on success, else the reason it failed. */
-    private function approveOne($actor, AssetChangeRequest $change, AssetChangeApprovalService $service, ?string $note, bool $approveAnyway = false): ?string
+    public function approveOne($actor, AssetChangeRequest $change, AssetChangeApprovalService $service, ?string $note, bool $approveAnyway = false, ?callable $progress = null, ?string &$result = null): ?string
     {
         $onBehalfOf = AssetAccess::decidingOnBehalfOf($actor, $change);
 
         try {
-            DB::transaction(function () use ($change, $actor, $onBehalfOf, $note, $service, $approveAnyway) {
+            DB::transaction(function () use ($change, $actor, $onBehalfOf, $note, $service, $approveAnyway, $progress, &$result) {
                 $lockedChange = AssetChangeRequest::query()->lockForUpdate()->findOrFail($change->id);
                 abort_if($lockedChange->status !== 'pending', 422, 'Only pending asset changes can be approved.');
 
@@ -398,7 +424,7 @@ class AssetApprovalController extends Controller
                     throw ValidationException::withMessages(['approval' => $newer->pluck('asset_tag')->take(3)->implode(', ').' changed after this request was sent. Open the request to compare, then choose "Approve anyway" or reject it.']);
                 }
 
-                $service->apply($lockedChange, $actor);
+                $result = $service->apply($lockedChange, $actor, $progress);
                 $lockedChange->update([
                     'status' => 'approved',
                     'reviewed_by' => $actor->id,
@@ -407,6 +433,13 @@ class AssetApprovalController extends Controller
                     'review_note' => $note,
                     'failure_message' => null,
                 ]);
+                if ((int) $lockedChange->requested_by !== (int) $actor->id) {
+                    $lockedChange->requester?->notify(new AssetReviewFeedback(
+                        'Your asset change request was approved.',
+                        $lockedChange->summary.($result && in_array($lockedChange->action, self::IMPORT_ACTIONS, true) ? '. '.$result : ''),
+                        route('admin.assets.approvals.index', ['tab' => 'changes', 'view' => 'mine'], false)
+                    ));
+                }
             });
         } catch (ValidationException $exception) {
             return implode(' ', collect($exception->errors())->flatten()->all());
@@ -428,6 +461,9 @@ class AssetApprovalController extends Controller
         $actor = $request->user();
         abort_unless(AssetAccess::canDecide($actor, $change), 403, 'Only the IT Supervisor, the EVP, or someone this task was handed to can reject it.');
         abort_if($change->status !== 'pending', 422, 'Only pending asset changes can be rejected.');
+        if (Cache::has(self::applyingKey($change->id))) {
+            return back()->withErrors(['approval' => self::ALREADY_APPLYING]);
+        }
 
         $onBehalfOf = AssetAccess::decidingOnBehalfOf($actor, $change);
 

@@ -86,6 +86,21 @@ function DetailInput({ field, value, options, label, onSave, disabled }) {
     );
 }
 
+// People removed from a team on this page start removed for the next assets of that team, until this tab closes.
+const removedKey = (branch, department) => `assetTeamRemoved:${branch || ''}|${department}`;
+const lastRemoved = (branch, department) => {
+    try {
+        return JSON.parse(sessionStorage.getItem(removedKey(branch, department)));
+    } catch {
+        return null;
+    }
+};
+const rememberRemoved = (branch, department, ids) => {
+    try {
+        sessionStorage.setItem(removedKey(branch, department), JSON.stringify(ids));
+    } catch { /* Storage is off: the next assets just start with the whole team. */ }
+};
+
 /** Individual or Shared, then who. Saved with a button, because people are told about it. */
 function AccountabilityInput({ rows, users, departments, onSave, label, saveLabel = 'Save' }) {
     const own = uniq(rows.map(row => row.department).filter(Boolean));
@@ -93,7 +108,15 @@ function AccountabilityInput({ rows, users, departments, onSave, label, saveLabe
     const [userId, setUserId] = useState('');
     const [department, setDepartment] = useState(own.length === 1 ? own[0] : '');
     const [leaderId, setLeaderId] = useState('');
+    const [excludedIds, setExcludedIds] = useState(null);
     const branches = uniq(rows.map(row => row.branch));
+    const removed = excludedIds ?? lastRemoved(branches[0], department);
+    const save = () => {
+        if (type === 'individual') return onSave({ type, user_id: Number(userId) });
+        if (branches.length > 1) return onSave({ type, department, leader_id: null, excluded_user_ids: null });
+        rememberRemoved(branches[0], department, removed || []);
+        return onSave({ type, department, leader_id: leaderId || null, excluded_user_ids: removed });
+    };
 
     return (
         <fieldset className="min-w-0 space-y-2">
@@ -113,12 +136,12 @@ function AccountabilityInput({ rows, users, departments, onSave, label, saveLabe
             )}
             {type === 'shared' && (
                 <>
-                    <select aria-label="Department sharing it" value={department} onChange={event => setDepartment(event.target.value)} className={control}>
+                    <select aria-label="Department sharing it" value={department} onChange={event => { setDepartment(event.target.value); setExcludedIds(null); }} className={control}>
                         <option value="">Choose department</option>
                         {uniq([...own, ...departments]).map(name => <option key={name}>{name}</option>)}
                     </select>
                     {department && (branches.length === 1
-                        ? <SharedTeamField branch={branches[0] || ''} department={department} leaderId={leaderId} onLeaderChange={setLeaderId} />
+                        ? <SharedTeamField branch={branches[0] || ''} department={department} leaderId={leaderId} onLeaderChange={setLeaderId} excludedIds={removed} onExcludedChange={setExcludedIds} />
                         : <p className="text-xs text-gray-600">These assets are in {branches.length} branches. Each one is shared by the team in its own branch.</p>)}
                 </>
             )}
@@ -126,7 +149,7 @@ function AccountabilityInput({ rows, users, departments, onSave, label, saveLabe
                 <button
                     type="button"
                     disabled={type === 'individual' ? !userId : !department}
-                    onClick={() => onSave(type === 'individual' ? { type, user_id: Number(userId) } : { type, department, leader_id: branches.length === 1 ? leaderId || null : null })}
+                    onClick={save}
                     className={mainButton}
                 >
                     {saveLabel}
@@ -156,8 +179,17 @@ function BulkDetail({ field, options, total, onSave }) {
 function SharedSuggestion({ person, rows, onShare, onKeep, busy, problem }) {
     const [open, setOpen] = useState(false);
     const [left, setLeft] = useState([]);
+    const [leaderId, setLeaderId] = useState(person.id);
+    const [excludedIds, setExcludedIds] = useState(null);
     const names = useMemo(() => uniq(rows.map(row => row.name)).map(name => [name, rows.filter(row => row.name === name)]), [rows]);
     const chosen = rows.filter(row => !left.includes(row.name));
+    const branches = uniq(rows.map(row => row.branch));
+    const removed = excludedIds ?? lastRemoved(branches[0], person.department);
+    const share = () => {
+        if (branches.length > 1) return onShare(chosen, {});
+        rememberRemoved(branches[0], person.department, removed || []);
+        return onShare(chosen, { leader_id: leaderId || null, excluded_user_ids: removed });
+    };
 
     return (
         <section className="rounded-lg border border-indigo-200 bg-indigo-50 p-4">
@@ -182,7 +214,8 @@ function SharedSuggestion({ person, rows, onShare, onKeep, busy, problem }) {
                             </label>
                         ))}
                     </div>
-                    <button type="button" disabled={busy || !chosen.length} onClick={() => onShare(chosen)} className={mainButton}>Change {count(chosen.length, 'asset')} to shared</button>
+                    {branches.length === 1 && <SharedTeamField branch={branches[0] || ''} department={person.department} leaderId={leaderId} onLeaderChange={setLeaderId} excludedIds={removed} onExcludedChange={setExcludedIds} />}
+                    <button type="button" disabled={busy || !chosen.length} onClick={share} className={mainButton}>Change {count(chosen.length, 'asset')} to shared</button>
                 </div>
             )}
             {problem && <p role="alert" className="mt-2 text-sm font-semibold text-red-700">{problem}</p>}
@@ -402,7 +435,7 @@ export default function AssetMissingDetails({ auth, assets = [], users = [], dep
         if (draft) {
             return (
                 <div className="text-sm text-gray-800">
-                    {draft.type === 'shared' ? `Shared by ${draft.department}` : `Individual: ${users.find(user => user.id === draft.user_id)?.name}`}
+                    {draft.type === 'shared' ? `Shared by ${draft.department}${draft.excluded_user_ids?.length ? `, ${draft.excluded_user_ids.length} not included` : ''}` : `Individual: ${users.find(user => user.id === draft.user_id)?.name}`}
                     <button type="button" onClick={() => dropDraft(ids, 'accountability')} className={linkButton}>Change</button>
                 </div>
             );
@@ -474,7 +507,7 @@ export default function AssetMissingDetails({ auth, assets = [], users = [], dep
                         rows={list}
                         busy={busy > 0}
                         problem={problems[`person:${person.id}`]}
-                        onShare={chosen => submit(`person:${person.id}`, [{ ids: chosen.map(row => row.id), field: 'accountability', type: 'shared', department: person.department, leader_id: person.id, from: person.id }], `Shared by ${person.department}`)}
+                        onShare={(chosen, team) => submit(`person:${person.id}`, [{ ids: chosen.map(row => row.id), field: 'accountability', type: 'shared', department: person.department, leader_id: person.id, from: person.id, ...team }], `Shared by ${person.department}`)}
                         onKeep={kept => submit(`person:${person.id}`, [{ ids: kept.map(row => row.id), field: 'keep_individual', from: person.id }], `${person.name} stays individual`)}
                     />
                 ))}
@@ -498,7 +531,7 @@ export default function AssetMissingDetails({ auth, assets = [], users = [], dep
                         <div className="p-4">
                             <h3 ref={heading} tabIndex={-1} className="text-lg font-bold text-gray-900 focus:outline-none">{field.label}</h3>
                             <p className="text-sm text-gray-600">{missing[current] ? `${count(missing[current], 'asset')} missing this.${current === 'accountability' || needsApproval ? '' : ' Entries save as you go.'}` : 'Every asset has this detail.'}</p>
-                            {current === 'accountability' && <p className="text-sm text-gray-600"><b>Individual</b> means one person. <b>Shared</b> means the whole department, with the leader&apos;s name shown.</p>}
+                            {current === 'accountability' && <p className="text-sm text-gray-600"><b>Individual</b> means one person. <b>Shared</b> means the whole department, with the leader&apos;s name shown. Use × to remove people; the next assets of that team start with the same people removed.</p>}
                             <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                                 <label className="text-sm font-semibold text-gray-700">Show
                                     <select value={groupBy} onChange={event => setGroupBy(event.target.value)} className={`${control} mt-1 font-normal`}>

@@ -223,7 +223,7 @@ class AssetRecordSafetyTest extends TestCase
             ->assertSessionHas('success', fn ($text) => str_contains($text, '1 earlier holder(s)'));
 
         $restored = Asset::where('asset_tag', 'GH-00001')->firstOrFail();
-        $this->assertSame(['type' => 'shared', 'ids' => [$stays->id], 'leader' => $stays->id], $this->holders($restored));
+        $this->assertSame(['type' => 'shared', 'ids' => [$stays->id], 'leader' => $stays->id, 'excluded' => []], $this->holders($restored));
         $this->assertSame([$restored->id, $this->supervisor->id, null], array_values(AssetPhotoSubmission::firstOrFail()->only(['asset_id', 'submitted_by', 'reviewed_by'])));
     }
 

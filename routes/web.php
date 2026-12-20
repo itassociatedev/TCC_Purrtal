@@ -75,6 +75,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         return response()->json([
             'notifications' => (clone $query)->latest()->limit(30)->get(),
             'unread' => (clone $query)->whereNull('read_at')->count(),
+            // The regular bell, in the same check so the page does not have to ask twice.
+            'portal' => [
+                'notifications' => NotificationController::portalNotifications($request->user())->latest()->limit(20)->get(),
+                'unread' => NotificationController::portalNotifications($request->user())->whereNull('read_at')->count(),
+                'total' => NotificationController::portalNotifications($request->user())->count(),
+            ],
         ]);
     })->middleware('throttle:30,1')->name('notifications.ticketing-feed');
 

@@ -14,6 +14,8 @@ use Illuminate\Validation\ValidationException;
  * Who holds a shared asset: the whole department, in the asset's branch only. Departments that move between
  * branches (config asset-accountability.roving_departments) count in full for every branch.
  *
+ * IT can leave people out of a single asset (asset_team_exclusions).
+ *
  * This is the only place the rule is written. The forms ask for it through admin.assets.shared-team.
  */
 final class SharedTeam
@@ -52,6 +54,17 @@ final class SharedTeam
             ->get();
 
         return self::inDirectoryOrder($members);
+    }
+
+    /** The team without the people IT left out of one asset. Somebody must stay accountable. */
+    public static function without(Collection $members, array $excludedIds): Collection
+    {
+        $left = $members->whereNotIn('id', $excludedIds)->values();
+        if ($members->isNotEmpty() && $left->isEmpty()) {
+            throw ValidationException::withMessages(['user_ids' => 'Keep at least one person accountable for this asset.']);
+        }
+
+        return $left;
     }
 
     /**

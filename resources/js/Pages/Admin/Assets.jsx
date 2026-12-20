@@ -111,7 +111,14 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
     // CUSTOM SYSTEM ALERT MODAL STATE
     const [alertDialog, setAlertDialog] = useState({ isOpen: false, title: '', message: '', type: 'success' });
-    const closeAlert = () => setAlertDialog(prev => ({ ...prev, isOpen: false }));
+    const [alertPaused, setAlertPaused] = useState(false);
+    const closeAlert = () => { setAlertPaused(false); setAlertDialog(prev => ({ ...prev, isOpen: false })); };
+    // It covers the page, so it closes by itself; errors stay longer, and it waits while the mouse is on it.
+    useEffect(() => {
+        if (!alertDialog.isOpen || alertPaused) return undefined;
+        const timer = setTimeout(closeAlert, alertDialog.type === 'success' ? 5000 : 10000);
+        return () => clearTimeout(timer);
+    }, [alertDialog, alertPaused]);
 
     // Already limited to the user's branch / team by the server.
     const safeAssets = rawAssets.filter(Boolean);
@@ -231,7 +238,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         id: '', name: '', asset_tag: '', category: '', classification: '', department: '',
         branch: '', user_id: '', assigned_personnel: '', area: '', purchase_date: '', supplier_id: '', supplier_name: '',
         warranty_expiration: '', condition: 'Good', unit_value: 0, qty: 1, asset_status: 'New',
-        accountability_type: 'individual', user_ids: [], team_leader_id: '',
+        accountability_type: 'individual', user_ids: [], team_leader_id: '', excluded_user_ids: null,
         model_no: '', serial_no: '', color: '', remarks: '', image: null
     });
     const categoryOptionsFor = selected => [...new Set([...configuredCategories, ...(selected ? [selected] : [])])].sort();
@@ -247,7 +254,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
 
     const bulkTransferForm = useForm({
-        ids: [], user_id: '', user_ids: [], team_leader_id: '', accountability_type: 'individual', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
+        ids: [], user_id: '', user_ids: [], team_leader_id: '', excluded_user_ids: null, accountability_type: 'individual', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
     });
     const safeFormatDate = (dateString) => {
         if (!dateString) return '-';
@@ -529,7 +536,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const handleBulkTransferSubmit = (e) => { 
         e.preventDefault(); 
         router.post(route('admin.assets.bulk-transfer'), 
-            { ids: selectedAssets, user_id: bulkTransferForm.data.user_id, user_ids: [bulkTransferForm.data.user_id].filter(Boolean), team_leader_id: bulkTransferForm.data.team_leader_id, accountability_type: bulkTransferForm.data.accountability_type, branch: bulkTransferForm.data.branch, department: bulkTransferForm.data.department },
+            { ids: selectedAssets, user_id: bulkTransferForm.data.user_id, user_ids: [bulkTransferForm.data.user_id].filter(Boolean), team_leader_id: bulkTransferForm.data.team_leader_id, excluded_user_ids: bulkTransferForm.data.branch && bulkTransferForm.data.department ? bulkTransferForm.data.excluded_user_ids : null, accountability_type: bulkTransferForm.data.accountability_type, branch: bulkTransferForm.data.branch, department: bulkTransferForm.data.department },
             { preserveScroll: true, onError: failed => bulkTransferForm.setError(failed), onSuccess: () => { closeBulkTransferModal(); setSelectedAssets([]); setShowOnlySelected(false); } }
         ); 
     };
@@ -1622,6 +1629,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     accountabilityType={data.accountability_type}
                                     userId={data.user_id}
                                     teamLeaderId={data.team_leader_id}
+                                    excludedIds={data.excluded_user_ids}
                                     errors={errors}
                                     onChange={changes => setData(current => ({ ...current, ...changes }))}
                                 />
@@ -1936,6 +1944,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 department={bulkTransferForm.data.department}
                                 leaderId={bulkTransferForm.data.team_leader_id}
                                 onLeaderChange={id => bulkTransferForm.setData('team_leader_id', id)}
+                                excludedIds={bulkTransferForm.data.excluded_user_ids}
+                                onExcludedChange={ids => bulkTransferForm.setData('excluded_user_ids', ids)}
                             />
                         ) : (
                             <p className="text-xs text-gray-500">Each asset is shared with the whole department in its branch. Whatever is left empty above stays as it is on each asset.</p>
@@ -2080,7 +2090,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
             {/* CUSTOM SYSTEM ALERT MODAL */}
             <Modal show={alertDialog.isOpen} onClose={closeAlert} maxWidth="sm">
-                <div className="p-6 text-center">
+                <div className="p-6 text-center" onMouseEnter={() => setAlertPaused(true)} onMouseLeave={() => setAlertPaused(false)}>
                     <div className={`mx-auto flex items-center justify-center h-12 w-12 rounded-full mb-4 ${alertDialog.type === 'success' ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600'}`}>
                         {alertDialog.type === 'success' ? (
                             <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" /></svg>

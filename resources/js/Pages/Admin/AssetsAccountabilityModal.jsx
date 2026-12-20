@@ -20,7 +20,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
     const [branch, setBranch] = useState(valueOf(asset?.branch));
     const [department, setDepartment] = useState(valueOf(asset?.department));
     const [area, setArea] = useState(valueOf(asset?.area));
-    const form = useForm({ type: 'individual', user_ids: [], team_leader_id: null });
+    const form = useForm({ type: 'individual', user_ids: [], team_leader_id: null, excluded_user_ids: null });
     const [droppedHolders, setDroppedHolders] = useState([]);
 
     useEffect(() => {
@@ -42,6 +42,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
             type: isShared ? 'shared' : 'individual',
             user_ids: isShared ? [] : existingIds.slice(0, 1),
             team_leader_id: isShared ? (leader?.id || null) : (existingIds[0] || null),
+            excluded_user_ids: null,
         });
         setDroppedHolders(currentHolders.filter(user => !pickableIds.has(Number(user.id))).map(user => user.name || `Employee #${user.id}`));
         setBranch(nextBranch);
@@ -171,6 +172,9 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                 department={department}
                                 leaderId={form.data.team_leader_id}
                                 onLeaderChange={id => form.setData('team_leader_id', id)}
+                                assetId={asset?.id}
+                                excludedIds={form.data.excluded_user_ids}
+                                onExcludedChange={ids => form.setData('excluded_user_ids', ids)}
                                 error={form.errors.user_ids || form.errors.team_leader_id}
                             />
                         ) : (
