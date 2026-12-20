@@ -75,7 +75,9 @@ class AssetQrCode
             return true;
         }
 
-        return Schema::hasColumn('archived_assets', 'qr_code')
+        static $archiveHasCodes = false; // asked once: an import makes thousands of codes
+
+        return ($archiveHasCodes = $archiveHasCodes ?: Schema::hasColumn('archived_assets', 'qr_code'))
             && DB::table('archived_assets')->where('qr_code', $code)->exists();
     }
 }

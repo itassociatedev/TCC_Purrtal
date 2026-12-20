@@ -782,7 +782,8 @@ export const getAssetLinks = (auth) => {
         links.push({
             label: 'Asset Overview',
             href: route('admin.assets.index'),
-            active: route().current('admin.assets.index'),
+            // Missing Details opens from a button on the Asset List.
+            active: route().current('admin.assets.index') || route().current('admin.assets.missing-details'),
         });
     }
 
@@ -792,14 +793,6 @@ export const getAssetLinks = (auth) => {
             label: 'Asset Entry',
             href: route('admin.assets.entry'),
             active: route().current('admin.assets.entry'),
-        });
-    }
-
-    if (access.canEdit) {
-        links.push({
-            label: 'Missing Details',
-            href: route('admin.assets.missing-details'),
-            active: route().current('admin.assets.missing-details'),
         });
     }
 

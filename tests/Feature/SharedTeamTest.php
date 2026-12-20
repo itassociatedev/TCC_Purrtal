@@ -203,6 +203,33 @@ class SharedTeamTest extends TestCase
         $this->assertSame(['Dan Disabled', 'Lea Leader'], $this->holderNames($asset));
     }
 
+    public function test_a_team_check_leaves_correct_assets_alone_and_repairs_the_others(): void
+    {
+        $leader = $this->staff('Lea Leader', 'Cashier Team Leader');
+        $member = $this->staff('Mia Member');
+        $assets = collect(range(1, 4))->map(fn ($number) => $this->share($this->asset("MKT-0000{$number}")));
+        $service = app(AssetAccountabilityService::class);
+        $logs = \App\Models\SystemLog::where('action', 'Assign Accountability')->count();
+
+        \DB::enableQueryLog();
+        $service->refreshTeams(null, $this->ctx());
+        $this->assertLessThan(30, count(\DB::getQueryLog())); // not several per asset
+        $this->assertSame($logs, \App\Models\SystemLog::where('action', 'Assign Accountability')->count());
+
+        // Each kind of difference is noticed: a missing person, an old name, a shown person who is not the leader.
+        $assets[0]->accountableUsers()->detach($member->id);
+        $assets[1]->forceFill(['assigned_personnel' => 'Old Name'])->save();
+        \DB::table('asset_user')->where('asset_id', $assets[2]->id)->update(['is_team_leader' => false]);
+        $kept = \DB::table('asset_user')->where('asset_id', $assets[0]->id)->where('user_id', $leader->id)->value('id');
+        $service->refreshTeams(['Cashier'], $this->ctx());
+
+        $this->assertSame(['Lea Leader', 'Mia Member'], $this->holderNames($assets[0]));
+        $this->assertSame($kept, \DB::table('asset_user')->where('asset_id', $assets[0]->id)->where('user_id', $leader->id)->value('id'));
+        $this->assertSame('Lea Leader', $assets[1]->fresh()->assigned_personnel);
+        $this->assertSame($leader->id, (int) \DB::table('asset_user')->where('asset_id', $assets[2]->id)->where('is_team_leader', true)->value('user_id'));
+        $this->assertSame($logs + 3, \App\Models\SystemLog::where('action', 'Assign Accountability')->count());
+    }
+
     public function test_moving_a_shared_asset_to_another_branch_gives_it_to_that_team(): void
     {
         $this->staff('Mia Makati');

@@ -41,9 +41,9 @@ const th = 'whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase t
 const td = 'whitespace-nowrap px-4 py-3';
 
 /** Asset History: what a user added, archived or asked to restore, and everything of theirs IT rejected. Executives and the IT Supervisor see everyone's. */
-export default function AssetHistory({ added, archived, requests, rejected, rejectedScope = 'all', canSwitchRejectedScope = false, seesEverything = false, filters = {} }) {
+export default function AssetHistory({ counts = {}, added, archived, requests, rejected, rejectedScope = 'all', canSwitchRejectedScope = false, seesEverything = false, filters = {} }) {
     const { auth } = usePage().props;
-    const [tab, setTab] = useState(filters.tab || 'archived');
+    const tab = filters.tab || 'archived';
     const [search, setSearch] = useState(filters.search || '');
     const [from, setFrom] = useState(filters.from || '');
     const [to, setTo] = useState(filters.to || '');
@@ -96,18 +96,19 @@ export default function AssetHistory({ added, archived, requests, rejected, reje
     };
 
     const tabs = [
-        ['archived', `Archived (${archived?.total ?? archivedRows.length})`],
-        ['added', `Added (${added?.total ?? addedRows.length})`],
-        ['requests', `Requests (${requests?.total ?? requestRows.length})`],
-        ['rejected', `Rejected (${rejected?.total ?? rejectedRows.length})`],
+        ['archived', `Archived (${counts.archived ?? 0})`],
+        ['added', `Added (${counts.added ?? 0})`],
+        ['requests', `Requests (${counts.requests ?? 0})`],
+        ['rejected', `Rejected (${counts.rejected ?? 0})`],
     ];
 
     const changeTab = nextTab => {
-        setTab(nextTab);
-        if (nextTab !== 'requests') {
-            setStatus('');
-            setAction('');
-        }
+        if (nextTab === tab) return;
+        setStatus('');
+        setAction('');
+        const params = { tab: nextTab, search: search.trim(), from, to };
+        if (canSwitchRejectedScope && rejectedScope === 'all') params.scope = 'all';
+        router.get(route('admin.assets.history'), params, { preserveState: true, preserveScroll: true });
     };
 
     return (

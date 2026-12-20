@@ -21,7 +21,7 @@ use App\Services\ImageOptimizer;
 use App\Services\TicketAccess;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
-use App\Support\AssetListRows;
+use App\Support\AssetPageRows;
 use App\Support\SharedTeam;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -79,7 +79,7 @@ class AssetController extends Controller
         $users = $this->pickerUsers();
 
         return Inertia::render('Admin/Assets', [
-            'assets' => AssetListRows::for($user),
+            ...AssetPageRows::props('list', $user),
             // Paper acknowledgments: only users who may assign assets directly.
             'acknowledgmentEnabled' => (bool) config('asset-accountability.acknowledgment_enabled', false),
             'canRecordPaperAcknowledgment' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
@@ -91,6 +91,15 @@ class AssetController extends Controller
             'canArchiveAssets' => AssetAccess::allows($user, AssetAccess::ARCHIVE),
             'access' => AssetAccess::capabilities($user),
         ]);
+    }
+
+    /** The next part of a page's assets. Which ones is up to the browser; what the user may see is checked here. */
+    public function rows(Request $request, string $page)
+    {
+        abort_unless(AssetPageRows::allows($page, $request->user()), 403);
+        $ids = $request->validate(['ids' => 'required|array|max:'.AssetPageRows::PART, 'ids.*' => 'integer'])['ids'];
+
+        return response()->json(AssetPageRows::rows($page, $request->user(), $ids));
     }
 
     public function entry()
@@ -109,25 +118,11 @@ class AssetController extends Controller
         $this->attachDraftAssetData($rejectedPhotoSubmissions);
 
         $users = $this->pickerUsers();
-        $assets = Asset::select('id', 'name', 'asset_tag', 'image_path', 'branch')
-            ->visibleTo($user)
-            ->withExists([
-                'photoSubmissions as has_pending_photo' => fn ($query) => $query->where('status', 'pending'),
-                'photoSubmissions as has_approved_photo' => fn ($query) => $query
-                    ->where('status', 'approved')
-                    ->whereNotNull('onedrive_item_id'),
-            ])
-            ->orderBy('asset_tag')
-            ->get()
-            ->each(function (Asset $asset) {
-                $asset->setAttribute('has_pending_photo', (bool) $asset->has_pending_photo);
-                $asset->setAttribute('has_approved_photo', (bool) $asset->has_approved_photo);
-            });
 
         return Inertia::render('Admin/AssetEntry', [
             // Entry-only roles can submit photos for any existing asset, but do
             // not receive the full asset-management record creation privileges.
-            'assets' => $assets,
+            ...AssetPageRows::props('entry', $user),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'branches' => $this->branchOptions($user),
             'departments' => Department::all(),

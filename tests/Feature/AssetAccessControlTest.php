@@ -87,6 +87,41 @@ class AssetAccessControlTest extends TestCase
         $this->assertDatabaseHas('assets', ['id' => $mine->id]);
     }
 
+    public function test_a_long_list_opens_with_its_first_assets_and_the_rest_follows_the_same_access(): void
+    {
+        $row = fn (int $number, string $branch, string $code) => ['name' => 'Chair', 'asset_tag' => sprintf('%s-%05d', $code, $number), 'branch' => $branch,
+            'created_at' => now()->subDays(2), 'updated_at' => now()->subDays(2)];
+        foreach (array_chunk(array_map(fn ($number) => $row($number, 'Makati', 'MKT'), range(1, 1200)), 200) as $rows) {
+            Asset::insert($rows);
+        }
+        Asset::insert($row(1, 'Alabang', 'ALB'));
+        $hidden = Asset::where('asset_tag', 'ALB-00001')->value('id');
+        $changed = Asset::where('asset_tag', 'MKT-00007')->first();
+        $changed->update(['name' => 'Just renamed']);
+
+        $props = null;
+        $this->actingAs($this->userWithPosition('Clinic Operations Manager - Makati'))->get(route('admin.assets.index'))->assertOk()
+            ->assertInertia(function ($page) use (&$props) {
+                $props = $page->toArray()['props'];
+
+                return $page;
+            });
+        $this->assertCount(101, $props['assets']); // the first 100, and what was just changed
+        $this->assertContains('Just renamed', array_column($props['assets'], 'name'));
+        $this->assertCount(1200, $props['assetIds']);
+        $this->assertNotContains($hidden, $props['assetIds']);
+
+        $rest = array_values(array_diff($props['assetIds'], array_column($props['assets'], 'id')));
+        $this->assertSame($rest, array_column($this->postJson(route('admin.assets.rows', 'list'), ['ids' => [...$rest, $hidden]])->assertOk()->json(), 'id'));
+        $this->postJson(route('admin.assets.rows', 'list'), ['ids' => range(1, 2001)])->assertUnprocessable();
+        $this->postJson(route('admin.assets.rows', 'missing-details'), ['ids' => $rest])->assertForbidden();
+
+        $this->actingAs($this->userWithPosition('Cashier Assistant'));
+        foreach (['list', 'entry', 'missing-details', 'stickers'] as $page) {
+            $this->postJson(route('admin.assets.rows', $page), ['ids' => $rest])->assertForbidden();
+        }
+    }
+
     public function test_team_leader_sees_only_their_team_in_their_branch(): void
     {
         $leader = $this->userWithPosition('Cashier Team Leader', 'Cashier');
@@ -311,14 +346,16 @@ class AssetAccessControlTest extends TestCase
             ->assertInertia(fn ($page) => $page
                 ->component('Admin/AssetHistory')
                 ->where('seesEverything', false)
-                ->has('requests.data', 1)
-                ->has('added.data', 0));
+                ->where('counts.requests', 1)
+                ->where('counts.added', 0)
+                ->where('requests', null));
+        $this->get(route('admin.assets.history', ['tab' => 'requests']))->assertInertia(fn ($page) => $page->has('requests.data', 1)->where('added', null));
 
-        $this->actingAs($supervisor)->get(route('admin.assets.history'))
+        $this->actingAs($supervisor)->get(route('admin.assets.history', ['tab' => 'added']))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->where('seesEverything', true)
-                ->has('requests.data', 2)
+                ->where('counts.requests', 2)
                 ->has('added.data', 1)
                 ->where('added.data.0.created_by', $supervisor->id));
     }
@@ -357,6 +394,51 @@ class AssetAccessControlTest extends TestCase
         $this->actingAs($supervisor)->get(route('admin.assets.history', ['tab' => 'rejected', 'search' => 'blurry']))
             ->assertInertia(fn ($page) => $page->has('rejected.data', 1)->where('rejected.data.0.kind', 'photo'));
     }
+
+    public function test_rejected_pages_mix_photos_and_requests_newest_first(): void
+    {
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        foreach (range(1, 20) as $minute) {
+            $common = ['status' => 'rejected', 'reviewed_by' => $supervisor->id, 'reviewed_at' => now()->subMinutes($minute)];
+            $minute % 2
+                ? AssetChangeRequest::create($common + ['requested_by' => $supervisor->id, 'action' => 'admin.assets.update', 'summary' => 'x', 'payload' => [], 'review_note' => "No {$minute}"])
+                : AssetPhotoSubmission::create($common + ['submission_type' => 'new_asset', 'submitted_by' => $supervisor->id, 'temporary_path' => 'x.jpg', 'rejection_reason' => "No {$minute}"]);
+        }
+
+        $reasons = function (int $number) use ($supervisor) {
+            $response = $this->actingAs($supervisor)->get(route('admin.assets.history', ['tab' => 'rejected', 'rejected_page' => $number]))
+                ->assertInertia(fn ($page) => $page->where('counts.rejected', 20)->where('rejected.total', 20)->etc());
+
+            return array_column($response->viewData('page')['props']['rejected']['data'], 'reason');
+        };
+        $this->assertSame(array_map(fn ($minute) => "No {$minute}", range(1, 20)), [...$reasons(1), ...$reasons(2)]);
+    }
+
+    public function test_approvals_filters_also_limit_what_select_all_approves(): void
+    {
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $make = fn (array $data) => AssetChangeRequest::create($data + ['requested_by' => $associate->id, 'action' => 'admin.assets.update', 'summary' => 'Edit asset: MKT-00077', 'payload' => [], 'status' => 'pending']);
+        $edit = $make([]);
+        $archive = $make(['action' => 'admin.assets.archive', 'summary' => 'Archive asset: MKT-00088']);
+        $archive->forceFill(['created_at' => now()->subDays(10)])->save();
+        $make(['status' => 'rejected', 'review_note' => 'Wrong serial', 'reviewed_by' => $supervisor->id, 'reviewed_at' => now()]);
+        $make(['status' => 'approved', 'reviewed_by' => $supervisor->id, 'reviewed_at' => now()]);
+
+        $this->actingAs($supervisor);
+        $pending = fn (array $filters, array $ids) => $this->get(route('admin.assets.approvals.index', $filters))
+            ->assertInertia(fn ($page) => $page->where('pendingChangeIds', $ids)->has('requests.data', count($ids))->where('pendingTotal', 2));
+        $pending([], [$edit->id, $archive->id]);
+        $pending(['search' => '00088'], [$archive->id]);
+        $pending(['search' => $associate->name], [$edit->id, $archive->id]);
+        $pending(['action' => 'admin.assets.update'], [$edit->id]);
+        $pending(['from' => now()->toDateString(), 'to' => now()->toDateString()], [$edit->id]);
+        $pending(['to' => now()->subDays(10)->toDateString()], [$archive->id]);
+
+        $this->get(route('admin.assets.approvals.index', ['view' => 'history', 'status' => 'rejected', 'search' => 'serial']))
+            ->assertInertia(fn ($page) => $page->has('history.data', 1)->where('history.data.0.review_note', 'Wrong serial'));
+    }
+
     public function test_rejected_tab_scope_it_staff_switch_while_approvers_and_inventory_do_not(): void
     {
         $supervisor = $this->userWithPosition('IT Team Leader', 'IT');

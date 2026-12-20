@@ -7,10 +7,13 @@ import AssetRegisterForm from '@/Pages/Admin/AssetRegisterForm';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import PaginationControls from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
+import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 
-export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
+export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
+    const assetRows = useAssetRows('entry', firstAssets, assetIds);
+    const assets = assetRows.rows;
     // Tier flags from App\Support\AssetAccess; the server checks every action again.
     const access = auth?.user?.asset_access || {};
     const branchOptions = useMemo(() => {
@@ -166,6 +169,8 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                         <p className="mt-1 text-sm text-gray-500">Use the phone camera or choose an existing image. Photos remain private until IT approves them. Assets with an existing or pending photo are hidden from this selection.</p>
                     </div>
                     {successMessage && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{successMessage}</div>}
+
+                    <AssetRowsNotice rows={assetRows} className="" />
 
                     {/* Progress: what still needs a photo, for the chosen branch (or all). Tap a branch below to work on it. */}
                     <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">

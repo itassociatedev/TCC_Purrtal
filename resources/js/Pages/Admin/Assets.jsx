@@ -4,6 +4,7 @@ import SidebarLayout from '@/Layouts/SidebarLayout';
 import axios from 'axios';
 import { newTaskId, trackTask } from '@/Utils/assetTasks';
 import SortTh, { useSort } from '@/Components/SortTh';
+import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -39,7 +40,7 @@ const getSafeStr = (val) => {
     return String(val).toLowerCase().trim();
 };
 
-export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
+export default function Assets({ auth, assets, assetIds, suppliers, branches, users, departments, assetOptions = {}, canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -66,7 +67,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }[access.tier];
 
     // SAFE DATA ARRAYS
-    const rawAssets = getArray(assets);
+    const assetRows = useAssetRows('list', assets, assetIds);
+    const rawAssets = assetRows.rows;
     const safeUsers = getArray(users);
     const safeSuppliers = getArray(suppliers);
     const safeDepartments = getArray(departments);
@@ -75,9 +77,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const configuredConditions = getArray(assetOptions?.conditions);
     const areasByBranch = assetOptions?.areasByBranch || {};
 
-    let safeBranches = getArray(branches);
-    if (safeBranches.length === 0) safeBranches = getArray(system?.branches);
-    if (safeBranches.length === 0) safeBranches = ['Makati', 'Greenhills', 'Alabang'];
+    // Kept between renders: the totals below go through every asset again whenever this or the assets change.
+    const safeBranches = useMemo(() => {
+        const given = getArray(branches).length ? getArray(branches) : getArray(system?.branches);
+        return given.length ? given : ['Makati', 'Greenhills', 'Alabang'];
+    }, [branches, system?.branches]);
     const branchOptions = [...new Set([...safeBranches.map(branchName), 'Unassigned'].filter(Boolean))];
 
     const allDepartments = [...new Set([
@@ -121,7 +125,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, [alertDialog, alertPaused]);
 
     // Already limited to the user's branch / team by the server.
-    const safeAssets = rawAssets.filter(Boolean);
+    const safeAssets = rawAssets;
 
     // Archive dialog (photo required for every asset).
     const [archiveTargets, setArchiveTargets] = useState([]);
@@ -173,7 +177,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, []);
 
     const classifications = ['Capex', 'Non-Capex', 'Consumable'];
-    const conditions = [...new Set([...configuredConditions, ...rawAssets.map(asset => asset?.condition).filter(Boolean)])].sort();
+    const conditions = useMemo(() => [...new Set([...configuredConditions, ...rawAssets.map(asset => asset?.condition).filter(Boolean)])].sort(), [assetOptions, rawAssets]);
 
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
@@ -472,7 +476,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const displayedAssets = useMemo(() => {
         let processed = [...filteredAssets];
         if (showOnlySelected) {
-            processed = processed.filter(a => selectedAssets.includes(a.id));
+            const selected = new Set(selectedAssets);
+            processed = processed.filter(a => selected.has(a.id));
         }
         // Ticked rows stay where they are (they are no longer moved to the top of the list).
         return processed;
@@ -789,7 +794,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         url.searchParams.delete('view_asset');
         window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
         openViewModal(asset);
-    }, []);
+    }, [safeAssets]);
     const closeViewModal = () => {
         setIsViewModalOpen(false);
         setIsAssetPhotoExpanded(false);
@@ -983,7 +988,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
 
     // Asset Excel exports only the rows ticked in the table. The overview popup lists them before downloading.
-    const exportAssets = useMemo(() => safeAssets.filter(asset => selectedAssets.includes(asset.id)), [safeAssets, selectedAssets]);
+    const exportAssets = useMemo(() => {
+        const selected = new Set(selectedAssets);
+        return safeAssets.filter(asset => selected.has(asset.id));
+    }, [safeAssets, selectedAssets]);
 
     const handlePdfOutput = () => {
         if (exportAssets.length === 0) {
@@ -1139,7 +1147,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         </div>
                     )}
 
-                    {activeTab === 'overview' && <>
+                    {activeTab !== 'addAsset' && <AssetRowsNotice rows={assetRows} />}
+                    {activeTab === 'overview' && !assetRows.loading && <>
                     <div className="grid gap-6 mb-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg></div>
@@ -1228,10 +1237,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     </>}
 
                     {activeTab === 'assetList' && <>
-                    <div className="flex items-center gap-3 mb-6 mt-2 border-b border-gray-200 pb-4">
+                    <div className="flex flex-wrap items-center gap-3 mb-6 mt-2 border-b border-gray-200 pb-4">
                         {canSelectRows && (
                             <>
-                                <button type="button" onClick={handleToggleSelectAll} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200">
+                                <button type="button" onClick={handleToggleSelectAll} disabled={assetRows.loading} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200 disabled:opacity-50">
                                     {selectedAssets.length > 0 ? 'Deselect All' : 'Select All'}
                                 </button>
                                 <button
@@ -1243,21 +1252,25 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
                                     Asset Excel{selectedAssets.length > 0 ? ` (${selectedAssets.length})` : ''}
                                 </button>
-                                
-                                {selectedAssets.length > 0 && (
-                                    <button 
-                                        type="button" 
-                                        onClick={() => setShowOnlySelected(!showOnlySelected)} 
-                                        className={`ml-auto text-xs font-black uppercase tracking-wider px-5 py-2 rounded-lg shadow-sm border transition-all ${
-                                            showOnlySelected 
-                                            ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700' 
-                                            : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                        }`}
-                                    >
-                                        {showOnlySelected ? 'Show All Assets' : `Isolate Selected (${selectedAssets.length})`}
-                                    </button>
-                                )}
                             </>
+                        )}
+                        {canEdit && (
+                            <Link href={route('admin.assets.missing-details')} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200">
+                                Missing Details
+                            </Link>
+                        )}
+                        {canSelectRows && selectedAssets.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowOnlySelected(!showOnlySelected)}
+                                className={`ml-auto text-xs font-black uppercase tracking-wider px-5 py-2 rounded-lg shadow-sm border transition-all ${
+                                    showOnlySelected
+                                    ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                }`}
+                            >
+                                {showOnlySelected ? 'Show All Assets' : `Isolate Selected (${selectedAssets.length})`}
+                            </button>
                         )}
                     </div>
 

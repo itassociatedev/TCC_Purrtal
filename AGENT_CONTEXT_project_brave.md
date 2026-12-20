@@ -109,6 +109,17 @@ Where this differs from the older sections below, this section wins. It covers t
   change waits, then is refused if the holder changed meanwhile. Pass it an asset you just loaded, not an old copy.
 - **The asset list is built by `App\Support\AssetListRows`** from plain query rows (8,000 assets: 4.9 s and 193 MB before, 0.6 s and 92 MB now; PHP allows 128 MB by default).
   Add a new list field there.
+  The list, entry, missing details and sticker pages open with the first 100 assets and load the rest through
+  `POST /admin/assets/rows/{page}` (`AssetPageRows`, `useAssetRows.jsx`). Access there is the same as the page's own.
+- **Missing Details opens from a button on Asset Overview**, not from the side menu.
+- **Asset Approvals and Asset History read only the opened tab.** The address (`tab`, `view`) decides which one; the other lists are null.
+  Approvals filters also limit `pendingChangeIds`, which is what "Select all" approves.
+- **Same requests are grouped for one approval** (`AssetChangeApprovalService::sameKey()`): same person, same action, same values.
+  Imports, settings and returns are never grouped. Grouping covers the 25 requests on the page.
+- **A request for a shared team saves the team it was sent with** (`payload.team_at_request`). If people left, joined or the leader changed,
+  approval stops until the approver chooses "Approve anyway" (`people()`). Requests sent before this have nothing to compare.
+- **`php artisan notifications:delete-old-read`** deletes notifications read over 90 days ago (`--pretend` only counts).
+  It is not scheduled yet: the owner decides after seeing the count.
 - **The old CSV export (`AssetExportController::export`, page `AssetMasterlist.jsx`) has no route on purpose.** The Excel
   export on Asset Overview replaced it. `masterlist.pdf` still works.
 

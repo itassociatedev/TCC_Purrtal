@@ -126,6 +126,16 @@ class AssetRecordSafetyTest extends TestCase
         $this->assertSame($tags, Asset::orderBy('asset_tag')->pluck('name', 'asset_tag')->all());
     }
 
+    public function test_a_tag_in_other_letters_or_twice_in_one_file_updates_the_same_asset(): void
+    {
+        $asset = Asset::create(['name' => 'Chair', 'asset_tag' => 'mkt-00005', 'branch' => 'Makati']);
+
+        $this->import([['Asset Tag', 'Asset Name', 'Branch'], ['MKT-00005', 'Office chair', 'Makati'], ['MKT-00009', 'Table', 'Makati'], ['MKT-00009', 'Long table', 'Makati']]);
+
+        $this->assertSame('Office chair', $asset->fresh()->name);
+        $this->assertSame(['Long table'], Asset::whereKeyNot($asset->id)->pluck('name')->all());
+    }
+
     public function test_a_short_list_keeps_everything_it_does_not_mention(): void
     {
         $ana = User::factory()->create();

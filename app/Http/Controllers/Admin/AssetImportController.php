@@ -256,6 +256,9 @@ class AssetImportController extends Controller
             $importRemarks = in_array('remarks', $headers, true) && ! in_array('verification flag', $headers, true);
             $assocRows = $this->matchMasterlistRows($assocRows, $workbookBranch ?: $fallbackBranch);
             $expanded = $this->expandImportRows($assocRows, $workbookBranch ?: $fallbackBranch);
+            // Read once: a search through every asset, or every employee, for each row made big imports take minutes.
+            $idsByTag = Asset::toBase()->pluck('id', 'asset_tag')->mapWithKeys(fn ($id, $savedTag) => [strtolower(trim($savedTag)) => $id])->all();
+            $people = [];
             foreach (array_values($expanded) as $position => $row) {
                 if ($progress && $position % 25 === 0) $progress($position, count($expanded));
                 $tag = trim((string) ($row['tag'] ?? $row['asset tag'] ?? $row['assettag'] ?? $row['asset_tag'] ?? ''));
@@ -270,7 +273,8 @@ class AssetImportController extends Controller
                         : 'AST-' . strtoupper(substr(hash('sha256', $name . microtime(true)), 0, 8));
                 }
 
-                $asset = Asset::whereRaw('LOWER(asset_tag) = ?', [strtolower($tag)])->first();
+                $savedId = $idsByTag[strtolower($tag)] ?? null;
+                $asset = $savedId ? Asset::find($savedId) : null;
                 $isNew = !$asset;
                 if ($isNew && in_array(strtolower($tag), $tagsInReview, true)) {
                     $waitingTags[] = $tag;
@@ -286,7 +290,7 @@ class AssetImportController extends Controller
                     $person = trim((string) ($row[$personnelKey] ?? ''));
                     if ($person !== '') break;
                 }
-                $user = $person ? ImportedPersonnelMatcher::match($person, $employees) : null;
+                $user = $person ? ($people[$person] ??= [ImportedPersonnelMatcher::match($person, $employees)])[0] : null;
                 $before = $asset?->getAttributes();
                 $holders = $isNew ? null : $accountability->holders($asset);
                 // A shared asset belongs to its team, so a list of names never takes it away. One matched
@@ -347,6 +351,7 @@ class AssetImportController extends Controller
                 $asset->total_value = $asset->qty * $asset->unit_value;
                 $movesTeam = $staysShared && $asset->isDirty(['branch', 'department']);
                 $asset->save();
+                $idsByTag[strtolower($tag)] = $asset->id;
                 if (! $keepHolder) {
                     $this->applyImportedPersonnel($asset, $user, $person, $asset->asset_status, $importCtx);
                 } elseif ($movesTeam) {

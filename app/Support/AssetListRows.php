@@ -2,21 +2,20 @@
 
 namespace App\Support;
 
-use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\User;
 use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use JsonSerializable;
 
 /**
  * The rows of the asset list. The list is searched, filtered and exported in the browser, so it holds every
- * asset the user may see. Plain query rows instead of models, and each row is completed only while it is being
- * sent: with 8,000 assets the models took about 5 seconds and more memory than PHP allows by default.
- * shortcut: about 12,000 assets fit in PHP's default 128 MB, load the list page by page from the server beyond that.
+ * asset the user may see, sent in parts (AssetPageRows). Plain query rows instead of models, and each row is
+ * completed only while it is being sent: with 8,000 assets the models took about 5 seconds.
  */
 final class AssetListRows
 {
@@ -29,25 +28,25 @@ final class AssetListRows
     ];
 
     /** @return list<JsonSerializable> */
-    public static function for(User $viewer): array
+    public static function for(Builder $assets): array
     {
-        $visible = fn () => Asset::active()->visibleTo($viewer);
+        $rows = $assets->toBase()->get(self::COLUMNS);
+        $ids = $rows->pluck('id');
         $users = User::query()->toBase()->get(['id', 'name', 'status'])->keyBy('id');
         $accountable = DB::table('asset_user')
-            ->whereIn('asset_id', $visible()->select('assets.id'))
+            ->whereIn('asset_id', $ids)
             ->orderByDesc('is_team_leader')->orderBy('id')
             ->get(['asset_id', 'user_id', 'is_team_leader'])
             ->groupBy('asset_id');
         $open = AssetAssignment::open()
-            ->whereIn('asset_id', $visible()->select('assets.id'))
+            ->whereIn('asset_id', $ids)
             ->toBase()
             ->get(['id', 'asset_id', 'user_id', 'user_name', 'source', 'released_at', 'acknowledged_at', 'is_team_leader'])
             ->groupBy('asset_id');
 
         $complete = fn (object $row) => self::complete($row, $users, $accountable->get($row->id) ?? collect(), $open->get($row->id) ?? collect());
 
-        return $visible()->latest()->toBase()->get(self::COLUMNS)
-            ->map(fn (object $row) => new class($row, $complete) implements JsonSerializable
+        return $rows->map(fn (object $row) => new class($row, $complete) implements JsonSerializable
             {
                 public function __construct(private object $row, private Closure $complete) {}
 

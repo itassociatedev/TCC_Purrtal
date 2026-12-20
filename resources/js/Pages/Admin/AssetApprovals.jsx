@@ -289,7 +289,8 @@ const timeAgo = value => {
     return days < 8 ? `${days} d ago` : new Date(value).toLocaleDateString();
 };
 
-const rowGrid = 'grid grid-cols-[1.25rem_1.25rem_5.5rem_minmax(0,1fr)_9rem_6rem_12rem] items-center gap-x-3';
+const compact = '!px-3 !py-2 !text-sm !normal-case !tracking-normal';
+const rowGrid = 'grid grid-cols-[1.25rem_1.25rem_5.5rem_minmax(0,1fr)_7rem_5.5rem_11.5rem] items-center gap-x-3';
 
 function Chevron({ open }) {
     return (
@@ -354,6 +355,44 @@ function NewerChangesNotice({ assets, total, busy, canApprove, onApprove }) {
     );
 }
 
+/** Who gets the assets changed while the request waited. */
+function PeopleChangedNotice({ changes, busy, onApprove }) {
+    return (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            <p className="font-semibold">The people changed after this request was sent.</p>
+            <ul className="mt-2 space-y-1">
+                {changes.map((row, index) => <li key={index}>{row.label}: <span className="font-semibold">{row.names}</span></li>)}
+            </ul>
+            {onApprove && <button type="button" disabled={busy} onClick={onApprove} className="mt-3 rounded-md border border-amber-600 bg-white px-3 py-1.5 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50">Approve anyway</button>}
+        </div>
+    );
+}
+
+/** The asset or the people changed while it waited, so it cannot be approved together with others. */
+const needsCheck = change => (change.newer_assets || []).length > 0 || (change.people?.changes || []).length > 0;
+
+/** Requests from one person that ask for the same thing: one decision, with every request still there to open. */
+function SameRequests({ changes, busy, onApprove, children }) {
+    const [open, setOpen] = useState(false);
+    const [typeLabel, typeStyle] = requestTypes[changes[0].action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
+    const asks = (changes[0].comparison?.[0]?.changes || []).map(row => `${row.label}: ${row.then || 'Empty'}`).join(', ');
+    const assets = changes.reduce((total, change) => total + Math.max(1, change.asset_total || 0), 0);
+    return (
+        <div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
+                <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
+                <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-gray-900">{changes.length} same requests for {assets.toLocaleString()} assets</p>
+                    <p className="truncate text-sm text-gray-600" title={asks}>From {changes[0].requester?.name || 'Former user'}{asks ? ` · ${asks}` : ''}</p>
+                </div>
+                <SecondaryButton type="button" className={compact} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide requests' : 'Show requests'}</SecondaryButton>
+                <PrimaryButton type="button" className={compact} disabled={busy} onClick={onApprove}>Approve all {changes.length}</PrimaryButton>
+            </div>
+            {open && <div className="overflow-x-auto border-t border-gray-100"><div className="min-w-[46rem] divide-y divide-gray-100">{children}</div></div>}
+        </div>
+    );
+}
+
 /** One request = one quiet row. Everything else (details, files, hand-off, reject reason) opens on demand. */
 function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, holder, associates, selected, onToggle }) {
     const [open, setOpen] = useState(false);
@@ -362,6 +401,8 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
     const [busy, setBusy] = useState(false);
     const pending = change.status === 'pending';
     const newerAssets = change.newer_assets || [];
+    const peopleChanges = change.people?.changes || [];
+    const checkFirst = needsCheck(change);
     const [typeLabel, typeStyle] = requestTypes[change.action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
     const send = (decision, body) => router.post(route(`admin.assets.approvals.${decision}`, change.id), body, {
         preserveScroll: true,
@@ -375,7 +416,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
             <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={() => setOpen(value => !value)}>
                 <span onClick={stop} className="flex">
                     {queueActive && pending && !change.applying
-                        ? <input type="checkbox" aria-label={`Select request ${change.id}`} checked={selected} onChange={onToggle} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
+                        ? <input type="checkbox" disabled={checkFirst} title={checkFirst ? 'Check this one on its own' : undefined} aria-label={`Select request ${change.id}`} checked={selected} onChange={onToggle} className="h-4 w-4 rounded border-gray-300 text-indigo-600 disabled:cursor-not-allowed disabled:bg-gray-100" />
                         : null}
                 </span>
                 <Chevron open={open} />
@@ -383,7 +424,9 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                 <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold text-gray-900" title={change.summary}>{typeLabel === 'Settings' ? change.summary : requestTarget(change.summary)}</span>
                     {change.failure_message && <span className="block truncate text-xs font-medium text-red-600">Could not be applied</span>}
+                    {change.asset_total > 1 && <span className="block text-xs font-medium text-indigo-700">Bulk request, {change.asset_total.toLocaleString()} assets</span>}
                     {newerAssets.length > 0 && <span className="block truncate text-xs font-medium text-amber-700">Asset changed since this request</span>}
+                    {peopleChanges.length > 0 && <span className="block truncate text-xs font-medium text-amber-700">People changed since this request</span>}
                 </span>
                 <span className="truncate text-sm text-gray-600" title={change.requester?.name}>{change.requester?.name || 'Former user'}</span>
                 <span className="text-sm text-gray-500" title={formatDate(change.created_at)}>{timeAgo(change.created_at)}</span>
@@ -391,7 +434,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                     {change.applying ? <span role="status" className="text-sm font-semibold text-gray-600">Approving…</span> : pending && canApprove ? (
                         <>
                             <button type="button" disabled={busy} onClick={() => { setOpen(true); setRejecting(true); }} className="rounded-md border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Reject</button>
-                            <button type="button" disabled={busy} onClick={() => newerAssets.length > 0 ? setOpen(true) : send('approve', { note: '' })} className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{newerAssets.length > 0 ? 'Compare' : 'Approve'}</button>
+                            <button type="button" disabled={busy} onClick={() => checkFirst ? setOpen(true) : send('approve', { note: '' })} className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{newerAssets.length > 0 ? 'Compare' : 'Approve'}</button>
                         </>
                     ) : (
                         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset ${statusPill(change.status)}`}>{change.status}</span>
@@ -403,6 +446,13 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                 <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 pl-[3.75rem]">
                     <p className="text-sm text-gray-700">{change.summary}</p>
                     {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} total={change.newer_total} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}
+                    {peopleChanges.length > 0 && <PeopleChangedNotice changes={peopleChanges} busy={busy} onApprove={canApprove && newerAssets.length === 0 ? () => send('approve', { note: '', approve_anyway: true }) : null} />}
+                    {change.people?.team?.length > 0 && (
+                        <section className="rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-900">
+                            <h3 className="font-semibold">Accountable if you approve now ({change.people.team.length})</h3>
+                            <p className="mt-1 text-gray-700">{change.people.team.join(', ')}</p>
+                        </section>
+                    )}
                     {newerAssets.length === 0 && change.comparison?.length > 0 && <BeforeAfter assets={change.comparison} total={change.asset_total} />}
                     {!pending && (
                         <p className="text-xs text-gray-500">
@@ -594,6 +644,9 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
 export default function AssetApprovals({
     requests,
     pendingChangeIds = [],
+    pendingTotal = 0,
+    filters = {},
+    actionOptions = {},
     myRequests,
     history,
     pendingSubmissions,
@@ -622,8 +675,18 @@ export default function AssetApprovals({
     const myRequestRows = Array.isArray(myRequests) ? myRequests : (myRequests?.data || []);
     const historyRows = Array.isArray(history) ? history : (history?.data || []);
     const delegationRows = Array.isArray(delegations) ? delegations : (delegations?.data || []);
-    const [tab, setTab] = useState(initialTab);
-    const [requestView, setRequestView] = useState(initialRequestView);
+    // The server sends only the opened list, so the address decides which one is shown.
+    const tab = initialTab;
+    const requestView = initialRequestView;
+    const [filterForm, setFilterForm] = useState(filters);
+    const setFilter = event => setFilterForm(current => ({ ...current, [event.target.name]: event.target.value }));
+    const hasFilters = Object.values(filters).some(Boolean);
+    const openList = (nextTab, view, nextFilters = filters) => {
+        setSelectedIds([]); // never approve requests that are no longer on screen
+        setFilterForm(nextFilters);
+        const params = Object.fromEntries(Object.entries({ tab: nextTab, view, ...nextFilters }).filter(([, value]) => value));
+        router.get(route('admin.assets.approvals.index'), params, { preserveState: true, preserveScroll: true });
+    };
     const requestPage = requestView === 'mine' ? myRequests : requestView === 'history' ? history : requests;
     const visibleRequestRows = requestView === 'mine' ? myRequestRows : requestView === 'history' ? historyRows : requestRows;
     const [notes, setNotes] = useState({});
@@ -642,9 +705,15 @@ export default function AssetApprovals({
             .catch(() => { if (!cancelled) setStaffRows([]); });
         return () => { cancelled = true; };
     }, [requestView, staffKey, canHandleStaffRequests]);
+    const shownStaffRows = staffRows.filter(row => {
+        if (filters.action || filters.status) return false; // those filters are for asset changes
+        const sent = row.created_at ? localDateTime(new Date(row.created_at)).slice(0, 10) : '';
+        return (!filters.from || sent >= filters.from) && (!filters.to || sent <= filters.to)
+            && [row.asset_tag, row.asset_name, row.employee, row.description, row.resolution_note].join(' ').toLowerCase().includes((filters.search || '').trim().toLowerCase());
+    });
     const staffChanged = () => {
         setStaffKey(key => key + 1);
-        router.reload({ only: ['requests', 'pendingChangeIds', 'openStaffRequestCount'], preserveScroll: true });
+        router.reload({ only: ['requests', 'pendingChangeIds', 'pendingTotal', 'openStaffRequestCount'], preserveScroll: true });
     };
     const [selectedIds, setSelectedIds] = useState([]);
     // Import approvals running in the background: show them in the progress box, once each.
@@ -652,20 +721,47 @@ export default function AssetApprovals({
         startedTasks.forEach(id => { if (claimFlashEvent(`task:${id}`)) trackTask(id); });
     }, [startedTasks.join()]);
     const queueActive = requestView === 'queue' && canApprove;
-    const pagePendingIds = requestRows.filter(change => change.status === 'pending' && !change.applying).map(change => change.id);
+    const pagePendingIds = requestRows.filter(change => change.status === 'pending' && !change.applying && !needsCheck(change)).map(change => change.id);
+    const [approving, setApproving] = useState(false);
+    const groups = queueActive ? [...requestRows
+        .filter(change => change.same_key && pagePendingIds.includes(change.id))
+        .reduce((all, change) => all.set(change.same_key, [...(all.get(change.same_key) || []), change]), new Map())
+        .values()].filter(changes => changes.length > 1) : [];
+    const groupedIds = new Set(groups.flat().map(change => change.id));
+    const singleRows = visibleRequestRows.filter(change => !groupedIds.has(change.id));
+    // The server approves at most 500 in one go.
+    const selectableIds = pendingChangeIds.slice(0, 500);
     const allOnPageSelected = pagePendingIds.length > 0 && pagePendingIds.every(id => selectedIds.includes(id));
     const toggleOne = id => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
     const togglePage = () => setSelectedIds(current => allOnPageSelected
         ? current.filter(id => !pagePendingIds.includes(id))
         : [...new Set([...current, ...pagePendingIds])]);
-    const bulkAcknowledge = () => {
-        if (selectedIds.length === 0) return;
-        if (!window.confirm(`Approve and apply ${selectedIds.length} asset request(s)?`)) return;
-        router.post(route('admin.assets.approvals.bulk-approve'), { ids: selectedIds }, {
+    const approveMany = ids => {
+        if (ids.length === 0) return;
+        if (!window.confirm(`Approve and apply ${ids.length} asset request(s)?`)) return;
+        router.post(route('admin.assets.approvals.bulk-approve'), { ids }, {
             preserveScroll: true,
+            onStart: () => setApproving(true),
             onSuccess: () => setSelectedIds([]),
+            onFinish: () => setApproving(false),
         });
     };
+    const isActive = delegation => !delegation.revoked_at && new Date(delegation.starts_at) <= new Date() && new Date(delegation.ends_at) > new Date();
+    const activeDelegations = delegationRows.filter(isActive).length;
+    const renderRow = change => (
+        <ChangeRow
+            key={change.id}
+            change={change}
+            queueActive={queueActive}
+            canApprove={canApprove}
+            canHandOff={canHandOff}
+            showHandoff={requestView === 'queue'}
+            holder={changeHandoffs[change.id]}
+            associates={associates}
+            selected={selectedIds.includes(change.id)}
+            onToggle={() => toggleOne(change.id)}
+        />
+    );
     const delegationForm = useForm({
         associate_id: '',
         starts_at: localDateTime(new Date()),
@@ -708,7 +804,7 @@ export default function AssetApprovals({
                         type="button"
                         role="tab"
                         aria-selected={tab === 'changes'}
-                        onClick={() => setTab('changes')}
+                        onClick={() => openList('changes', 'queue', {})}
                         className={`border-b-2 px-4 py-3 text-sm font-bold ${tab === 'changes' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500'}`}
                     >
                         Asset Changes
@@ -717,7 +813,7 @@ export default function AssetApprovals({
                         type="button"
                         role="tab"
                         aria-selected={tab === 'photos'}
-                        onClick={() => setTab('photos')}
+                        onClick={() => openList('photos', '', {})}
                         className={`border-b-2 px-4 py-3 text-sm font-bold ${tab === 'photos' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500'}`}
                     >
                         Photo Submissions ({pendingCount})
@@ -725,11 +821,11 @@ export default function AssetApprovals({
                 </div>
 
                 {tab === 'changes' && canManageDelegations && (
-                    <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-                        <div className="mb-4">
-                            <h1 className="text-lg font-black text-gray-900">Temporary approval delegates</h1>
-                            <p className="mt-1 text-sm text-gray-500">Choose an IT Associate or IT Intern and the period when they may approve asset changes on your behalf.</p>
-                        </div>
+                    <details className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+                        <summary className="cursor-pointer font-semibold text-gray-900">
+                            Temporary approval delegates{activeDelegations > 0 ? ` (${activeDelegations} active)` : ''}
+                        </summary>
+                        <p className="mb-4 mt-1 text-sm text-gray-500">Choose an IT Associate or IT Intern and the period when they may approve asset changes on your behalf.</p>
                         <form onSubmit={createDelegation} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                             <label className="text-sm font-semibold text-gray-700">
                                 IT Associate or IT Intern
@@ -781,7 +877,7 @@ export default function AssetApprovals({
                             {delegationRows.length === 0 ? (
                                 <p className="py-4 text-sm text-gray-500">No delegations have been created.</p>
                             ) : delegationRows.map(delegation => {
-                                const active = !delegation.revoked_at && new Date(delegation.starts_at) <= new Date() && new Date(delegation.ends_at) > new Date();
+                                const active = isActive(delegation);
                                 return (
                                     <div key={delegation.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
                                         <div>
@@ -802,19 +898,19 @@ export default function AssetApprovals({
                                 );
                             })}
                         </div>
-                    </section>
+                    </details>
                 )}
 
                 {tab === 'changes' && (
                 <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 pt-4">
                         <div className="flex gap-6" aria-label="Asset change request lists">
-                            {[['queue', `Pending${pendingChangeIds.length + openStaffRequestCount ? ` (${pendingChangeIds.length + openStaffRequestCount})` : ''}`], ['mine', 'My requests'], ['history', 'History']].map(([key, label]) => (
+                            {[['queue', `Pending${pendingTotal + openStaffRequestCount ? ` (${pendingTotal + openStaffRequestCount})` : ''}`], ['mine', 'My requests'], ['history', 'History']].map(([key, label]) => (
                                 <button
                                     key={key}
                                     type="button"
                                     aria-current={requestView === key ? 'true' : undefined}
-                                    onClick={() => setRequestView(key)}
+                                    onClick={() => openList('changes', key, { ...filters, status: '' })}
                                     className={`-mb-px border-b-2 pb-3 text-sm font-semibold ${requestView === key ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-800'}`}
                                 >
                                     {label}
@@ -826,30 +922,65 @@ export default function AssetApprovals({
                         )}
                     </div>
 
-                    <div className="overflow-x-auto"><div className="min-w-[46rem]">
-                    {queueActive && pagePendingIds.length > 0 && (
-                        selectedIds.length > 0 ? (
-                            <div className="flex flex-wrap items-center gap-3 border-b border-indigo-100 bg-indigo-50 px-5 py-2.5">
-                                <span className="text-sm font-semibold text-indigo-900">{selectedIds.length} selected</span>
-                                {pendingChangeIds.length > selectedIds.length && (
-                                    <button type="button" onClick={() => setSelectedIds(pendingChangeIds)} className="text-sm font-medium text-indigo-700 hover:underline">Select all {pendingChangeIds.length}</button>
-                                )}
-                                <button type="button" onClick={() => setSelectedIds([])} className="text-sm text-gray-600 hover:underline">Clear</button>
-                                <PrimaryButton type="button" onClick={bulkAcknowledge} className="ml-auto">Approve {selectedIds.length}</PrimaryButton>
-                            </div>
-                        ) : (
-                            <div className={`${rowGrid} border-b border-gray-200 bg-gray-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500`}>
-                                <input type="checkbox" aria-label="Select all on this page" checked={allOnPageSelected} onChange={togglePage} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
-                                <span />
-                                <span>Type</span>
-                                <span>Request</span>
-                                <span>From</span>
-                                <span>When</span>
-                                <span />
-                            </div>
-                        )
+                    <form onSubmit={event => { event.preventDefault(); openList('changes', requestView, filterForm); }} className="flex flex-wrap items-end gap-3 border-b border-gray-200 px-5 py-3 text-xs font-semibold text-gray-700">
+                        <label className="min-w-[14rem] flex-1">Search
+                            <input type="search" name="search" maxLength="120" value={filterForm.search || ''} onChange={setFilter} placeholder="Person, asset tag, asset name or note" className="mt-1 block w-full rounded-md border-gray-300 text-sm font-normal shadow-sm" />
+                        </label>
+                        <label>Request type
+                            <select name="action" value={filterForm.action || ''} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm">
+                                <option value="">All types</option>
+                                {Object.entries(actionOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                            </select>
+                        </label>
+                        {requestView !== 'queue' && (
+                            <label>Status
+                                <select name="status" value={filterForm.status || ''} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm">
+                                    <option value="">All statuses</option>
+                                    {requestView === 'mine' && <option value="pending">Pending</option>}
+                                    <option value="approved">Approved</option>
+                                    <option value="rejected">Rejected</option>
+                                </select>
+                            </label>
+                        )}
+                        <label>Sent from
+                            <input type="date" name="from" value={filterForm.from || ''} max={filterForm.to || undefined} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm" />
+                        </label>
+                        <label>Sent to
+                            <input type="date" name="to" value={filterForm.to || ''} min={filterForm.from || undefined} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm" />
+                        </label>
+                        <PrimaryButton type="submit" className={compact}>Search requests</PrimaryButton>
+                        {hasFilters && <SecondaryButton type="button" className={compact} onClick={() => openList('changes', requestView, {})}>Clear filters</SecondaryButton>}
+                    </form>
+
+                    {queueActive && requestRows.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-3 border-b border-indigo-100 bg-indigo-50 px-5 py-3 text-sm">
+                            <label className="flex items-center gap-2 font-semibold text-indigo-900">
+                                <input type="checkbox" checked={allOnPageSelected} disabled={pagePendingIds.length === 0} onChange={togglePage} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
+                                Select this page
+                            </label>
+                            {selectableIds.length > pagePendingIds.length && (
+                                <button type="button" onClick={() => setSelectedIds(selectableIds)} className="font-medium text-indigo-700 hover:underline">Select {selectableIds.length < pendingChangeIds.length ? 'the oldest' : 'all'} {selectableIds.length}</button>
+                            )}
+                            <span role="status" className="text-indigo-900">{selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Tick requests to approve several at once.'}</span>
+                            {selectedIds.length > 0 && <button type="button" onClick={() => setSelectedIds([])} className="text-gray-700 hover:underline">Clear selection</button>}
+                            <PrimaryButton type="button" disabled={selectedIds.length === 0 || approving} onClick={() => approveMany(selectedIds)} className={`ml-auto ${compact}`}>Approve selected ({selectedIds.length})</PrimaryButton>
+                        </div>
                     )}
-                    {!(queueActive && pagePendingIds.length > 0) && (visibleRequestRows.length > 0 || staffRows.length > 0) && (
+                    {groups.length > 0 && (
+                        <section aria-label="Same requests" className="border-b border-gray-200">
+                            <h3 className="px-5 pt-4 text-sm font-semibold text-gray-900">Same requests, approve together</h3>
+                            <div className="divide-y divide-gray-100">
+                                {groups.map(changes => (
+                                    <SameRequests key={changes[0].same_key} changes={changes} busy={approving} onApprove={() => approveMany(changes.map(change => change.id))}>
+                                        {changes.map(renderRow)}
+                                    </SameRequests>
+                                ))}
+                            </div>
+                        </section>
+                    )}
+                    {groups.length > 0 && singleRows.length + shownStaffRows.length > 0 && <h3 className="px-5 pb-2 pt-4 text-sm font-semibold text-gray-900">Different requests, check one by one</h3>}
+                    <div className="overflow-x-auto"><div className="min-w-[46rem]">
+                    {(singleRows.length > 0 || shownStaffRows.length > 0) && (
                         <div className={`${rowGrid} border-b border-gray-200 bg-gray-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500`}>
                             <span />
                             <span />
@@ -862,32 +993,19 @@ export default function AssetApprovals({
                     )}
 
                     <div className="divide-y divide-gray-100">
-                        {visibleRequestRows.length === 0 && staffRows.length === 0 ? (
+                        {visibleRequestRows.length === 0 && shownStaffRows.length === 0 ? (
                             <p className="p-10 text-center text-sm text-gray-500">
-                                {requestView === 'mine'
+                                {hasFilters ? 'No requests match these filters.' : requestView === 'mine'
                                     ? 'You have not submitted any asset changes.'
                                     : requestView === 'history'
                                         ? 'Nothing approved or rejected yet.'
                                         : 'All caught up. Nothing is waiting for approval.'}
                             </p>
                         ) : <>
-                        {staffRows.map(row => (
+                        {shownStaffRows.map(row => (
                             <StaffRequestRow key={`staff-${row.id}`} row={row} conditionOptions={conditionOptions} canConfirmDirectly={canConfirmReturnsDirectly} canHandOff={canHandOff} associates={associates} onChanged={staffChanged} />
                         ))}
-                        {visibleRequestRows.map(change => (
-                            <ChangeRow
-                                key={change.id}
-                                change={change}
-                                queueActive={queueActive}
-                                canApprove={canApprove}
-                                canHandOff={canHandOff}
-                                showHandoff={requestView === 'queue'}
-                                holder={changeHandoffs[change.id]}
-                                associates={associates}
-                                selected={selectedIds.includes(change.id)}
-                                onToggle={() => toggleOne(change.id)}
-                            />
-                        ))}
+                        {singleRows.map(renderRow)}
                         </>}
                     </div>
                     </div></div>

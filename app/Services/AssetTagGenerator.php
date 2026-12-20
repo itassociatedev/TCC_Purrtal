@@ -39,8 +39,7 @@ class AssetTagGenerator
         // Only look up stored codes when a booted app with a database is available. A plain
         // unit test may run after a Laravel test has torn its app down but left it registered.
         if (Facade::getFacadeApplication()?->bound('db.schema')
-            && Schema::hasTable('branches')
-            && Schema::hasColumn('branches', 'code')) {
+            && self::branchesHaveCodes()) {
             $storedCode = Branch::query()
                 ->whereRaw('LOWER(name) = ?', [strtolower($branch)])
                 ->orWhereRaw('UPPER(code) = ?', [strtoupper($branch)])
@@ -65,6 +64,14 @@ class AssetTagGenerator
         }
 
         return null;
+    }
+
+    /** Asked until it is true, then remembered: an import asks this for every row. */
+    private static function branchesHaveCodes(): bool
+    {
+        static $ready = false;
+
+        return $ready = $ready ?: Schema::hasTable('branches') && Schema::hasColumn('branches', 'code');
     }
 
     /** Like codeForBranch(), but a sub-location gives its main branch: FPV Facility (MPF) gives MKT. */

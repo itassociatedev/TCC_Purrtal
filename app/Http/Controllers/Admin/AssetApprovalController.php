@@ -16,11 +16,13 @@ use App\Notifications\AssetReviewFeedback;
 use App\Services\AssetChangeApprovalService;
 use App\Support\AssetAccess;
 use App\Support\AssetTask;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use RuntimeException;
@@ -31,12 +33,12 @@ class AssetApprovalController extends Controller
     private const IMPORT_ACTIONS = ['admin.assets.import', 'admin.assets.import-workbook'];
 
     /** One transfer can hold over a thousand assets; the page shows the first ones and how many more there are. */
-    private const ASSETS_SHOWN = 50;
+    private const ASSETS_SHOWN = AssetChangeApprovalService::ASSETS_SHOWN;
 
     /** Request data the approval page never shows (full user records, QR secrets, list-only flags). */
     private const HIDDEN_PAYLOAD_KEYS = [
         'accountable_users', 'accountableUsers', 'user', 'supplier', 'open_assignments', 'openAssignments',
-        'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status', 'pending_assignment_ids', 'disabled_holders',
+        'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status', 'pending_assignment_ids', 'disabled_holders', 'team_at_request',
     ];
 
     /** The asset a change request is about. A confirm-return request targets a staff request, not an asset. */
@@ -56,6 +58,16 @@ class AssetApprovalController extends Controller
     {
         $user = $request->user();
         abort_unless(AssetAccess::canViewAssetApprovals($user), 403);
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:120'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'action' => ['nullable', Rule::in(array_keys(AssetChangeApprovalService::ACTION_LABELS))],
+            'status' => ['nullable', Rule::in(['pending', 'approved', 'rejected'])],
+        ]);
+        // Only the opened list is read: each one can hold thousands of requests.
+        $photosTab = $request->query('tab') === 'photos';
+        $view = in_array($request->query('view'), ['mine', 'history'], true) ? $request->query('view') : 'queue';
 
         $requestDetails = fn (AssetChangeRequest $change) => [
             'id' => $change->id,
@@ -87,8 +99,17 @@ class AssetApprovalController extends Controller
                 return collect([self::targetAssetId($change), $payload['id'] ?? null])
                     ->merge(is_array($payload['ids'] ?? null) ? $payload['ids'] : [])
                     ->filter(fn ($id) => is_numeric($id))
-                    ->map(fn ($id) => (int) $id);
+                    ->map(fn ($id) => (int) $id)
+                    ->unique()
+                    ->take(self::ASSETS_SHOWN);
             })->unique()->values();
+            // Of a large request only the first assets are shown; the rest matter when they changed after it was sent.
+            $large = $changes->filter(fn (AssetChangeRequest $change) => $change->status === 'pending' && count(AssetChangeApprovalService::assetIds($change)) > self::ASSETS_SHOWN);
+            if ($large->isNotEmpty()) {
+                $assetIds = $assetIds->merge(Asset::where('updated_at', '>', $large->min('created_at'))
+                    ->whereIntegerInRaw('id', $large->flatMap(fn (AssetChangeRequest $change) => AssetChangeApprovalService::assetIds($change))->unique()->all())
+                    ->pluck('id'))->unique()->values();
+            }
             $userIds = $changes->flatMap(function (AssetChangeRequest $change) {
                 $payload = $change->payload ?? [];
                 return collect([$payload['user_id'] ?? null, $payload['team_leader_id'] ?? null])
@@ -104,7 +125,9 @@ class AssetApprovalController extends Controller
                 ? collect()
                 : User::whereIn('id', $userIds)->get(['id', 'name'])->keyBy('id');
 
-            return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById) {
+            $teams = [];
+
+            return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById, &$teams) {
                 $payload = $change->payload ?? [];
                 $relatedAssetIds = collect([self::targetAssetId($change), $payload['id'] ?? null])
                     ->merge(is_array($payload['ids'] ?? null) ? $payload['ids'] : [])
@@ -127,6 +150,9 @@ class AssetApprovalController extends Controller
                 return $requestDetails($change) + [
                     // Approved in the background right now.
                     'applying' => $change->status === 'pending' && Cache::has(self::applyingKey($change->id)),
+                    'people' => $change->status === 'pending' ? AssetChangeApprovalService::people($change, $teams) : null,
+                    // shortcut: the page groups same requests among the 25 it shows, group in the database if queues get much longer.
+                    'same_key' => $change->status === 'pending' ? AssetChangeApprovalService::sameKey($change) : null,
                     'newer_total' => $newer->count(),
                     'newer_assets' => $newer->take(self::ASSETS_SHOWN)->map(fn (Asset $asset) => [
                         'id' => $asset->id,
@@ -138,7 +164,9 @@ class AssetApprovalController extends Controller
                     'comparison' => array_slice($change->comparison ?? ($change->status === 'pending' && $newer->isEmpty()
                         ? AssetChangeApprovalService::comparison($change, $assetsById->only($relatedAssetIds->take(self::ASSETS_SHOWN)->all()), $usersById)
                         : null) ?? [], 0, self::ASSETS_SHOWN),
-                    'asset_total' => $relatedAssetIds->count(),
+                    'asset_total' => $change->action === AssetMissingDetailsController::FILL_ACTION
+                        ? collect($payload['entries'] ?? [])->pluck('ids')->flatten()->unique()->count()
+                        : $relatedAssetIds->count(),
                     'related_assets' => $relatedAssetIds->take(self::ASSETS_SHOWN)->map(fn (int $id) => [
                         'id' => $id,
                         'asset_tag' => $assetsById->get($id)?->asset_tag,
@@ -167,25 +195,32 @@ class AssetApprovalController extends Controller
         if (!$fullQueue) {
             $pendingQuery->whereIn('id', $handedChangeIds ?: [0]);
         }
-        $pendingChangeIds = (clone $pendingQuery)->orderBy('id')->pluck('id')->all();
-        $requests = $formatRequestPage($pendingQuery->latest()->paginate(25, ['*'], 'requests_page'));
-        $myRequests = $formatRequestPage((clone $requestQuery)
-            ->where('requested_by', $user->id)
+        $pendingTotal = (clone $pendingQuery)->count();
+        $this->filterRequests($pendingQuery, $filters);
+        $showing = fn (string $list) => !$photosTab && $view === $list;
+        // "Select all" approves these, so they must be the ones the filters show.
+        $pendingChangeIds = $showing('queue') ? (clone $pendingQuery)->orderBy('id')->pluck('id')->all() : [];
+        $requests = $showing('queue') ? $formatRequestPage($pendingQuery->latest()->paginate(25, ['*'], 'requests_page')->withQueryString()) : null;
+        $myRequests = $showing('mine') ? $formatRequestPage($this->filterRequests((clone $requestQuery)->where('requested_by', $user->id), $filters)
+            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
             ->latest()
-            ->paginate(25, ['*'], 'my_requests_page'));
+            ->paginate(25, ['*'], 'my_requests_page')->withQueryString()) : null;
         $historyQuery = (clone $requestQuery)->whereIn('status', ['approved', 'rejected']);
         if (!AssetAccess::seesEverything($user)) {
             $historyQuery->where(fn ($query) => $query->where('requested_by', $user->id)->orWhere('reviewed_by', $user->id));
         }
-        $history = $formatRequestPage($historyQuery->latest('reviewed_at')->paginate(25, ['*'], 'history_page'));
+        $history = $showing('history') ? $formatRequestPage($this->filterRequests($historyQuery, $filters)
+            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
+            ->latest('reviewed_at')
+            ->paginate(25, ['*'], 'history_page')->withQueryString()) : null;
 
         $pendingPhotoQuery = AssetPhotoSubmission::with(['asset:id,name,asset_tag,branch,department,category', 'submitter:id,name'])
             ->where('status', 'pending');
         if (!$fullQueue) {
             $pendingPhotoQuery->where(fn ($query) => $query->whereIn('id', $handedPhotoIds ?: [0])->orWhere('submitted_by', $user->id));
         }
-        $pendingSubmissions = $pendingPhotoQuery->latest()->paginate(25);
-        $this->attachDraftAssetData($pendingSubmissions);
+        $pendingCount = (clone $pendingPhotoQuery)->count();
+        $pendingSubmissions = $photosTab ? $this->attachDraftAssetData($pendingPhotoQuery->latest()->paginate(25)->withQueryString()) : null;
 
         $rejectedPhotoQuery = AssetPhotoSubmission::with([
             'asset:id,name,asset_tag,branch,department,category',
@@ -196,8 +231,9 @@ class AssetApprovalController extends Controller
         if (!AssetAccess::seesEverything($user) && !AssetAccess::isItStaff($user)) {
             $rejectedPhotoQuery->where('submitted_by', $user->id);
         }
-        $rejectedSubmissions = $rejectedPhotoQuery->latest()->paginate(25, ['*'], 'rejected_photos_page');
-        $this->attachDraftAssetData($rejectedSubmissions);
+        $rejectedSubmissions = $photosTab
+            ? $this->attachDraftAssetData($rejectedPhotoQuery->latest()->paginate(25, ['*'], 'rejected_photos_page')->withQueryString())
+            : null;
 
         // Active per-task handoffs, so the supervisor sees who holds each task and can take it back.
         $activeHandoffs = AssetApprovalHandoff::with('toUser:id,name')
@@ -236,11 +272,14 @@ class AssetApprovalController extends Controller
             'startedTasks' => session('started_asset_tasks', []),
             'requests' => $requests,
             'pendingChangeIds' => $pendingChangeIds,
+            'pendingTotal' => $pendingTotal,
+            'filters' => $filters,
+            'actionOptions' => AssetChangeApprovalService::ACTION_LABELS,
             'myRequests' => $myRequests,
             'history' => $history,
             'pendingSubmissions' => $pendingSubmissions,
             'rejectedSubmissions' => $rejectedSubmissions,
-            'pendingCount' => $pendingSubmissions->total(),
+            'pendingCount' => $pendingCount,
             'canDecidePhotos' => AssetAccess::canReviewSomething($user),
             'delegations' => $delegations,
             'associates' => $associates,
@@ -260,24 +299,36 @@ class AssetApprovalController extends Controller
             'conditionOptions' => $canHandleStaffRequests
                 ? (app(\App\Services\AssetDropdownOptionService::class)->forForms()['conditions'] ?? [])
                 : [],
-            'initialTab' => match ($request->query('tab')) {
-                'photos' => 'photos',
-                default => 'changes',
-            },
-            'initialRequestView' => in_array($request->query('view'), ['mine', 'history'], true)
-                ? $request->query('view')
-                : 'queue',
+            'initialTab' => $photosTab ? 'photos' : 'changes',
+            'initialRequestView' => $view,
             'initialPhotoTab' => $request->query('view') === 'mine' ? 'rejected' : 'pending',
         ]);
     }
 
-    private function attachDraftAssetData($page): void
+    private function filterRequests(Builder $query, array $filters): Builder
+    {
+        $term = '%'.trim($filters['search'] ?? '').'%';
+
+        return $query
+            ->when($term !== '%%', fn ($query) => $query->where(fn ($match) => $match
+                ->where('summary', 'like', $term)
+                ->orWhere('review_note', 'like', $term)
+                ->orWhereHas('requester', fn ($person) => $person->where('name', 'like', $term))
+                ->orWhereHas('reviewer', fn ($person) => $person->where('name', 'like', $term))))
+            ->when($filters['action'] ?? null, fn ($query, $action) => $query->where('action', $action))
+            ->when($filters['from'] ?? null, fn ($query, $from) => $query->where('created_at', '>=', $from.' 00:00:00'))
+            ->when($filters['to'] ?? null, fn ($query, $to) => $query->where('created_at', '<=', $to.' 23:59:59'));
+    }
+
+    private function attachDraftAssetData($page)
     {
         $page->getCollection()->each(function (AssetPhotoSubmission $submission) {
             if (!$submission->asset && $submission->asset_data) {
                 $submission->setRelation('asset', new Asset($submission->asset_data));
             }
         });
+
+        return $page;
     }
 
     private function handedOffIds($user, string $column): array
@@ -422,6 +473,9 @@ class AssetApprovalController extends Controller
                 $newer = AssetChangeApprovalService::newerAssets($lockedChange, Asset::whereIn('id', AssetChangeApprovalService::assetIds($lockedChange))->lockForUpdate()->get());
                 if (!$approveAnyway && $newer->isNotEmpty()) {
                     throw ValidationException::withMessages(['approval' => $newer->pluck('asset_tag')->take(3)->implode(', ').' changed after this request was sent. Open the request to compare, then choose "Approve anyway" or reject it.']);
+                }
+                if (!$approveAnyway && $people = AssetChangeApprovalService::people($lockedChange)['changes']) {
+                    throw ValidationException::withMessages(['approval' => 'The people changed after this request was sent ('.collect($people)->map(fn ($row) => "{$row['label']}: {$row['names']}")->implode('; ').'). Open the request to check, then choose "Approve anyway" or reject it.']);
                 }
 
                 $result = $service->apply($lockedChange, $actor, $progress);

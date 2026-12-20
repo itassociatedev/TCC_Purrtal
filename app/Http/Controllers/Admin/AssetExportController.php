@@ -53,10 +53,7 @@ class AssetExportController extends Controller
         abort_unless(\App\Support\AssetAccess::canPrintAssetStickers(Auth::user()), 403);
 
         return Inertia::render('Admin/AssetStickers', [
-            'assets' => Asset::select(['id', 'name', 'asset_tag', 'branch', 'department'])
-                ->visibleTo(Auth::user())
-                ->orderBy('asset_tag')
-                ->get(),
+            ...\App\Support\AssetPageRows::props('stickers', Auth::user()),
         ]);
     }
 

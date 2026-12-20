@@ -106,6 +106,8 @@ class AdminMiddleware
             'admin.assets.index' => true,
             'admin.assets.entry' => AssetAccess::canOpenEntry($user),
             'admin.assets.missing-details' => AssetAccess::allows($user, AssetAccess::EDIT),
+            // More assets for a page already open: the same access as that page.
+            'admin.assets.rows' => \App\Support\AssetPageRows::allows((string) request()->route('page'), $user),
             'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),
             'admin.assets.shared-team' => AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN),
             'admin.assets.export-excel', 'admin.assets.log-export',

@@ -113,7 +113,7 @@ class AssetChangedSinceTest extends TestCase
         $this->travel(1)->minutes();
         $expected = [['id' => $asset->id, 'asset_tag' => 'MKT-00001', 'name' => 'Laptop', 'changes' => [['label' => 'Area', 'now' => 'Lobby', 'then' => 'Room 2']]]];
         $this->actingAs($this->itUser('IT Supervisor'));
-        $page = fn (string $list) => $this->get(route('admin.assets.approvals.index'))->assertInertia(fn (AssertableInertia $page) => $page->where("{$list}.data.0.comparison", $expected));
+        $page = fn (string $list) => $this->get(route('admin.assets.approvals.index', $list === 'history' ? ['view' => 'history'] : []))->assertInertia(fn (AssertableInertia $page) => $page->where("{$list}.data.0.comparison", $expected));
 
         $page('requests');
         AssetChangeRequest::query()->update(['comparison' => null]); // sent before the old details were saved
@@ -123,6 +123,71 @@ class AssetChangedSinceTest extends TestCase
         $this->post(route('admin.assets.approvals.approve', AssetChangeRequest::firstOrFail()))->assertSessionHasNoErrors();
         $this->assertSame('Room 2', $asset->fresh()->area);
         $page('history');
+    }
+
+    public function test_a_shared_transfer_stops_when_the_team_changed_while_it_waited(): void
+    {
+        $person = fn (string $name, string $position) => User::factory()->create(['name' => $name, 'status' => 'Active', ...AssetTestPositions::team('Cashier', 'Makati', $position)]);
+        $ana = $person('Ana', 'Cashier Team Leader');
+        $person('Ben', 'Cashier Assistant');
+        $person('Cara', 'Cashier Supervisor');
+        $asset = $this->asset();
+        $asset->update(['department' => 'Cashier']);
+        // The form names the leader only, not the team.
+        $this->actingAs($this->itUser('IT Associate'))->post(route('admin.assets.bulk-transfer'), ['ids' => [$asset->id], 'accountability_type' => 'shared', 'team_leader_id' => $ana->id])->assertSessionHasNoErrors();
+        $change = AssetChangeRequest::sole();
+        $this->actingAs($this->itUser('IT Supervisor'));
+        $people = fn (array $expected) => $this->get(route('admin.assets.approvals.index'))->assertInertia(fn (AssertableInertia $page) => $page->where('requests.data.0.people.changes', $expected)->missing('requests.data.0.payload.team_at_request'));
+        $people([]);
+
+        $ana->update(['status' => 'Disabled']);
+        $person('Dan', 'Cashier Assistant');
+        $people([
+            ['label' => 'No longer in the team', 'names' => 'Ana'],
+            ['label' => 'New in the team', 'names' => 'Dan'],
+            ['label' => 'Team leader', 'names' => 'Ana → Cara'],
+        ]);
+        $this->post(route('admin.assets.approvals.approve', $change))->assertSessionHasErrors('approval');
+        $this->post(route('admin.assets.approvals.bulk-approve'), ['ids' => [$change->id]])->assertSessionHasErrors('approval');
+        $this->assertSame('pending', $change->fresh()->status);
+
+        $this->post(route('admin.assets.approvals.approve', $change), ['approve_anyway' => true])->assertSessionHasNoErrors();
+        $this->assertSame(['Ben', 'Cara', 'Dan'], $asset->fresh()->accountableUsers->pluck('name')->sort()->values()->all());
+    }
+
+    public function test_a_change_to_an_asset_past_the_first_fifty_still_shows(): void
+    {
+        $assets = collect(range(1, 60))->map(fn (int $number) => $this->asset(sprintf('MKT-%05d', $number)));
+        $person = User::factory()->create(['status' => 'Active']);
+        $this->actingAs($this->itUser('IT Associate'))->post(route('admin.assets.bulk-transfer'), ['ids' => $assets->pluck('id')->all(), 'user_id' => $person->id, 'user_ids' => [$person->id], 'accountability_type' => 'individual'])->assertSessionHasNoErrors();
+        $this->travel(5)->minutes();
+        $assets->last()->update(['area' => 'Room 9']);
+
+        $this->actingAs($this->itUser('IT Supervisor'))->get(route('admin.assets.approvals.index'))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('requests.data.0.newer_total', 1)
+            ->where('requests.data.0.newer_assets.0.asset_tag', 'MKT-00060')
+            ->where('requests.data.0.asset_total', 60)
+            ->has('requests.data.0.related_assets', 50));
+    }
+
+    public function test_only_requests_that_ask_for_the_same_thing_share_a_key(): void
+    {
+        [$one, $two, $three] = [$this->asset('MKT-1'), $this->asset('MKT-2'), $this->asset('MKT-3')];
+        $one->update(['serial_no' => 'A1']);
+        $this->travel(1)->minutes();
+        $associate = $this->itUser('IT Associate');
+        $send = function (User $user, Asset $asset, string $area) {
+            $this->actingAs($user)->put(route('admin.assets.update', $asset), $this->form($asset, ['area' => $area]))->assertSessionHasNoErrors();
+
+            return \App\Services\AssetChangeApprovalService::sameKey(AssetChangeRequest::latest('id')->first());
+        };
+
+        $key = $send($associate, $one, 'Room 2');
+        $this->assertNotNull($key);
+        $this->assertSame($key, $send($associate, $two, 'Room 2'));
+        $this->assertNotSame($key, $send($associate, $three, 'Room 3'));
+        $this->assertNotSame($key, $send($this->itUser('IT Intern'), $three, 'Room 2'));
+        $this->assertNull(\App\Services\AssetChangeApprovalService::sameKey(new AssetChangeRequest(['action' => 'admin.assets.import', 'payload' => []])));
     }
 
     public function test_a_transfer_request_shows_who_was_and_who_will_be_accountable(): void
@@ -184,7 +249,9 @@ class AssetChangedSinceTest extends TestCase
         $ids = collect(range(1, 60))->map(fn ($number) => $this->asset(sprintf('MKT-%05d', $number))->id)->all();
         $this->actingAs($this->itUser('IT Associate'))->post(route('admin.assets.bulk-transfer'), ['ids' => $ids, 'department' => 'Cashier'])->assertSessionHasNoErrors();
 
-        $this->assertCount(60, AssetChangeRequest::firstOrFail()->comparison);
+        // Saved for what the page shows only: thousands would not fit in one database save. The request keeps all 60.
+        $this->assertCount(50, AssetChangeRequest::firstOrFail()->comparison);
+        $this->assertCount(60, AssetChangeRequest::firstOrFail()->payload['ids']);
         $this->actingAs($this->itUser('IT Supervisor'))->get(route('admin.assets.approvals.index'))->assertInertia(fn (AssertableInertia $page) => $page
             ->has('requests.data.0.comparison', 50)->has('requests.data.0.related_assets', 50)->where('requests.data.0.asset_total', 60));
     }

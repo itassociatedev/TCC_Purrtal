@@ -81,10 +81,21 @@ class AssetAccountabilityService
     {
         $keys = $departments === null ? null : array_map(fn ($name) => AssetAccess::canonicalDepartment((string) $name), $departments);
         $teams = [];
+        $shared = fn () => Asset::active()->where('accountability_type', 'shared')->whereNotNull('department');
+        $departments = $shared()->distinct()->pluck('department')
+            ->filter(fn ($name) => $keys === null || in_array(AssetAccess::canonicalDepartment($name), $keys, true));
+        $assets = $shared()->whereIn('department', $departments)->get();
 
-        foreach (Asset::active()->where('accountability_type', 'shared')->whereNotNull('department')->get() as $asset) {
-            $holders = array_keys($this->currentHolders($asset));
-            if ($holders === [] || ($keys !== null && !in_array(AssetAccess::canonicalDepartment($asset->department), $keys, true))) {
+        // Read once for every asset. Most assets already have the right people, and those are left alone below.
+        $ids = $shared()->whereIn('department', $departments)->select('id');
+        $holdersOf = DB::table('asset_user')->whereIn('asset_id', $ids)->get(['asset_id', 'user_id', 'is_team_leader', 'accountability_type'])->groupBy('asset_id');
+        $excludedOf = DB::table('asset_team_exclusions')->whereIn('asset_id', $ids)->get()->groupBy('asset_id');
+        $openOf = AssetAssignment::open()->whereIn('asset_id', $ids)->toBase()->get(['asset_id', 'user_id'])->groupBy('asset_id');
+        $people = User::query()->toBase()->get(['id', 'name', 'status'])->keyBy('id');
+
+        foreach ($assets as $asset) {
+            $before = self::holderMap($holdersOf->get($asset->id) ?? collect());
+            if ($before === []) {
                 continue;
             }
 
@@ -94,7 +105,20 @@ class AssetAccountabilityService
                 continue; // Old asset without a usable branch: nobody can tell which team it belongs to.
             }
 
-            $disabled = User::whereIn('id', $holders)->where('status', 'Disabled')->pluck('id')->all();
+            $disabled = array_values(array_filter(array_keys($before), fn ($id) => $people->get($id)?->status === 'Disabled'));
+            $staying = $members->whereNotIn('id', ($excludedOf->get($asset->id) ?? collect())->pluck('user_id'))->values();
+            $leader = $staying->isEmpty() ? null : SharedTeam::leaderId($staying, $asset->user_id);
+            $after = [];
+            foreach ([...$staying->pluck('id')->all(), ...$disabled] as $id) {
+                $after[$id] = [$id === $leader, 'shared'];
+            }
+            // The same test assign() makes before it changes anything.
+            if ($leader && $leader === (int) $asset->user_id && $asset->assigned_personnel === $people->get($leader)?->name
+                && $this->sameHolders($before, $after)
+                && ($openOf->get($asset->id) ?? collect())->pluck('user_id')->diff(array_keys($after))->isEmpty()) {
+                continue;
+            }
+
             DB::transaction(function () use ($asset, $members, $disabled, $ctx) {
                 // HR's save must not be refused because IT transfers this asset right now: use its latest holder.
                 $asset = Asset::whereKey($asset->id)->lockForUpdate()->first();
@@ -186,7 +210,9 @@ class AssetAccountabilityService
                 'assigned_personnel' => $leaderId ? $users[$leaderId]->name : null,
                 'asset_status' => $userIds ? 'Assigned' : 'In Storage',
             ])->save();
-            $asset->accountableUsers()->sync($pivot);
+            // Only what changed: sync() would rewrite every person of a shared asset when one of them leaves.
+            $asset->accountableUsers()->detach(array_keys(array_diff_key($before, $pivot)));
+            $asset->accountableUsers()->syncWithoutDetaching(array_filter($pivot, fn ($id) => ($before[$id] ?? null) !== $after[$id], ARRAY_FILTER_USE_KEY));
             if ($type === 'individual') {
                 $this->saveExcluded($asset, []);
             }
@@ -440,10 +466,16 @@ class AssetAccountabilityService
             return [];
         }
 
-        return DB::table('asset_user')
+        return self::holderMap(DB::table('asset_user')
             ->where('asset_id', $asset->id)
             ->when($lock, fn ($query) => $query->lockForUpdate()) // a plain read can still show the holders from before the wait
-            ->get(['user_id', 'is_team_leader', 'accountability_type'])
+            ->get(['user_id', 'is_team_leader', 'accountability_type']));
+    }
+
+    /** @return array<int, array{0: bool, 1: string}> user id => [is_team_leader, accountability_type] */
+    private static function holderMap(Collection $rows): array
+    {
+        return $rows
             ->mapWithKeys(fn ($row) => [(int) $row->user_id => [(bool) $row->is_team_leader, (string) ($row->accountability_type ?: 'individual')]])
             ->all();
     }

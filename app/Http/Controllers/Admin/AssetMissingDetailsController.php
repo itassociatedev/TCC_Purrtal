@@ -13,6 +13,7 @@ use App\Services\AssetAccountabilityService;
 use App\Services\AssetDropdownOptionService;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
+use App\Support\AssetPageRows;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -50,7 +51,7 @@ class AssetMissingDetailsController extends Controller
         abort_unless(AssetAccess::allows($user, AssetAccess::EDIT), 403);
 
         return Inertia::render('Admin/AssetMissingDetails', [
-            'assets' => fn () => self::rows(Asset::active()->visibleTo($user)),
+            ...AssetPageRows::props('missing-details', $user),
             'users' => fn () => User::notDisabled()->without('role')->with('department:id,name')->orderBy('name')->get(['id', 'name', 'department_id'])
                 ->map(fn (User $person) => ['id' => $person->id, 'name' => $person->name, 'department' => $person->department?->name]),
             'departments' => fn () => Department::orderBy('name')->pluck('name'),
@@ -336,14 +337,14 @@ class AssetMissingDetailsController extends Controller
     }
 
     /** What the page needs of each asset. Plain rows, because the page holds the whole list. */
-    private static function rows($query): array
+    public static function rows($query): array
     {
         $assets = $query->select(['id', 'name', 'asset_tag', 'branch', 'user_id', 'assigned_personnel', 'accountability_type', ...array_slice(array_keys(self::FIELDS), 1)])
             ->withExists('accountableUsers as has_people')
             ->orderBy('asset_tag')
             ->toBase()->get();
         $marks = DB::table('asset_detail_marks')
-            ->when($assets->count() <= self::MAX_ASSETS, fn ($query) => $query->whereIn('asset_id', $assets->pluck('id')))
+            ->whereIn('asset_id', $assets->pluck('id'))
             ->get(['asset_id', 'field', 'holder_id'])->groupBy('asset_id');
 
         return $assets->map(function (object $asset) use ($marks) {

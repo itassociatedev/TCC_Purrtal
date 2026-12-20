@@ -3,11 +3,14 @@ import { useMemo, useState } from 'react';
 import downloadSound from '@/Assets/sound_garage-cat-meow-7-fx-306186.mp3';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import SortTh, { useSort } from '@/Components/SortTh';
+import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { getAssetLinks } from '@/Config/navigation';
 import PaginationControls from '@/Components/PaginationControls';
 
-export default function AssetStickers({ auth, assets = [] }) {
+export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
+    const assetRows = useAssetRows('stickers', firstAssets, assetIds);
+    const assets = assetRows.rows;
     const assetLinks = getAssetLinks(auth);
     const [search, setSearch] = useState('');
     const [branchFilter, setBranchFilter] = useState('');
@@ -89,6 +92,7 @@ export default function AssetStickers({ auth, assets = [] }) {
             <Head title="Print Asset Stickers" />
             <div className="pt-2 pb-6 sm:pb-10">
                 <div className="max-w-[100rem] mx-auto sm:px-6 lg:px-8">
+                    <AssetRowsNotice rows={assetRows} />
                     <div className="bg-white rounded-lg shadow border border-gray-200 w-full flex flex-col mb-6 overflow-hidden">
                         <div className="p-4 border-b border-gray-200 flex flex-col lg:flex-row lg:items-end gap-4">
                             <div className="flex-1">
@@ -103,7 +107,7 @@ export default function AssetStickers({ auth, assets = [] }) {
                                 </select>
                             </div>
                             <div className="flex flex-wrap items-center gap-3">
-                                <button type="button" onClick={toggleAllMatching} disabled={allMatchingIds.length === 0} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">
+                                <button type="button" onClick={toggleAllMatching} disabled={assetRows.loading || allMatchingIds.length === 0} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">
                                     {allMatchingSelected ? 'Deselect All' : 'Select All'}
                                 </button>
                                 <SecondaryButton type="button" onClick={downloadStickers} disabled={selectedAssets.length === 0} className="!border-indigo-600 !bg-indigo-600 !text-white hover:!bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">

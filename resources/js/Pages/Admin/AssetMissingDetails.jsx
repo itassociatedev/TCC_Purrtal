@@ -3,6 +3,7 @@ import { Head, router } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import PaginationControls from '@/Components/PaginationControls';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
+import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import { getAssetLinks } from '@/Config/navigation';
 
 // The import's columns, in the order shown. `none` is the answer for a detail that does not exist or is not known.
@@ -223,7 +224,20 @@ function SharedSuggestion({ person, rows, onShare, onKeep, busy, problem }) {
     );
 }
 
-export default function AssetMissingDetails({ auth, assets = [], users = [], departments = [], suppliers = [], assetOptions = {}, needsApproval = false, canAssign = false, waiting = [] }) {
+/** What is missing, and who holds many assets, is only right with every asset here, so the page starts when they all are. */
+export default function AssetMissingDetails({ assets, assetIds, ...props }) {
+    const assetRows = useAssetRows('missing-details', assets, assetIds);
+    if (!assetRows.loading) return <MissingDetails {...props} assets={assetRows.rows} />;
+
+    return (
+        <SidebarLayout activeModule="Assets" sidebarLinks={getAssetLinks(props.auth)} header={<h2 className="text-xl font-semibold leading-tight text-gray-800">Missing Details</h2>}>
+            <Head title="Missing Details" />
+            <div className="mx-auto max-w-[100rem] px-3 pb-6 pt-2 sm:px-6 lg:px-8"><AssetRowsNotice rows={assetRows} /></div>
+        </SidebarLayout>
+    );
+}
+
+function MissingDetails({ auth, assets = [], users = [], departments = [], suppliers = [], assetOptions = {}, needsApproval = false, canAssign = false, waiting = [] }) {
     const [byId, setById] = useState(() => new Map(assets.map(row => [row.id, row])));
     const [current, setCurrent] = useState(canAssign ? 'accountability' : 'unit_value');
     const [groupBy, setGroupBy] = useState(canAssign ? 'area' : 'name');

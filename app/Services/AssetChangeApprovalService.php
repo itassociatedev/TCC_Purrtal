@@ -17,6 +17,7 @@ use App\Models\Branch;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Support\AssetAccess;
+use App\Support\SharedTeam;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -34,7 +35,7 @@ use UnexpectedValueException;
 
 class AssetChangeApprovalService
 {
-    private const ACTION_LABELS = [
+    public const ACTION_LABELS = [
         'admin.assets.store' => 'Create asset',
         'admin.assets.update' => 'Edit asset',
         'admin.assets.archive' => 'Archive asset',
@@ -68,13 +69,25 @@ class AssetChangeApprovalService
     /** Requests that change an asset's details or holder. */
     private const COMPARED_ACTIONS = ['admin.assets.update', 'admin.assets.accountability', 'admin.assets.bulk-transfer', 'admin.assets.unassign'];
 
+    /** Requests that give assets to people. */
+    private const PEOPLE_ACTIONS = ['admin.assets.store', 'admin.assets.accountability', 'admin.assets.bulk-transfer'];
+
+    /** Requests that can be the same as another one. Imports, settings and returns are always checked on their own. */
+    private const REPEATABLE_ACTIONS = [
+        ...self::PEOPLE_ACTIONS, 'admin.assets.update', 'admin.assets.archive', 'admin.assets.bulk-archive', 'admin.assets.unassign', 'admin.assets.archived.restore',
+    ];
+
+    /** Assets listed per request on the approvals page. The request itself always covers all of them. */
+    public const ASSETS_SHOWN = 50;
+
     public static function comparedColumns(): array
     {
         return [...array_keys(self::COMPARED_FIELDS), 'user_id', 'assigned_personnel', 'accountability_type'];
     }
 
     /**
-     * Before and after for every asset in the request. Null when the request is not an edit or a transfer.
+     * Before and after for the assets the approvals page shows: saving it for thousands is more than the database accepts
+     * in one go (MySQL max_allowed_packet, 1 MB by default). Null when the request is not an edit or a transfer.
      *
      * @return list<array{id: int, asset_tag: ?string, name: ?string, changes: list<array{label: string, now: string, then: string}>}>|null
      */
@@ -84,7 +97,7 @@ class AssetChangeApprovalService
             return null;
         }
 
-        $ids = self::assetIds($change);
+        $ids = array_slice(self::assetIds($change), 0, self::ASSETS_SHOWN);
         $assets = $assets?->only($ids) ?? Asset::with('excludedUsers:id,name')->whereIn('id', $ids)->get(['id', ...self::comparedColumns()]);
         if (!$usersById) {
             $people = Arr::flatten(Arr::only($change->payload ?? [], ['user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids']));
@@ -174,6 +187,95 @@ class AssetChangeApprovalService
         return $rows;
     }
 
+    /**
+     * The shared teams a request gives its assets to, as they are now. Empty when it is not for a shared team.
+     *
+     * @param  array<string, array>  $known  teams already looked up, so a page of requests asks for each one once
+     * @return array<string, array{members: array<int, string>, leader: ?int}>  by branch and department
+     */
+    private static function teams(AssetChangeRequest $change, array &$known = []): array
+    {
+        $payload = $change->payload ?? [];
+        if (!in_array($change->action, self::PEOPLE_ACTIONS, true) || ($payload['type'] ?? $payload['accountability_type'] ?? null) !== 'shared') {
+            return [];
+        }
+        $places = $change->action === 'admin.assets.store'
+            ? collect([(object) ['branch' => null, 'department' => null]])
+            : Asset::whereIn('id', self::assetIds($change))->distinct()->toBase()->get(['branch', 'department']);
+
+        $teams = [];
+        foreach ($places as $place) {
+            // Empty fields keep the asset's own branch and department.
+            $branch = filled($payload['branch'] ?? null) ? $payload['branch'] : $place->branch;
+            $department = filled($payload['department'] ?? null) ? $payload['department'] : $place->department;
+            $key = "{$branch} / {$department}";
+            // A missing branch or department is refused on approval, with its own message.
+            $known[$key] ??= rescue(fn () => SharedTeam::members($branch, $department), collect(), false);
+            $members = $known[$key]->whereNotIn('id', (array) ($payload['excluded_user_ids'] ?? []))->values();
+            $teams[$key] = [
+                'members' => $members->pluck('name', 'id')->all(),
+                'leader' => SharedTeam::leaderId($members, (int) ($payload['team_leader_id'] ?? 0) ?: null),
+            ];
+        }
+
+        return $teams;
+    }
+
+    /**
+     * Who would get the assets if the request is approved now, and what changed about them since it was sent.
+     *
+     * @return array{team: list<string>, changes: list<array{label: string, names: string}>}
+     */
+    public static function people(AssetChangeRequest $change, array &$known = []): array
+    {
+        $payload = $change->payload ?? [];
+        $teams = self::teams($change, $known);
+        $changes = [];
+        foreach ($teams as $key => $now) {
+            // Requests sent before the team was saved with them have nothing to compare.
+            if (!$then = $payload['team_at_request'][$key] ?? null) {
+                continue;
+            }
+            foreach (['No longer in the team' => array_diff_key($then['members'], $now['members']), 'New in the team' => array_diff_key($now['members'], $then['members'])] as $label => $names) {
+                if ($names) {
+                    $changes[] = ['label' => $label, 'names' => implode(', ', $names)];
+                }
+            }
+            if ($then['leader'] !== $now['leader']) {
+                $changes[] = ['label' => 'Team leader', 'names' => ($then['members'][$then['leader']] ?? 'None').' → '.($now['members'][$now['leader']] ?? 'None')];
+            }
+        }
+        if (!$teams && in_array($change->action, self::PEOPLE_ACTIONS, true) && ($id = $payload['user_ids'][0] ?? $payload['user_id'] ?? null)) {
+            if ($gone = User::whereKey($id)->where('status', 'Disabled')->value('name')) {
+                $changes[] = ['label' => 'No longer has an active account', 'names' => $gone];
+            }
+        }
+
+        return ['team' => collect($teams)->flatMap(fn ($team) => array_values($team['members']))->unique()->values()->all(), 'changes' => $changes];
+    }
+
+    /** Requests with the same key ask for the same thing, for different assets. Null: always checked on its own. */
+    public static function sameKey(AssetChangeRequest $change): ?string
+    {
+        if (!in_array($change->action, self::REPEATABLE_ACTIONS, true)) {
+            return null;
+        }
+        if ($change->action === 'admin.assets.update') {
+            // The form sends every field, so what counts is what would change.
+            $asks = array_column($change->comparison[0]['changes'] ?? [], 'then', 'label');
+            if (!$asks) {
+                return null;
+            }
+        } else {
+            $asks = array_filter(Arr::except($change->payload ?? [], [
+                'id', 'ids', 'updated_at', 'team_at_request', 'asset_tag', 'serial_no', 'sticker_code', 't_number', 'qr_code',
+            ]), fn ($value) => filled($value));
+        }
+        ksort($asks);
+
+        return md5(json_encode([$change->action, $change->requested_by, $asks]));
+    }
+
     /** $summary: what the approver reads, when the caller already knows it. */
     public function submit(Request $request, string $action, ?int $targetId = null, ?string $summary = null): AssetChangeRequest
     {
@@ -182,7 +284,7 @@ class AssetChangeApprovalService
         }
 
         $payload = $request->input();
-        unset($payload['_token'], $payload['_method']);
+        unset($payload['_token'], $payload['_method'], $payload['team_at_request']);
 
         $change = AssetChangeRequest::create([
             'requested_by' => $request->user()->id,
@@ -194,7 +296,7 @@ class AssetChangeApprovalService
         ]);
 
         try {
-            $change->update(['comparison' => self::comparison($change)]);
+            $change->update(['comparison' => self::comparison($change), 'payload' => $payload + array_filter(['team_at_request' => self::teams($change)])]);
             $change->update(['files' => $this->storeFiles($request->allFiles(), $change->id)]);
         } catch (\Throwable $exception) {
             try {

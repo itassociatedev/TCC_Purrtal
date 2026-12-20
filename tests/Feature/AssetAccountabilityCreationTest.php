@@ -161,11 +161,15 @@ class AssetAccountabilityCreationTest extends TestCase
             ->assertInertia(fn ($page) => $page
                 ->component('Admin/AssetApprovals')
                 ->has('requests.data', 0)
-                ->has('myRequests.data', 1)
-                ->has('history.data', 1)
-                ->where('myRequests.data.0.id', $change->id)
-                ->where('myRequests.data.0.status', 'rejected')
-                ->where('history.data.0.status', 'rejected'));
+                ->where('myRequests', null)
+                ->where('history', null));
+        $this->get(route('admin.assets.approvals.index', ['view' => 'mine']))->assertInertia(fn ($page) => $page
+            ->has('myRequests.data', 1)
+            ->where('myRequests.data.0.id', $change->id)
+            ->where('myRequests.data.0.status', 'rejected'));
+        $this->get(route('admin.assets.approvals.index', ['view' => 'history']))->assertInertia(fn ($page) => $page
+            ->has('history.data', 1)
+            ->where('history.data.0.status', 'rejected'));
     }
 
     public function test_delegated_associate_can_approve_their_own_asset_change(): void
@@ -203,11 +207,11 @@ class AssetAccountabilityCreationTest extends TestCase
             'approved_for_id' => $supervisor->id,
         ]);
 
-        $this->actingAs($supervisor)->get(route('admin.assets.approvals.index'))
+        $this->actingAs($supervisor)->get(route('admin.assets.approvals.index', ['view' => 'history']))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->component('Admin/AssetApprovals')
-                ->has('requests.data', 0)
+                ->where('pendingTotal', 0)
                 ->has('history.data', 1)
                 ->where('history.data.0.status', 'approved'));
     }

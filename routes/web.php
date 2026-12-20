@@ -78,8 +78,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
             // The regular bell, in the same check so the page does not have to ask twice.
             'portal' => [
                 'notifications' => NotificationController::portalNotifications($request->user())->latest()->limit(20)->get(),
-                'unread' => NotificationController::portalNotifications($request->user())->whereNull('read_at')->count(),
-                'total' => NotificationController::portalNotifications($request->user())->count(),
+                // One query for both numbers: every open page asks this every 10 seconds.
+                ...NotificationController::portalNotifications($request->user())->reorder()->toBase()
+                    ->selectRaw('COUNT(*) AS total, COUNT(*) - COUNT(read_at) AS unread')->get()
+                    ->map(fn ($row) => ['unread' => (int) $row->unread, 'total' => (int) $row->total])->first(),
             ],
         ]);
     })->middleware('throttle:30,1')->name('notifications.ticketing-feed');
@@ -527,6 +529,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/staff-requests/{staffRequest}/confirm-return', [\App\Http\Controllers\Admin\AssetStaffRequestController::class, 'confirmReturn'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.confirm-return');
     Route::post('/assets/assignments/{assignment}/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paper'])->name('.assets.assignments.acknowledge-paper');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
+    Route::post('/assets/rows/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'rows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.rows');
     Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archived'])->name('.assets.archived');
     Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
     Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive');
