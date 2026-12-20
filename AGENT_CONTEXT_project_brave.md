@@ -4,6 +4,15 @@ Read this first if you are an AI agent picking up this work. Written 2026-11-25 
 (IT Associate, The Cat Clinic). Longer background: `PROJECT_BRAVE_OVERVIEW.md`, merge plan:
 `PROJECT_BRAVE_MERGE_TO_MAIN_GUIDE.md`, PDF spec: `mockups/asset-pdf/README.md`.
 
+## 0b. Asset screens on a phone, shared people, photo approval (2026-12-20)
+
+No migration. After pulling: `npm run build`, then `php artisan queue:restart` and start the `assets` worker again.
+
+- Long asset names wrap (`.cell-text` in `resources/css/app.css`). Use it for long text in asset tables.
+- Asset list below 640px: only the checkbox and name cells show (`asset-list-main`), and the name cell carries the main details and buttons. A new column is hidden on a phone unless it is added there too.
+- Asset details: a shared asset has a "Shared with N people" section, team leader first.
+- Photo approval: buttons lock while the photo uploads. Deciding on something already handled returns a message instead of a 422 page.
+
 ## 0a. If you pulled `project-brave-miel` (2026-12-19), read this first
 
 Where this differs from the older sections below, this section wins. It covers the code up to the `beta` merge and the asset ticket link.

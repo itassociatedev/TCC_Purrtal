@@ -1053,6 +1053,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         }
     };
 
+    // Team leader first, then everyone else by name.
+    const viewingTeam = [...(viewingAsset?.accountable_users || [])].sort((a, b) => Number(b.pivot?.is_team_leader || 0) - Number(a.pivot?.is_team_leader || 0) || a.name.localeCompare(b.name));
     const viewingAssetPhoto = viewingAsset ? assetPhotoUrl(viewingAsset) : null;
     const isInlineAddMode = activeTab === 'addAsset' && isModalOpen && !isEditMode;
     const displayedAssetLinks = assetLinks.map(link => {
@@ -1284,13 +1286,13 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     {/* 🟢 FIXED-HEIGHT SCROLLABLE TABLE CONTAINER */}
                     <div className="bg-white rounded-lg shadow border border-gray-200 w-full flex flex-col mb-6 overflow-hidden">
                         <div className="overflow-auto max-h-[550px] w-full relative">
-                            <table className="min-w-full table-auto divide-y divide-gray-200 relative">
+                            <table className="asset-list-table min-w-full table-auto divide-y divide-gray-200 relative">
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
                                         {canSelectRows && (
-                                            <th className="sticky left-0 z-10 bg-gray-100 px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-200"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={paginatedAssets.length > 0 && paginatedAssets.every(asset => selectedAssets.includes(asset.id))} onChange={(e) => e.target.checked ? handleSelectVisible() : paginatedAssets.forEach(asset => setSelectedAssets(prev => prev.filter(id => id !== asset.id)))} /></th>
+                                            <th className="asset-list-main sticky left-0 z-10 bg-gray-100 px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-200"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={paginatedAssets.length > 0 && paginatedAssets.every(asset => selectedAssets.includes(asset.id))} onChange={(e) => e.target.checked ? handleSelectVisible() : paginatedAssets.forEach(asset => setSelectedAssets(prev => prev.filter(id => id !== asset.id)))} /></th>
                                         )}
-                                        <SortTh col="name" {...sorting} className={`sticky z-10 bg-gray-100 ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4 border-r border-gray-200`}>Asset Name</SortTh>
+                                        <SortTh col="name" {...sorting} className={`asset-list-main sticky z-10 bg-gray-100 ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4 border-r border-gray-200`}>Asset Name</SortTh>
                                         {visibleColumns.assetTag && <SortTh col="asset_tag" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag</SortTh>}
                                         {visibleColumns.photo && <SortTh col="photo" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Photo</SortTh>}
                                         {visibleColumns.serialNo && <SortTh col="serial_no" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Serial No.</SortTh>}
@@ -1316,14 +1318,14 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                         {visibleColumns.currentValue && <SortTh col="current" {...sorting} className="px-4 py-4 text-right text-xs font-black text-emerald-600 uppercase tracking-tighter whitespace-nowrap bg-emerald-50 pr-4">Current Book Value</SortTh>}
 
                                         {canManageAssets && (
-                                            <th className="sticky right-0 z-10 px-6 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap bg-gray-100 border-l border-gray-200">Actions</th>
+                                            <th className="lg:sticky right-0 z-10 px-6 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap bg-gray-100 border-l border-gray-200">Actions</th>
                                         )}
                                     </tr>
                                 </thead>
                                 <tbody className="bg-white divide-y divide-gray-200">
                                     {(!Array.isArray(displayedAssets) || displayedAssets.length === 0) ? (
                                         <tr>
-                                            <td colSpan="24" className="px-4 py-12 text-center">
+                                            <td colSpan="24" className="asset-list-main px-4 py-12 text-center">
                                                 <p className="font-bold text-gray-700 text-lg mb-2">No assets found for the selected view configuration.</p>
                                             </td>
                                         </tr>
@@ -1335,20 +1337,39 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                             const isExpired = isWarrantyExpired(asset?.warranty_expiration);
                                             const isSelected = selectedAssets.includes(asset.id);
                                             // Pinned cells are opaque so scrolling columns slide underneath them.
+                                            const holder = asset?.accountable_users?.length ? (() => {
+                                                            const leader = asset.accountable_users.find(user => user.pivot?.is_team_leader) || asset.accountable_users[0];
+                                                            const others = Math.max(0, asset.accountable_users.length - 1);
+                                                            return <span title={asset.accountable_users.map(user => user.name).join(', ')}>
+                                                                {leader?.name || '-'}{asset.accountability_type === 'shared' && others > 0 ? <span className="ml-1 text-[10px] text-gray-500">+{others} shared</span> : null}
+                                                            </span>;
+                                                        })() : (asset?.user?.name ? <span>{asset.user.name}</span> : (asset?.assigned_personnel ? <span>{asset.assigned_personnel}</span> : <span className="text-gray-400">-</span>));
+                                            const actions = canManageAssets && <>
+                                                            {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
+                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
+                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
+                                            </>;
                                             const pinBg = isSelected ? 'bg-indigo-50' : 'bg-white group-hover:bg-indigo-50';
 
                                             return (
                                             <tr key={asset?.id || index} className={`group hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${isSelected ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
                                                 
                                                 {canSelectRows && (
-                                                    <td className={`sticky left-0 z-[5] ${pinBg} px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-100`}><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
+                                                    <td className={`asset-list-main sticky left-0 z-[5] ${pinBg} px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-100`}><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
                                                 )}
 
-                                                <td className={`sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 whitespace-nowrap pl-4 border-r border-gray-100`}><button type="button" onClick={() => openViewModal(asset)} className="font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button></td>
+                                                <td className={`asset-list-main sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 pl-4 border-r border-gray-100`}><button type="button" onClick={() => openViewModal(asset)} className="cell-text text-left font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button>
+                                                    {/* Phone: the other columns do not fit, so the main details sit under the name. Tapping the name shows the rest. */}
+                                                    <div className="mt-1 space-y-0.5 text-xs text-gray-600 sm:hidden">
+                                                        <p><span className="font-mono font-bold">{asset?.asset_tag}</span> · {asset?.condition || 'Unknown'} · {asset?.asset_status || 'New'}</p>
+                                                        <p>{[getBranchValue(asset?.branch), asset?.area].filter(Boolean).join(' · ') || 'No location'}</p>
+                                                        <p>Assigned to: {holder}</p>
+                                                        <div className="flex gap-5 pt-2">{actions}</div>
+                                                    </div></td>
                                                 {visibleColumns.assetTag && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.asset_tag}</td>}
                                                 {visibleColumns.photo && <td className="px-4 py-4 whitespace-nowrap">{String(asset?.image_path || '').trim() ? <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-emerald-50 text-emerald-700 border-emerald-200">With photo</span> : <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-gray-50 text-gray-500 border-gray-200">No photo</span>}</td>}
                                                 {visibleColumns.serialNo && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.serial_no || '-'}</td>}
-                                                {visibleColumns.modelNo && <td className="px-4 py-4 whitespace-nowrap">{asset?.model_no || '-'}</td>}
+                                                {visibleColumns.modelNo && <td className="px-4 py-4 whitespace-nowrap"><div className="cell-text">{asset?.model_no || '-'}</div></td>}
                                                 {visibleColumns.color && <td className="px-4 py-4 whitespace-nowrap">{asset?.color || '-'}</td>}
                                                 {visibleColumns.category && <td className="px-4 py-4 whitespace-nowrap">{asset?.category || '-'}</td>}
                                                 {visibleColumns.status && <th className="px-4 py-4 font-black whitespace-nowrap text-gray-900">{asset?.asset_status || 'New'}</th>}
@@ -1372,13 +1393,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
                                                 {visibleColumns.assignedPersonnel && (
                                                     <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-700">
-                                                        {asset?.accountable_users?.length ? (() => {
-                                                            const leader = asset.accountable_users.find(user => user.pivot?.is_team_leader) || asset.accountable_users[0];
-                                                            const others = Math.max(0, asset.accountable_users.length - 1);
-                                                            return <span title={asset.accountable_users.map(user => user.name).join(', ')}>
-                                                                {leader?.name || '-'}{asset.accountability_type === 'shared' && others > 0 ? <span className="ml-1 text-[10px] text-gray-500">+{others} shared</span> : null}
-                                                            </span>;
-                                                        })() : (asset?.user?.name ? <span>{asset.user.name}</span> : (asset?.assigned_personnel ? <span>{asset.assigned_personnel}</span> : <span className="text-gray-400">-</span>))}
+                                                        {holder}
                                                         <ClearanceBadges asset={asset} />
                                                     </td>
                                                 )}
@@ -1391,7 +1406,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                                 {visibleColumns.department && <td className="px-4 py-4 whitespace-nowrap">{asset?.department || '-'}</td>}
                                                 {visibleColumns.branch && <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-600">{getBranchValue(asset?.branch) || '-'}</td>}
                                                 {visibleColumns.area && <td className="px-4 py-4 whitespace-nowrap">{asset?.area || '-'}</td>}
-                                                {visibleColumns.supplier && <td className="px-4 py-4 whitespace-nowrap">{asset?.supplier_name || '-'}</td>}
+                                                {visibleColumns.supplier && <td className="px-4 py-4 whitespace-nowrap"><div className="cell-text">{asset?.supplier_name || '-'}</div></td>}
 
                                                 {visibleColumns.purchasedDate && (
                                                     <td className="px-4 py-4 whitespace-nowrap text-gray-600">
@@ -1440,12 +1455,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                                 )}
                                                 
                                                 {canManageAssets && (
-                                                    <td className={`sticky right-0 z-[5] ${pinBg} px-6 py-4 whitespace-nowrap text-right font-medium border-l border-gray-100`}>
-                                                        <div className="flex justify-end items-center gap-3">
-                                                            {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
-                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
-                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
-                                                        </div>
+                                                    <td className={`lg:sticky right-0 z-[5] ${pinBg} px-6 py-4 whitespace-nowrap text-right font-medium border-l border-gray-100`}>
+                                                        <div className="flex justify-end items-center gap-3">{actions}</div>
                                                     </td>
                                                 )}
                                             </tr>
@@ -1782,6 +1793,21 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             </div>
                         )}
 
+                        {(viewingAsset?.accountability_type === 'shared' || viewingTeam.length > 1) && (
+                            <section className="asset-detail-assignment-panel mb-6 rounded-lg border border-indigo-100 bg-indigo-50/50 p-5" aria-labelledby="asset-shared-with-heading">
+                                <h3 id="asset-shared-with-heading" className="text-sm font-black text-gray-900">Shared with {viewingTeam.length} {viewingTeam.length === 1 ? 'person' : 'people'}</h3>
+                                {viewingTeam.length ? (
+                                    <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm text-gray-800 sm:grid-cols-3">
+                                        {viewingTeam.map(user => (
+                                            <li key={user.id} className={`min-w-0 break-words ${user.pivot?.is_team_leader ? 'col-span-full font-black text-indigo-700' : ''}`}>
+                                                {user.name}{user.pivot?.is_team_leader ? ' (Team Leader)' : ''}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                ) : <p className="mt-2 text-sm text-gray-600">No one is recorded for this shared asset yet.</p>}
+                            </section>
+                        )}
+
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 text-sm">
                             <div className="space-y-4 bg-gray-50 p-5 rounded-lg border border-gray-100">
                                 <h4 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-2">Specifications</h4>
@@ -1799,11 +1825,9 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 <div className="flex justify-between border-b border-indigo-100 pb-2">
                                     <span className="text-gray-500 font-bold text-xs">Assigned To:</span> 
                                     <span className="font-black text-indigo-700 text-xs text-right">
-                                        {viewingAsset?.accountable_users?.length ? (
-                                            <span className="flex flex-col items-end gap-1">
-                                                {viewingAsset.accountable_users.map((user, index) => <span key={user.id}>{user.name}{user.pivot?.is_team_leader ? <span className="ml-1 text-[10px] text-indigo-500">(Team Leader)</span> : null}</span>)}
-                                            </span>
-                                        ) : (viewingAsset?.user ? viewingAsset?.user?.name : (viewingAsset?.assigned_personnel || '-'))}
+                                        {viewingTeam.length
+                                            ? <>{viewingTeam[0].name}{viewingTeam.length > 1 && ` + ${viewingTeam.length - 1} more`}</>
+                                            : (viewingAsset?.user?.name || viewingAsset?.assigned_personnel || '-')}
                                     </span>
                                 </div>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Accountability:</span><span className="font-black text-gray-900 text-xs capitalize">{viewingAsset?.accountability_type === 'shared' ? 'Shared' : 'Individual'}</span></div>

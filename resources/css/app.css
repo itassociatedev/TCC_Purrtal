@@ -3,3 +3,13 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Long text in a table cell: one line while it is short, then it wraps. Keeps one column from filling a small screen. */
+.cell-text { display: block; width: max-content; max-width: min(16rem, 36vw); white-space: normal; overflow-wrap: anywhere; }
+
+/* Asset list on a phone: checkbox and name only; the name cell carries the main details. */
+@media (max-width: 639px) {
+    .asset-list-table :is(th, td):not(.asset-list-main) { display: none; }
+    .asset-list-table .cell-text { width: auto; max-width: none; }
+    .asset-list-table :is(th, td).asset-list-main:nth-child(2) { width: 100%; }
+}

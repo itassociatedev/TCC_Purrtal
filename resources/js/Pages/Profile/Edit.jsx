@@ -116,7 +116,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                                     <li key={asset.id}>
                                         <button type="button" onClick={() => setDetails({ open: true, id: asset.id })} className="flex w-full flex-wrap items-center justify-between gap-3 px-2 text-left py-3 rounded-md hover:bg-indigo-50">
                                             <div className="min-w-0">
-                                                <p className="text-sm font-bold text-indigo-700">{asset.name}</p>
+                                                <p className="text-sm font-bold text-indigo-700 [overflow-wrap:anywhere]">{asset.name}</p>
                                                 <p className="text-xs text-gray-500">
                                                     <span className="font-mono">{asset.asset_tag}</span> · {asset.condition || 'Unknown'} · Assigned {formatDate(asset.assigned_at)}
                                                     {asset.type === 'shared' && (asset.is_team_leader ? '' : ` · Leader: ${asset.leader_name || 'none'}`)}

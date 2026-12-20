@@ -133,7 +133,7 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                                     {paginatedAssets.map(asset => (
                                         <tr key={asset.id} className={`hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${selectedAssets.includes(asset.id) ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
                                             <td className="px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={() => toggleAsset(asset.id)} aria-label={`Select ${asset.name || 'asset'}`} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" /></td>
-                                            <td className="px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700">{asset.name || 'Unnamed Asset'}</td>
+                                            <td className="px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700"><div className="cell-text">{asset.name || 'Unnamed Asset'}</div></td>
                                             <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset.asset_tag || 'No Asset Tag'}</td>
                                             <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-600">{asset.branch || 'Unassigned'}</td>
                                             <td className="px-4 py-4 whitespace-nowrap">{asset.department || '-'}</td>

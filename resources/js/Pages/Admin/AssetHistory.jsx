@@ -127,7 +127,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
         >
             <Head title="Asset History" />
             <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-                <div className="flex gap-2 border-b border-gray-200" role="tablist" aria-label="Asset history sections">
+                <div className="flex flex-wrap gap-2 border-b border-gray-200" role="tablist" aria-label="Asset history sections">
                     {tabs.map(([key, label]) => (
                         <button
                             key={key}
@@ -199,7 +199,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                 <tbody className="divide-y divide-gray-100">
                                     {archivedRows.length === 0 ? <Empty colSpan={8}>{hasActiveFilters ? 'No archived assets match these filters.' : 'No archived assets yet.'}</Empty> : archivedRows.map(asset => (
                                         <tr key={asset.id}>
-                                            <td className={`${td} font-bold text-gray-900`}>{asset.name}</td>
+                                            <td className={`${td} font-bold text-gray-900`}><div className="cell-text">{asset.name}</div></td>
                                             <td className={`${td} font-mono`}>{asset.asset_tag}</td>
                                             <td className={td}>{asset.branch || '—'}</td>
                                             <td className={td}>{formatDate(asset.archived_at)}</td>
@@ -242,7 +242,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                 <tbody className="divide-y divide-gray-100">
                                     {addedRows.length === 0 ? <Empty colSpan={6}>{hasActiveFilters ? 'No added assets match these filters.' : 'No added assets recorded yet.'}</Empty> : addedRows.map(asset => (
                                         <tr key={asset.id}>
-                                            <td className={`${td} font-bold text-gray-900`}>{asset.name}</td>
+                                            <td className={`${td} font-bold text-gray-900`}><div className="cell-text">{asset.name}</div></td>
                                             <td className={`${td} font-mono`}>{asset.asset_tag}</td>
                                             <td className={td}>{asset.branch || '—'}</td>
                                             <td className={td}>{asset.department || '—'}</td>

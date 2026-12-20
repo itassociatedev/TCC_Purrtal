@@ -290,7 +290,8 @@ const timeAgo = value => {
 };
 
 const compact = '!px-3 !py-2 !text-sm !normal-case !tracking-normal';
-const rowGrid = 'grid grid-cols-[1.25rem_1.25rem_5.5rem_minmax(0,1fr)_7rem_5.5rem_11.5rem] items-center gap-x-3';
+// Columns on a wide screen; on a smaller one the same parts wrap, so the buttons stay in view.
+const rowGrid = 'flex flex-wrap xl:grid xl:grid-cols-[1.25rem_1.25rem_5.5rem_minmax(0,1fr)_7rem_5.5rem_11.5rem] items-center gap-x-3 gap-y-2';
 
 function Chevron({ open }) {
     return (
@@ -383,12 +384,12 @@ function SameRequests({ changes, busy, onApprove, children }) {
                 <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
                 <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-gray-900">{changes.length} same requests for {assets.toLocaleString()} assets</p>
-                    <p className="truncate text-sm text-gray-600" title={asks}>From {changes[0].requester?.name || 'Former user'}{asks ? ` · ${asks}` : ''}</p>
+                    <p className="break-words text-sm text-gray-600">From {changes[0].requester?.name || 'Former user'}{asks ? ` · ${asks}` : ''}</p>
                 </div>
                 <SecondaryButton type="button" className={compact} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide requests' : 'Show requests'}</SecondaryButton>
                 <PrimaryButton type="button" className={compact} disabled={busy} onClick={onApprove}>Approve all {changes.length}</PrimaryButton>
             </div>
-            {open && <div className="overflow-x-auto border-t border-gray-100"><div className="min-w-[46rem] divide-y divide-gray-100">{children}</div></div>}
+            {open && <div className="divide-y divide-gray-100 border-t border-gray-100">{children}</div>}
         </div>
     );
 }
@@ -421,16 +422,16 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                 </span>
                 <Chevron open={open} />
                 <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
-                <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-gray-900" title={change.summary}>{typeLabel === 'Settings' ? change.summary : requestTarget(change.summary)}</span>
-                    {change.failure_message && <span className="block truncate text-xs font-medium text-red-600">Could not be applied</span>}
+                <span className="min-w-0 grow basis-48">
+                    <span className="block break-words text-sm font-semibold text-gray-900" title={change.summary}>{typeLabel === 'Settings' ? change.summary : requestTarget(change.summary)}</span>
+                    {change.failure_message && <span className="block text-xs font-medium text-red-600">Could not be applied</span>}
                     {change.asset_total > 1 && <span className="block text-xs font-medium text-indigo-700">Bulk request, {change.asset_total.toLocaleString()} assets</span>}
-                    {newerAssets.length > 0 && <span className="block truncate text-xs font-medium text-amber-700">Asset changed since this request</span>}
-                    {peopleChanges.length > 0 && <span className="block truncate text-xs font-medium text-amber-700">People changed since this request</span>}
+                    {newerAssets.length > 0 && <span className="block text-xs font-medium text-amber-700">Asset changed since this request</span>}
+                    {peopleChanges.length > 0 && <span className="block text-xs font-medium text-amber-700">People changed since this request</span>}
                 </span>
-                <span className="truncate text-sm text-gray-600" title={change.requester?.name}>{change.requester?.name || 'Former user'}</span>
+                <span className="min-w-0 break-words text-sm text-gray-600" title={change.requester?.name}>{change.requester?.name || 'Former user'}</span>
                 <span className="text-sm text-gray-500" title={formatDate(change.created_at)}>{timeAgo(change.created_at)}</span>
-                <span onClick={stop} className="flex items-center justify-end gap-2">
+                <span onClick={stop} className="ml-auto flex items-center justify-end gap-2">
                     {change.applying ? <span role="status" className="text-sm font-semibold text-gray-600">Approving…</span> : pending && canApprove ? (
                         <>
                             <button type="button" disabled={busy} onClick={() => { setOpen(true); setRejecting(true); }} className="rounded-md border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">Reject</button>
@@ -443,7 +444,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
             </div>
 
             {open && (
-                <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 pl-[3.75rem]">
+                <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 xl:pl-[3.75rem]">
                     <p className="text-sm text-gray-700">{change.summary}</p>
                     {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} total={change.newer_total} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}
                     {peopleChanges.length > 0 && <PeopleChangedNotice changes={peopleChanges} busy={busy} onApprove={canApprove && newerAssets.length === 0 ? () => send('approve', { note: '', approve_anyway: true }) : null} />}
@@ -540,14 +541,14 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
                 <span />
                 <Chevron open={open} />
                 <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
-                <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-gray-900">
+                <span className="min-w-0 grow basis-48">
+                    <span className="block break-words text-sm font-semibold text-gray-900">
                         {row.asset_tag || `Asset #${row.asset_id}`}{row.asset_name ? ` — ${row.asset_name}` : ''}
                     </span>
                 </span>
-                <span className="truncate text-sm text-gray-600" title={row.employee}>{row.employee || 'Unknown'}</span>
+                <span className="min-w-0 break-words text-sm text-gray-600" title={row.employee}>{row.employee || 'Unknown'}</span>
                 <span className="text-sm text-gray-500" title={formatDate(row.created_at)}>{timeAgo(row.created_at)}</span>
-                <span onClick={stop} className="flex items-center justify-end gap-2">
+                <span onClick={stop} className="ml-auto flex items-center justify-end gap-2">
                     {active ? (
                         <>
                             {row.status === 'in_progress' && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-200">In progress</span>}
@@ -560,7 +561,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
             </div>
 
             {open && (
-                <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 pl-[3.75rem]">
+                <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 xl:pl-[3.75rem]">
                     <div className="flex flex-wrap items-start gap-4">
                         {row.photo_url && (
                             <a href={row.photo_url} target="_blank" rel="noreferrer" title="Open full photo">
@@ -979,9 +980,9 @@ export default function AssetApprovals({
                         </section>
                     )}
                     {groups.length > 0 && singleRows.length + shownStaffRows.length > 0 && <h3 className="px-5 pb-2 pt-4 text-sm font-semibold text-gray-900">Different requests, check one by one</h3>}
-                    <div className="overflow-x-auto"><div className="min-w-[46rem]">
+                    <div>
                     {(singleRows.length > 0 || shownStaffRows.length > 0) && (
-                        <div className={`${rowGrid} border-b border-gray-200 bg-gray-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500`}>
+                        <div className={`${rowGrid} !hidden xl:!grid border-b border-gray-200 bg-gray-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500`}>
                             <span />
                             <span />
                             <span>Type</span>
@@ -1008,7 +1009,7 @@ export default function AssetApprovals({
                         {singleRows.map(renderRow)}
                         </>}
                     </div>
-                    </div></div>
+                    </div>
                     <ServerPagination page={requestPage} pageName={requestView === 'mine' ? 'my_requests_page' : requestView === 'history' ? 'history_page' : 'requests_page'} label="request(s)" />
                 </section>
                 )}

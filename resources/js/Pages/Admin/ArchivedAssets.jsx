@@ -103,7 +103,7 @@ export default function ArchivedAssets({ auth, assets, canRestore = false }) {
                                         </tr>
                                     ) : paginatedAssets.map(asset => (
                                         <tr key={asset.id} className="text-sm text-gray-700">
-                                            <td className="whitespace-nowrap px-4 py-4 font-bold text-gray-900">{asset.name}</td>
+                                            <td className="whitespace-nowrap px-4 py-4 font-bold text-gray-900"><div className="cell-text">{asset.name}</div></td>
                                             <td className="whitespace-nowrap px-4 py-4 font-mono font-bold">{asset.asset_tag}</td>
                                             <td className="whitespace-nowrap px-4 py-4">{asset.category || '-'}</td>
                                             <td className="whitespace-nowrap px-4 py-4">{asset.department || '-'}</td>

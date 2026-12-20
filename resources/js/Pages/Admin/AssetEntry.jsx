@@ -246,7 +246,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                                     className={`flex min-h-[3.5rem] w-full items-center justify-between gap-3 border-b border-gray-100 px-3 py-3 text-left text-sm last:border-b-0 hover:bg-indigo-50 ${String(form.data.asset_id) === String(asset.id) ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-500' : ''}`}
                                 >
                                     <span className="min-w-0">
-                                        <span className="block truncate font-black text-gray-900">{asset.name}</span>
+                                        <span className="block break-words font-black text-gray-900">{asset.name}</span>
                                         <span className="block truncate text-xs text-gray-500"><span className="font-mono font-bold">{asset.asset_tag}</span>{asset.branch ? ` · ${asset.branch}` : ''}</span>
                                     </span>
                                     {String(form.data.asset_id) === String(asset.id) && <span className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-black text-white">Selected</span>}

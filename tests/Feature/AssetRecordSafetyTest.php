@@ -201,6 +201,24 @@ class AssetRecordSafetyTest extends TestCase
         $this->assertSame('pending', $photo->fresh()->status);
     }
 
+    public function test_a_second_click_on_a_handled_photo_or_request_gets_a_message_not_an_error_page(): void
+    {
+        config(['services.onedrive.enabled' => true]);
+        $photo = $this->waitingPhoto('GH-00005');
+        $photo->update(['status' => 'approved']);
+        $this->mockOneDrive('upload', [], 0);
+        $request = AssetChangeRequest::create(['requested_by' => $this->supervisor->id, 'action' => 'admin.assets.update', 'summary' => 'Edit', 'payload' => [], 'status' => 'approved']);
+        $this->actingAs($this->supervisor);
+
+        $this->post(route('asset-photo-review.decide', $photo), ['decision' => 'approved'])
+            ->assertRedirect()->assertSessionHasErrors(['photo' => 'This photo was already approved.']);
+        $this->post(route('admin.assets.approvals.approve', $request))
+            ->assertRedirect()->assertSessionHasErrors(['approval' => 'This request was already approved.']);
+        $this->post(route('admin.assets.approvals.reject', $request), ['note' => 'Late'])
+            ->assertRedirect()->assertSessionHasErrors(['approval' => 'This request was already approved.']);
+        $this->assertSame('approved', $request->fresh()->status);
+    }
+
     public function test_two_people_adding_at_the_same_moment_get_different_tags(): void
     {
         Asset::create(['name' => 'First', 'asset_tag' => 'GH-00001']);

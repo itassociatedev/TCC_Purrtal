@@ -74,7 +74,8 @@ class AssetPhotoController extends Controller
             'decision' => ['required', 'in:approved,rejected'],
             'reason' => ['required_if:decision,rejected', 'nullable', 'string', 'max:1000'],
         ]);
-        abort_if($submission->status !== 'pending', 422, 'Only pending photos can be reviewed.');
+        // A second click, or someone else was first: a normal message, not an error page.
+        throw_if($submission->status !== 'pending', ValidationException::withMessages(['photo' => "This photo was already {$submission->status}."]));
         $onBehalfOf = AssetAccess::decidingOnBehalfOf($user, $submission);
         $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, $onBehalfOf);
         if ($error) {

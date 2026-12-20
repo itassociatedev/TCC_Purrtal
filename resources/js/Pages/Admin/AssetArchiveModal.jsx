@@ -93,7 +93,7 @@ export default function AssetArchiveModal({ show, assets: incomingAssets = [], n
                     {assets.map(asset => (
                         <div key={asset.id} className="flex flex-col gap-3 rounded-lg border border-gray-200 p-3 sm:flex-row sm:items-center">
                             <div className="min-w-0 flex-1">
-                                <div className="truncate font-bold text-gray-900">{asset.name}</div>
+                                <div className="break-words font-bold text-gray-900">{asset.name}</div>
                                 <div className="font-mono text-xs text-gray-500">{asset.asset_tag}</div>
                                 {errors[asset.id] && <div className="mt-1 text-xs font-bold text-red-600">{errors[asset.id]}</div>}
                             </div>

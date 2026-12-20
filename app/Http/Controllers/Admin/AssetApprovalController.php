@@ -364,7 +364,7 @@ class AssetApprovalController extends Controller
     {
         $actor = $request->user();
         abort_unless(AssetAccess::canDecide($actor, $change), 403, 'Only the IT Supervisor, the EVP, or someone this task was handed to can approve it.');
-        abort_if($change->status !== 'pending', 422, 'Only pending asset changes can be approved.');
+        throw_if($change->status !== 'pending', ValidationException::withMessages(['approval' => "This request was already {$change->status}."]));
 
         $data = $request->validate(['note' => ['nullable', 'string', 'max:1000'], 'approve_anyway' => ['nullable', 'boolean']]);
         if (Cache::has(self::applyingKey($change->id))) {
@@ -467,7 +467,7 @@ class AssetApprovalController extends Controller
         try {
             DB::transaction(function () use ($change, $actor, $onBehalfOf, $note, $service, $approveAnyway, $progress, &$result) {
                 $lockedChange = AssetChangeRequest::query()->lockForUpdate()->findOrFail($change->id);
-                abort_if($lockedChange->status !== 'pending', 422, 'Only pending asset changes can be approved.');
+                throw_if($lockedChange->status !== 'pending', ValidationException::withMessages(['approval' => "This request was already {$lockedChange->status}."]));
 
                 // A request saves its whole form, so it would silently undo what others saved in the meantime.
                 $newer = AssetChangeApprovalService::newerAssets($lockedChange, Asset::whereIn('id', AssetChangeApprovalService::assetIds($lockedChange))->lockForUpdate()->get());
@@ -514,7 +514,7 @@ class AssetApprovalController extends Controller
     {
         $actor = $request->user();
         abort_unless(AssetAccess::canDecide($actor, $change), 403, 'Only the IT Supervisor, the EVP, or someone this task was handed to can reject it.');
-        abort_if($change->status !== 'pending', 422, 'Only pending asset changes can be rejected.');
+        throw_if($change->status !== 'pending', ValidationException::withMessages(['approval' => "This request was already {$change->status}."]));
         if (Cache::has(self::applyingKey($change->id))) {
             return back()->withErrors(['approval' => self::ALREADY_APPLYING]);
         }
@@ -524,7 +524,7 @@ class AssetApprovalController extends Controller
         $data = $request->validate(['note' => ['required', 'string', 'max:1000']]);
         DB::transaction(function () use ($change, $actor, $onBehalfOf, $data) {
             $lockedChange = AssetChangeRequest::query()->lockForUpdate()->findOrFail($change->id);
-            abort_if($lockedChange->status !== 'pending', 422, 'Only pending asset changes can be rejected.');
+            throw_if($lockedChange->status !== 'pending', ValidationException::withMessages(['approval' => "This request was already {$lockedChange->status}."]));
             $lockedChange->update([
                 'status' => 'rejected',
                 'reviewed_by' => $actor->id,
@@ -569,7 +569,7 @@ class AssetApprovalController extends Controller
         $open = $data['type'] === 'staff'
             ? in_array($task->status, AssetStaffRequestController::ACTIVE_STATUSES, true)
             : $task->status === 'pending';
-        abort_unless($open, 422, $data['type'] === 'staff' ? 'Only open staff requests can be handed off.' : 'Only pending tasks can be handed off.');
+        throw_unless($open, ValidationException::withMessages(['approval' => 'This task was already handled, so it cannot be handed off.']));
 
         DB::transaction(function () use ($column, $task, $supervisor, $delegate) {
             // One holder per task: handing it to someone else takes it back from the previous delegate.
@@ -594,7 +594,7 @@ class AssetApprovalController extends Controller
     public function takeBackHandoff(Request $request, AssetApprovalHandoff $handoff)
     {
         abort_unless(AssetAccess::canManageAssetDelegations($request->user()), 403);
-        abort_if($handoff->status !== AssetApprovalHandoff::ACTIVE, 422, 'This task is no longer handed off.');
+        throw_if($handoff->status !== AssetApprovalHandoff::ACTIVE, ValidationException::withMessages(['approval' => 'This task is no longer handed off.']));
 
         $handoff->update(['status' => AssetApprovalHandoff::TAKEN_BACK, 'taken_back_at' => now()]);
         $label = match (true) {

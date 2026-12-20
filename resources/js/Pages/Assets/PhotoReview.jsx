@@ -22,6 +22,7 @@ export default function PhotoReview({
     const [rejecting, setRejecting] = useState(false);
     const [reason, setReason] = useState('');
     const [previewing, setPreviewing] = useState(null);
+    const [sending, setSending] = useState(null);
 
     const pendingRows = Array.isArray(pendingSubmissions) ? pendingSubmissions : (pendingSubmissions?.data || []);
     const rejectedRows = Array.isArray(rejectedSubmissions) ? rejectedSubmissions : (rejectedSubmissions?.data || []);
@@ -40,10 +41,17 @@ export default function PhotoReview({
     const allSelected = tab === 'pending' && selectableIds.length > 0 && selectableIds.every(id => selected.includes(id));
     const toggleSelected = id => setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
     const toggleAll = () => setSelected(allSelected ? [] : selectableIds);
+    // Uploading to OneDrive takes seconds: one decision at a time, so a second click cannot send it twice.
+    const post = (url, data, what, onSuccess) => {
+        if (sending) return;
+        setSending(what);
+        router.post(url, data, { preserveScroll: true, onSuccess, onFinish: () => setSending(null) });
+    };
+    const approve = submission => post(route('asset-photo-review.decide', submission.id), { decision: 'approved' }, submission.id);
     const submitDecision = (decision, message = '', ids = selected) => {
         if (!ids.length) return;
         if (decision === 'rejected' && !message.trim()) return;
-        router.post(route('asset-photo-review.bulk-decide'), { ids, decision, reason: message }, { preserveScroll: true, onSuccess: () => setSelected([]) });
+        post(route('asset-photo-review.bulk-decide'), { ids, decision, reason: message }, 'selected', () => setSelected([]));
     };
 
     const handleKeyDown = (event, submission) => {
@@ -51,8 +59,8 @@ export default function PhotoReview({
             event.preventDefault();
             if (tab === 'pending' && canDecide) {
                 if (event.target.closest('[data-action="approve"]')) {
-                    router.post(route('asset-photo-review.decide', submission.id), { decision: 'approved' }, { preserveScroll: true });
-                } else if (event.target.closest('[data-action="reject"]')) {
+                    approve(submission);
+                } else if (!sending && event.target.closest('[data-action="reject"]')) {
                     setSelected([submission.id]);
                     setReason('');
                     setRejecting(true);
@@ -74,14 +82,14 @@ export default function PhotoReview({
                         {tab === 'pending' && canDecide && (
                             <div className="flex flex-wrap gap-2">
                                 <PrimaryButton
-                                    disabled={!selected.length}
+                                    disabled={!selected.length || Boolean(sending)}
                                     onClick={() => submitDecision('approved')}
                                     className="!py-2 !px-3 text-xs bg-emerald-600 hover:bg-emerald-700"
                                 >
-                                    Approve Selected ({selected.length})
+                                    {sending === 'selected' ? 'Saving…' : `Approve Selected (${selected.length})`}
                                 </PrimaryButton>
                                 <SecondaryButton
-                                    disabled={!selected.length}
+                                    disabled={!selected.length || Boolean(sending)}
                                     onClick={() => { setReason(''); setRejecting(true); }}
                                     className="!py-2 !px-3 text-xs !text-red-600"
                                 >
@@ -144,7 +152,7 @@ export default function PhotoReview({
                                     {rejectedRows.map(submission => (
                                         <tr key={submission.id}>
                                             <td className="whitespace-nowrap px-4 py-3">
-                                                <div className="font-bold text-gray-900">{submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}</div>
+                                                <div className="cell-text font-bold text-gray-900">{submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}</div>
                                                 <div className="font-mono text-xs text-indigo-600">{submission.asset?.asset_tag || submission.asset_data?.asset_tag || '—'}</div>
                                             </td>
                                             <td className="whitespace-nowrap px-4 py-3 text-sm text-gray-700">{submission.submitter?.name || '—'}</td>
@@ -219,7 +227,7 @@ export default function PhotoReview({
                                     </div>
 
                                     <div className="p-4">
-                                        <div className="font-bold text-gray-900 truncate" title={submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}>
+                                        <div className="font-bold text-gray-900 break-words" title={submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}>
                                             {submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}
                                         </div>
                                         <div className="font-mono text-xs text-indigo-600 mt-0.5">
@@ -247,16 +255,18 @@ export default function PhotoReview({
                                                 <button
                                                     type="button"
                                                     data-action="approve"
-                                                    onClick={() => router.post(route('asset-photo-review.decide', submission.id), { decision: 'approved' }, { preserveScroll: true })}
-                                                    className="flex-1 py-2 px-3 text-xs font-medium text-white bg-emerald-600 rounded hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 transition-colors"
+                                                    disabled={Boolean(sending)}
+                                                    onClick={() => approve(submission)}
+                                                    className="flex-1 py-2 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 text-white bg-emerald-600 rounded hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 transition-colors"
                                                 >
-                                                    Approve
+                                                    {sending === submission.id ? 'Uploading…' : 'Approve'}
                                                 </button>
                                                 <button
                                                     type="button"
                                                     data-action="reject"
+                                                    disabled={Boolean(sending)}
                                                     onClick={() => { setSelected([submission.id]); setReason(''); setRejecting(true); }}
-                                                    className="flex-1 py-2 px-3 text-xs font-medium text-red-600 bg-red-50 rounded border border-red-200 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors"
+                                                    className="flex-1 py-2 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 text-red-600 bg-red-50 rounded border border-red-200 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors"
                                                 >
                                                     Reject
                                                 </button>
