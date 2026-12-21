@@ -25,6 +25,9 @@ class AssetAccountabilityService
 {
     public const LOG_MODULE = 'Accountability Management Module';
 
+    /** A broken or retired asset keeps its status when only some of its people change. */
+    private const OUT_OF_USE = ['Maintenance', 'Inactive', 'Disposed'];
+
     /** Source of assets shared from the Missing Details page, often hundreds at a time. */
     public const SHARED_IN_BULK = 'missing_details_shared';
 
@@ -204,11 +207,12 @@ class AssetAccountabilityService
 
             $previousNames = $this->describeHolders($before, $beforeType, $asset);
 
+            $keepsStatus = array_intersect_key($before, $pivot) && in_array($asset->asset_status, self::OUT_OF_USE, true);
             $asset->forceFill([
                 'accountability_type' => $type,
                 'user_id' => $leaderId,
                 'assigned_personnel' => $leaderId ? $users[$leaderId]->name : null,
-                'asset_status' => $userIds ? 'Assigned' : 'In Storage',
+                'asset_status' => $keepsStatus ? $asset->asset_status : ($userIds ? 'Assigned' : 'In Storage'),
             ])->save();
             // Only what changed: sync() would rewrite every person of a shared asset when one of them leaves.
             $asset->accountableUsers()->detach(array_keys(array_diff_key($before, $pivot)));

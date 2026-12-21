@@ -1,3 +1,5 @@
+import BrokenPhotoField from '@/Components/Assets/BrokenPhotoField';
+import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import { ServerPagination } from '@/Components/PaginationControls';
 import React, { useEffect, useState } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
@@ -267,6 +269,7 @@ const requestTypes = {
     'admin.assets.bulk-transfer': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.unassign': ['Unassign', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.confirm-return': ['Returned', 'bg-violet-50 text-violet-700 ring-violet-200'],
+    'admin.assets.ticket-update': ['From ticket', 'bg-violet-50 text-violet-700 ring-violet-200'],
     'admin.assets.import': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
     'admin.assets.import-workbook': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
     ...Object.fromEntries(['options.store', 'options.update', 'options.destroy', 'locations.store', 'locations.update', 'locations.destroy', 'branch-prefixes.update']
@@ -453,10 +456,10 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                     <p className="text-sm text-gray-700">{change.summary}</p>
                     {change.ticket && (
                         <p className="text-sm text-gray-700">
-                            Return ticket: {change.ticket.can_open
+                            {change.action === 'admin.assets.confirm-return' ? 'Return ticket' : 'Ticket'}: {change.ticket.can_open
                                 ? <Link href={route('tickets.all', { selected_ticket: change.ticket.id })} className="font-semibold text-indigo-700 underline underline-offset-2">#{change.ticket.code}</Link>
                                 : <span className="font-semibold">#{change.ticket.code}</span>}
-                            {pending ? '. Approving moves the asset to In Storage. Rejecting sends your reason to the ticket.' : ''}
+                            {pending ? `. ${change.action === 'admin.assets.confirm-return' ? 'Approving moves the asset to In Storage. ' : ''}Rejecting sends your reason to the ticket.` : ''}
                         </p>
                     )}
                     {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} total={change.newer_total} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}
@@ -513,6 +516,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
     const canConfirmDirectly = row.can_confirm_directly ?? canConfirmByDefault;
     const [open, setOpen] = useState(false);
     const [action, setAction] = useState(null);
+    const [photo, setPhoto] = useState(null);
     const [note, setNote] = useState('');
     const [condition, setCondition] = useState('');
     const [errors, setErrors] = useState({});
@@ -536,13 +540,14 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
     const begin = next => {
         setOpen(true);
         setAction(next);
+        setPhoto(null);
         setNote('');
         setErrors({});
         setCondition(row.asset_condition && conditionOptions.includes(row.asset_condition) ? row.asset_condition : '');
     };
     const submit = () => {
         if (action === 'confirm') {
-            router.post(route('admin.assets.confirm-return', row.id), { condition_on_return: condition, resolution_note: note || null }, options);
+            router.post(route('admin.assets.confirm-return', row.id), { condition_on_return: condition, resolution_note: note || null, ...(photo && becomesBroken(condition, row.asset_condition) ? { broken_photo: photo } : {}) }, options);
         } else {
             setStatus(action, note || null);
         }
@@ -628,6 +633,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
                                         <option value="">Select condition…</option>
                                         {conditionOptions.map(option => <option key={option} value={option}>{option}</option>)}
                                     </select>
+                                    {becomesBroken(condition, row.asset_condition) && <BrokenPhotoField tag={row.asset_tag} file={photo} onChange={setPhoto} error={errors.broken_photo} reported={Boolean(row.photo_url)} />}
                                     {errors.condition_on_return && <p className="mt-1 text-xs text-red-600">{errors.condition_on_return}</p>}
                                     <p className="mt-1 text-xs text-gray-500">
                                         The asset is released from {row.employee || 'the employee'} and moved to In Storage.

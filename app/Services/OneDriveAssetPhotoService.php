@@ -3,11 +3,13 @@
 namespace App\Services;
 
 use App\Models\Asset;
+use App\Models\AssetPhotoSubmission;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -138,6 +140,37 @@ class OneDriveAssetPhotoService
         }
 
         return ['contents' => $response->body(), 'content_type' => $response->header('Content-Type') ?: 'image/jpeg'];
+    }
+
+    /**
+     * A replaced photo is kept in the Old Images folder of its branch as TAG-old-<number>, so several old ones can stay.
+     * The new photo is already in use, so a failure is logged and the old photo stays where it was.
+     */
+    public function moveToOldImages(Asset $asset, AssetPhotoSubmission $photo): void
+    {
+        try {
+            $config = config('services.onedrive');
+            $parent = $this->encodedPath([$config['folder_path'] ?? '', $config['branch_folders'][$this->branchCode($asset)] ?? '']);
+            $name = $config['old_images_folder'];
+            $root = $this->driveRoot($config);
+            $graph = Http::withToken($this->token());
+
+            $folder = $graph->get($root.'/root:/'.$parent.'/'.rawurlencode($name));
+            if ($folder->notFound()) {
+                $folder = $graph->post($root.'/root:/'.$parent.':/children', ['name' => $name, 'folder' => (object) [], '@microsoft.graph.conflictBehavior' => 'fail']);
+            }
+            $folderId = $folder->throw()->json('id');
+            $item = $root.'/items/'.rawurlencode($photo->onedrive_item_id);
+            $extension = pathinfo((string) $graph->get($item)->throw()->json('name'), PATHINFO_EXTENSION) ?: 'jpg';
+            $tag = trim(preg_replace('/[^a-z0-9._-]+/i', '-', (string) $asset->asset_tag) ?? '', '.-_') ?: 'asset-'.$asset->id;
+
+            $graph->patch($item, ['parentReference' => ['id' => $folderId], 'name' => $tag.'-old-'.$photo->id.'.'.$extension])->throw();
+        } catch (\Throwable $exception) {
+            Log::warning('The replaced asset photo could not be moved to the Old Images folder.', [
+                'submission_id' => $photo->id,
+                'exception' => $exception->getMessage(),
+            ]);
+        }
     }
 
     public function delete(string $itemId): void

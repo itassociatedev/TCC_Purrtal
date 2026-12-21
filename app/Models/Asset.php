@@ -58,6 +58,8 @@ class Asset extends Model
                     : auth()->id();
             }
         });
+        // The history must never stop the change itself.
+        static::updated(fn (Asset $asset) => rescue(fn () => AssetChange::record($asset)));
     }
 
     /** Assets the user may see in the asset list (branch / team scope). See AssetAccess::scopeVisible. */

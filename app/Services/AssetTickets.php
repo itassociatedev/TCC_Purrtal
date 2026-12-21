@@ -12,6 +12,8 @@ use App\Models\SystemLog;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Support\AssetAccess;
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -20,10 +22,13 @@ use Illuminate\Validation\ValidationException;
 /**
  * Links an asset issue report or return request (asset_staff_requests) to the IT ticket that handles it.
  * The ticket carries the work. Changing who holds the asset stays an asset change: confirming a return
- * goes through Asset Approvals when IT staff do it.
+ * goes through Asset Approvals when IT staff do it, and so does the condition IT finds on a reported asset.
  */
 class AssetTickets
 {
+    /** The request for approval IT staff send when they update a reported asset in its ticket. */
+    public const UPDATE_ACTION = 'admin.assets.ticket-update';
+
     private const ISSUES = ['damaged' => 'Damaged', 'needs_repair' => 'Needs repair', 'lost' => 'Lost', 'stolen' => 'Stolen', 'other' => 'Issue'];
 
     /** The employee's own assets for "Report an asset" on the Create Ticket page. */
@@ -140,6 +145,80 @@ class AssetTickets
         ]);
     }
 
+    /**
+     * What IT found on a reported asset: its condition and status change with the ticket. Runs inside the ticket's
+     * transaction. IT staff cannot edit assets directly, so theirs waits in Asset Approvals.
+     */
+    public function saveFindings(Ticket $ticket, User $actor, ?string $condition, ?string $status, bool $required, Request $form): void
+    {
+        $row = AssetStaffRequest::where('ticket_id', $ticket->id)->where('kind', 'issue')->first();
+        $asset = $row && AssetAccess::allows($actor, AssetAccess::EDIT) ? Asset::lockForUpdate()->find($row->asset_id) : null;
+        if (!$asset || !AssetAccess::canSeeAsset($actor, $asset)) {
+            return;
+        }
+        if (blank($condition) || blank($status)) {
+            if ($required) {
+                throw ValidationException::withMessages(['asset_condition' => 'Choose the condition and status of the asset, so its record matches this ticket.']);
+            }
+
+            return;
+        }
+
+        $options = app(AssetDropdownOptionService::class)->forForms();
+        $errors = [];
+        if ($condition !== $asset->condition && !$options['conditions']->contains($condition)) {
+            $errors['asset_condition'] = 'Choose a condition from the list.';
+        }
+        if ($status !== $asset->asset_status && (!$options['statuses']->contains($status) || $status === (self::held($asset) ? 'In Storage' : 'Assigned'))) {
+            $errors['asset_status'] = self::held($asset) ? 'Someone still holds this asset, so it cannot be In Storage.' : 'Choose a status from the list. Nobody holds this asset, so it cannot be Assigned.';
+        }
+        if ($errors) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        $values = ['condition' => $condition, 'asset_status' => $status];
+        $approvals = app(AssetChangeApprovalService::class);
+        $waiting = AssetChangeRequest::where('action', self::UPDATE_ACTION)->where('target_id', $asset->id)->where('status', 'pending')->lockForUpdate()->get()
+            ->firstWhere('payload.staff_request_id', $row->id);
+        // The picture sent with an update that still waits does not have to be taken again.
+        $photo = $form->file('broken_photo') ?? $approvals->restoreFiles($waiting?->files ?? [])['broken_photo'] ?? null;
+        BrokenAssetPhotos::check($form, 'broken_photo', $asset, $condition, $row, $photo);
+
+        // The newest finding counts: an older one still waiting must not be approved after it.
+        $waiting?->update(['status' => 'rejected', 'reviewed_at' => now(), 'review_note' => 'Replaced by a newer update from the same ticket.']);
+        if ($asset->only(array_keys($values)) === $values) {
+            return;
+        }
+        if (AssetAccess::canDirectly($actor, AssetAccess::EDIT)) {
+            $this->updateAsset($row, $asset, $values, $photo);
+
+            return;
+        }
+
+        $request = Request::create('/', 'POST', $values + ['staff_request_id' => $row->id], [], array_filter(['broken_photo' => $photo]));
+        $request->setUserResolver(fn () => $actor);
+        $approvals->submit($request, self::UPDATE_ACTION, $asset->id,
+            "Update {$asset->asset_tag} — {$asset->name} from ticket {$ticket->ticket_code}: {$condition}, {$status}");
+        app(TicketSla::class)->activity($ticket, $actor, 'asset_update_sent', "Sent to Asset Approvals. Condition: {$asset->condition} → {$condition}. Status: {$asset->asset_status} → {$status}.");
+    }
+
+    /** @param  array{condition: string, asset_status: string}  $values */
+    public function updateAsset(AssetStaffRequest $row, Asset $asset, array $values, ?UploadedFile $photo = null): void
+    {
+        // Lets the asset's history name this ticket.
+        request()->attributes->set('asset_change_ticket_id', $row->ticket_id);
+        $before = $asset->only(['condition', 'asset_status']);
+        app(BrokenAssetPhotos::class)->keep($asset, $values['condition'], $photo, $row);
+        $asset->forceFill($values)->save();
+        $this->record($row, 'asset_updated', "Asset {$asset->asset_tag} updated. Condition: {$before['condition']} → {$values['condition']}. Status: {$before['asset_status']} → {$values['asset_status']}.");
+    }
+
+    /** Imported assets can name a holder who has no account. */
+    private static function held(Asset $asset): bool
+    {
+        return $asset->user_id || filled($asset->assigned_personnel);
+    }
+
     /** Writes an asset event in the ticket's history and tells the employee who sent the request. */
     public function record(AssetStaffRequest $row, string $type, string $message): void
     {
@@ -155,15 +234,19 @@ class AssetTickets
         $tickets = collect($tickets);
         $rows = $tickets->pluck('assetRequest')->filter();
         if ($rows->isNotEmpty()) {
+            $leader = TicketAccess::role($actor) === 'leader';
             $visible = AssetAccess::allows($actor, AssetAccess::VIEW_LIST) ? AssetAccess::visibleIds($actor, $rows->pluck('asset_id')) : [];
             // The newest confirmation of each return decides what the ticket says.
             $confirmations = AssetChangeRequest::where('action', 'admin.assets.confirm-return')
                 ->whereIn('target_id', $rows->pluck('id'))->orderBy('id')->get(['id', 'target_id', 'status', 'review_note'])->keyBy('target_id');
+            // The same for the newest update of each reported asset.
+            $updates = AssetChangeRequest::where('action', self::UPDATE_ACTION)->whereIn('target_id', $rows->pluck('asset_id'))->orderBy('id')
+                ->get(['id', 'target_id', 'status', 'review_note', 'payload', 'files'])->keyBy('payload.staff_request_id');
+            $edits = AssetAccess::allows($actor, AssetAccess::EDIT);
             $handedOff = AssetAccess::handedOffStaffRequestIds($actor);
             $handlesAll = AssetStaffRequestController::handlesAll($actor);
             $assigns = AssetAccess::allows($actor, AssetAccess::ASSIGN);
             $direct = AssetAccess::canDirectly($actor, AssetAccess::ASSIGN);
-            $leader = TicketAccess::role($actor) === 'leader';
         }
 
         foreach ($tickets as $ticket) {
@@ -178,6 +261,7 @@ class AssetTickets
             $held = $open && $row->stillHeld();
             $confirmation = $held ? $confirmations->get($row->id) : null;
             $isWaiting = $confirmation?->status === 'pending';
+            $update = $row->kind === 'issue' ? $updates->get($row->id) : null;
             $handed = in_array($row->id, $handedOff, true);
             $ticket->setAttribute('asset', [
                 'id' => $row->id,
@@ -187,6 +271,15 @@ class AssetTickets
                 'asset_tag' => $asset?->asset_tag,
                 'asset_name' => $asset?->name,
                 'condition' => $asset?->condition,
+                'asset_status' => $asset?->asset_status,
+                'issue_type' => $row->issue_type,
+                'held' => $asset && self::held($asset),
+                'can_update' => $row->kind === 'issue' && $edits && in_array((int) $row->asset_id, $visible, true),
+                'updates_directly' => AssetAccess::canDirectly($actor, AssetAccess::EDIT),
+                // The picture sent with the report, or with an update that still waits, can be used.
+                'has_photo' => filled($row->photo_path) || ($update?->status === 'pending' && isset($update->files['broken_photo'])),
+                'update_waiting' => $update?->status === 'pending' ? "{$update->payload['condition']}, {$update->payload['asset_status']}" : null,
+                'update_not_approved' => $update?->status === 'rejected' ? $update->review_note : null,
                 'branch' => $asset?->branch,
                 'holder' => $asset?->assigned_personnel,
                 'photo_url' => $row->photo_path ? Storage::disk('public')->url($row->photo_path) : null,

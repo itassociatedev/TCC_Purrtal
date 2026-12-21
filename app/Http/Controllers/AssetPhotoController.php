@@ -170,7 +170,7 @@ class AssetPhotoController extends Controller
         }
 
         $uploaded = null;
-        $oldItemId = null;
+        $oldSubmission = null;
         $oldImagePath = null;
         try {
             $extension = pathinfo($submission->temporary_path, PATHINFO_EXTENSION) ?: 'jpg';
@@ -178,9 +178,8 @@ class AssetPhotoController extends Controller
             $imageInfo = @getimagesizefromstring($contents);
             $mimeType = $imageInfo['mime'] ?? 'image/jpeg';
             $oldSubmission = $submission->asset_id
-                ? AssetPhotoSubmission::where('asset_id', $submission->asset_id)->where('status', 'approved')->latest('reviewed_at')->first()
+                ? AssetPhotoSubmission::current()->where('asset_id', $submission->asset_id)->whereNotNull('onedrive_item_id')->first()
                 : null;
-            $oldItemId = $oldSubmission?->onedrive_item_id;
 
             // Upload before the transaction: a slow upload must not keep the asset locked for everyone else.
             $uploaded = app(OneDriveAssetPhotoService::class)->upload($this->assetForUpload($submission), $contents, $mimeType, $extension, $submission->id);
@@ -280,7 +279,8 @@ class AssetPhotoController extends Controller
                     }
                 }
 
-                $photoEndpoint = route('assets.photo.show', $asset->id, false);
+                // The number makes browsers load the new picture instead of the one they remember.
+                $photoEndpoint = route('assets.photo.show', ['asset' => $asset->id, 'v' => $locked->id], false);
                 $asset->update(['image_path' => $photoEndpoint, 'photo_path' => $photoEndpoint]);
                 $locked->update([
                     'asset_id' => $asset->id,
@@ -316,12 +316,8 @@ class AssetPhotoController extends Controller
                 : 'The photo was not uploaded to OneDrive and remains pending.';
         }
 
-        if ($oldItemId && $oldItemId !== ($uploaded['item_id'] ?? null)) {
-            try {
-                app(OneDriveAssetPhotoService::class)->delete($oldItemId);
-            } catch (\Throwable $e) {
-                Log::warning('Previous OneDrive asset photo could not be removed after replacement.', ['submission_id' => $submission->id]);
-            }
+        if ($oldSubmission && $oldSubmission->onedrive_item_id !== ($uploaded['item_id'] ?? null)) {
+            app(OneDriveAssetPhotoService::class)->moveToOldImages($oldSubmission->asset, $oldSubmission);
         }
         if ($oldImagePath && str_starts_with($oldImagePath, '/storage/')) {
             Storage::disk('public')->delete(substr($oldImagePath, strlen('/storage/')));
@@ -441,11 +437,7 @@ class AssetPhotoController extends Controller
         $isAccountable = (int) $asset->user_id === (int) $user->id
             || $asset->accountableUsers()->where('users.id', $user->id)->exists();
         abort_unless($isAccountable || AssetAccess::canSeeAsset($user, $asset), 403);
-        $submission = $asset->photoSubmissions()
-            ->where('status', 'approved')
-            ->whereNotNull('onedrive_item_id')
-            ->latest('reviewed_at')
-            ->first();
+        $submission = $asset->photoSubmissions()->current()->first();
         abort_unless($submission, 404);
 
         return $this->approvedImageResponse($submission, 'private, max-age=300');
@@ -490,11 +482,7 @@ class AssetPhotoController extends Controller
 
     public function showPublicImageFile(Asset $asset)
     {
-        $submission = $asset->photoSubmissions()
-            ->where('status', 'approved')
-            ->whereNotNull('onedrive_item_id')
-            ->latest('reviewed_at')
-            ->first();
+        $submission = $asset->photoSubmissions()->current()->first();
 
         if ($submission) {
             return $this->approvedImageResponse($submission, 'public, max-age=300', true);
@@ -525,7 +513,13 @@ class AssetPhotoController extends Controller
 
     private function approvedImageResponse(AssetPhotoSubmission $submission, string $cacheControl, bool $public = false)
     {
-        $file = app(OneDriveAssetPhotoService::class)->download($submission->onedrive_item_id);
+        if (filled($submission->onedrive_item_id)) {
+            $file = app(OneDriveAssetPhotoService::class)->download($submission->onedrive_item_id);
+        } else {
+            // Not in OneDrive yet.
+            $contents = Storage::disk('local')->get($submission->temporary_path) ?? abort(404);
+            $file = ['contents' => $contents, 'content_type' => @getimagesizefromstring($contents)['mime'] ?? ''];
+        }
         $contentType = strtolower(trim(explode(';', $file['content_type'])[0]));
         abort_unless(in_array($contentType, ['image/jpeg', 'image/png', 'image/webp'], true), 502, 'OneDrive returned an unsupported asset image.');
 

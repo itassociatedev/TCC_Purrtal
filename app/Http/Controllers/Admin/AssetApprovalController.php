@@ -55,7 +55,7 @@ class AssetApprovalController extends Controller
         }
 
         // Other requests point at an import batch, an archived asset or a setting, whose ids can match an unrelated asset.
-        return in_array($change->action, ['admin.assets.update', 'admin.assets.archive', 'admin.assets.accountability'], true)
+        return in_array($change->action, ['admin.assets.update', 'admin.assets.archive', 'admin.assets.accountability', AssetTickets::UPDATE_ACTION], true)
             ? $change->target_id
             : null;
     }
@@ -175,18 +175,23 @@ class AssetApprovalController extends Controller
                 : User::whereIn('id', $userIds)->get(['id', 'name'])->keyBy('id');
 
             $teams = [];
-            // A confirmed return is worked on in a ticket.
+            // A confirmed return, or an asset updated from its issue report, is worked on in a ticket.
+            $staffRequestId = fn (AssetChangeRequest $change) => match ($change->action) {
+                'admin.assets.confirm-return' => $change->target_id,
+                AssetTickets::UPDATE_ACTION => $change->payload['staff_request_id'],
+                default => null,
+            };
             $tickets = AssetStaffRequest::with('ticket:id,ticket_code')
-                ->whereIn('id', $changes->where('action', 'admin.assets.confirm-return')->pluck('target_id'))->get()->pluck('ticket', 'id');
+                ->whereIn('id', $changes->map($staffRequestId)->filter())->get()->pluck('ticket', 'id');
             $opensTickets = TicketAccess::role(request()->user()) !== 'employee';
 
-            return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById, $tickets, $opensTickets, &$teams) {
+            return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById, $tickets, $staffRequestId, $opensTickets, &$teams) {
                 $payload = $change->payload ?? [];
                 $filling = $change->action === AssetMissingDetailsController::FILL_ACTION;
                 $allAssetIds = self::relatedAssetIds($change);
                 // Missing details list their assets per entry instead.
                 $relatedAssetIds = $filling ? collect() : $allAssetIds;
-                $ticket = $change->action === 'admin.assets.confirm-return' ? $tickets->get($change->target_id) : null;
+                $ticket = $tickets->get($staffRequestId($change));
                 $relatedUserIds = collect([$payload['user_id'] ?? null, $payload['team_leader_id'] ?? null])
                     ->merge(is_array($payload['user_ids'] ?? null) ? $payload['user_ids'] : [])
                     ->merge(is_array($payload['excluded_user_ids'] ?? null) ? $payload['excluded_user_ids'] : [])
@@ -594,6 +599,9 @@ class AssetApprovalController extends Controller
             ));
             if ($change->action === 'admin.assets.confirm-return' && $return = AssetStaffRequest::find($change->target_id)) {
                 app(AssetTickets::class)->record($return, 'asset_return_not_approved', "The return was not approved yet: {$data['note']}");
+            }
+            if ($change->action === AssetTickets::UPDATE_ACTION && $report = AssetStaffRequest::find($change->payload['staff_request_id'])) {
+                app(AssetTickets::class)->record($report, 'asset_update_not_approved', "The asset update was not approved yet: {$data['note']}");
             }
         });
         $service->cleanupAfterDecision($change->fresh());

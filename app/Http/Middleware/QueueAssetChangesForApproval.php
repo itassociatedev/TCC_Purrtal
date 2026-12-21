@@ -8,6 +8,7 @@ use App\Models\Asset;
 use App\Services\AssetArchiver;
 use App\Services\AssetChangeApprovalService;
 use App\Services\AssetTagGenerator;
+use App\Services\BrokenAssetPhotos;
 use App\Support\AssetAccess;
 use App\Support\AssetAudit;
 use Illuminate\Database\Eloquent\Model;
@@ -102,6 +103,13 @@ class QueueAssetChangesForApproval
 
         if ($rules !== []) {
             $request->validate($rules, ['qty.max' => 'You can add at most 50 assets at a time.']);
+        }
+
+        // The picture of a broken asset waits for approval together with the request.
+        if ($routeName === 'admin.assets.update') {
+            BrokenAssetPhotos::check($request, 'image', $request->route('asset'), $request->input('condition'));
+        } elseif ($routeName === 'admin.assets.confirm-return' && $asset = $request->route('staffRequest')->asset) {
+            BrokenAssetPhotos::check($request, 'broken_photo', $asset, $request->input('condition_on_return'), $request->route('staffRequest'));
         }
     }
 

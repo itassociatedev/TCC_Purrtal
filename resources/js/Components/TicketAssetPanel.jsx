@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
+import BrokenPhotoField from '@/Components/Assets/BrokenPhotoField';
+import { becomesBroken, statusFor } from '@/Utils/assetFindings.mjs';
 
 const STEPS = ['Get the asset and check it', 'Confirm return', 'Approval in Asset Approvals', 'Resolve this ticket'];
 
@@ -19,12 +21,37 @@ function ReturnSteps({ asset }) {
     </div>;
 }
 
+/** The condition and status IT found, saved to the asset together with the ticket. */
+export function AssetFindings({ asset, condition, status, photo, onPhoto, error, onChange }) {
+    const { assetConditions = [], assetStatuses = [] } = usePage().props;
+    const choices = (options, current) => [...new Set([current, ...options])].filter(Boolean);
+    // Assigned and In Storage follow the holder.
+    const statuses = assetStatuses.filter(option => option !== (asset.held ? 'In Storage' : 'Assigned'));
+    return <>
+        <div className="ticket-field-row">
+            <label>Condition of {asset.asset_tag}<select required value={condition} onChange={event => onChange(event.target.value, statusFor(event.target.value, asset, assetStatuses))}>
+                <option value="">Select a condition</option>
+                {choices(assetConditions, asset.condition).map(option => <option key={option} value={option}>{option}</option>)}
+            </select></label>
+            <label>Status of {asset.asset_tag}<select required value={status} onChange={event => onChange(condition, event.target.value)}>
+                <option value="">Select a status</option>
+                {choices(statuses, asset.asset_status).map(option => <option key={option} value={option}>{option}</option>)}
+            </select></label>
+        </div>
+        {becomesBroken(condition, asset.condition) && <BrokenPhotoField tag={asset.asset_tag} file={photo} onChange={onPhoto} error={error} reported={asset.has_photo} />}
+        <p className="ticket-form-note">{asset.updates_directly
+            ? 'Saved to the asset right away, so the asset list and its history show the same.'
+            : 'Sent to Asset Approvals first. The asset changes after the IT Supervisor or EVP approves it.'}</p>
+    </>;
+}
+
 /** The asset a ticket is about. A return is confirmed or declined here; it is still an asset change. */
 export default function TicketAssetPanel({ asset, staff = false, ticketDone = false, onDone }) {
     const conditions = usePage().props.assetConditions || [];
     const [mode, setMode] = useState(null);
     const [condition, setCondition] = useState(conditions.includes(asset.condition) ? asset.condition : '');
     const [note, setNote] = useState('');
+    const [photo, setPhoto] = useState(null);
     const [errors, setErrors] = useState({});
     const [busy, setBusy] = useState(false);
     const options = {
@@ -36,23 +63,25 @@ export default function TicketAssetPanel({ asset, staff = false, ticketDone = fa
     };
     const submit = event => {
         event.preventDefault();
-        if (mode === 'confirm') router.post(route('admin.assets.confirm-return', asset.id), { condition_on_return: condition, resolution_note: note || null }, options);
+        if (mode === 'confirm') router.post(route('admin.assets.confirm-return', asset.id), { condition_on_return: condition, resolution_note: note || null, ...(photo && becomesBroken(condition, asset.condition) ? { broken_photo: photo } : {}) }, options);
         else router.patch(route('admin.assets.staff-requests.update', asset.id), { status: 'rejected', resolution_note: note }, options);
     };
     const guided = staff && !ticketDone;
-    const start = next => { setMode(next); setNote(''); setErrors({}); };
+    const start = next => { setMode(next); setNote(''); setPhoto(null); setErrors({}); };
 
     return <section className="ticket-asset-panel" aria-labelledby="ticket-asset-title">
         <h3 id="ticket-asset-title">{asset.kind === 'return' ? 'Asset to return' : 'Asset with an issue'}</h3>
         {asset.asset_tag ? <>
             <p><strong>{asset.can_open ? <Link href={route('admin.assets.index', { view_asset: asset.asset_id })}>{asset.asset_tag}</Link> : asset.asset_tag}</strong> · {asset.asset_name}</p>
-            <p>{[asset.branch, asset.condition && `Condition: ${asset.condition}`, `Held by: ${asset.holder || 'no one'}`].filter(Boolean).join(' · ')}</p>
+            <p>{[asset.branch, asset.condition && `Condition: ${asset.condition}`, asset.asset_status && `Status: ${asset.asset_status}`, `Held by: ${asset.holder || 'no one'}`].filter(Boolean).join(' · ')}</p>
         </> : <p>This asset is no longer in the active list. It may have been archived.</p>}
         {asset.photo_url && <a href={asset.photo_url} target="_blank" rel="noreferrer"><img src={asset.photo_url} alt="Photo sent with the request" /></a>}
         {asset.not_approved && <p className="ticket-error" role="alert">The return was not approved: {asset.not_approved}</p>}
         {guided && asset.kind === 'return' && asset.status !== 'rejected' && <ReturnSteps asset={asset} />}
         {guided && asset.kind === 'return' && asset.status === 'rejected' && <p role="status"><strong>Next:</strong> The employee keeps the asset. Resolve this ticket.</p>}
-        {guided && asset.kind === 'issue' && <p role="status"><strong>Next:</strong> Repair or replace the asset, then resolve this ticket. Its condition and status do not change by themselves: open the asset to update them.</p>}
+        {guided && asset.kind === 'issue' && <p role="status"><strong>Next:</strong> Check the asset. The condition and status you choose below when you acknowledge or resolve this ticket are saved to the asset too.</p>}
+        {staff && asset.update_waiting && <p role="status">Waiting for approval in Asset Approvals: {asset.update_waiting}. {asset.can_update && <Link href={route('admin.assets.approvals.index')}>Open Asset Approvals</Link>}</p>}
+        {staff && asset.update_not_approved && <p className="ticket-error" role="alert">The asset update was not approved: {asset.update_not_approved}</p>}
         {!guided && asset.already_released && <p role="status">This asset is no longer with the employee.</p>}
         {!guided && asset.waiting_approval && <p role="status">The return is waiting for approval in Asset Approvals.</p>}
         {asset.kind === 'return' && asset.status === 'resolved' && <p role="status">Return confirmed. The asset was received.</p>}
@@ -67,12 +96,13 @@ export default function TicketAssetPanel({ asset, staff = false, ticketDone = fa
                     <option value="">Select a condition</option>
                     {conditions.map(option => <option key={option} value={option}>{option}</option>)}
                 </select></label>
+                {becomesBroken(condition, asset.condition) && <BrokenPhotoField tag={asset.asset_tag} file={photo} onChange={setPhoto} error={errors.broken_photo} reported={asset.has_photo} />}
                 <p className="ticket-form-note">{asset.confirms_directly
                     ? 'The asset is released from its holder and moved to In Storage.'
                     : 'This goes to Asset Approvals first. The asset is released after the IT Supervisor or EVP approves it.'}</p>
             </>}
             <label>{mode === 'confirm' ? 'Note (optional)' : 'Reason (shown to the employee)'}<textarea required={mode === 'decline'} rows={2} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
-            {Object.entries(errors).map(([key, error]) => <p className="ticket-error" role="alert" key={key}>{error}</p>)}
+            {Object.entries(errors).filter(([key]) => key !== 'broken_photo').map(([key, error]) => <p className="ticket-error" role="alert" key={key}>{error}</p>)}
             <div className="ticket-dialog-actions">
                 <button type="button" className="ticket-secondary" onClick={() => setMode(null)}>Cancel</button>
                 <button type="submit" className="ticket-primary" disabled={busy}>{mode === 'decline' ? 'Decline return' : asset.confirms_directly ? 'Confirm return' : 'Send for approval'}</button>

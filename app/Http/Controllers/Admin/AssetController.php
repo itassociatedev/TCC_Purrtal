@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetBranchLocationService;
 use App\Services\AssetDropdownOptionService;
+use App\Services\BrokenAssetPhotos;
 use App\Services\AssetTagGenerator;
 use App\Services\ImageOptimizer;
 use App\Services\TicketAccess;
@@ -385,6 +386,9 @@ class AssetController extends Controller
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
         ]);
 
+        if (!$this->isApprovalReplay($request)) {
+            BrokenAssetPhotos::check($request, 'image', $asset, $validated['condition']);
+        }
         if (strcasecmp($validated['asset_tag'], (string) $asset->asset_tag) !== 0) {
             $this->refuseWaitingTag($validated['asset_tag']);
         }
@@ -406,7 +410,8 @@ class AssetController extends Controller
             return back()->withErrors(['asset_status' => 'Someone is still accountable for this asset. Unassign it first, and it moves to In Storage by itself.']);
         }
 
-        if ($request->hasFile('image')) {
+        // The picture of a broken asset is saved with the change, so the asset does not stay Good while a photo waits.
+        if ($request->hasFile('image') && !BrokenAssetPhotos::becomesBroken($asset, $validated['condition'])) {
             if (AssetPhotoSubmission::where('asset_id', $asset->id)->where('status', 'pending')->exists()) {
                 return back()->withErrors(['image' => 'This asset already has a photo or asset update waiting for IT review.']);
             }
@@ -445,6 +450,7 @@ class AssetController extends Controller
 
         DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam) {
             $this->refuseIfChangedSinceOpened($request, $asset);
+            app(BrokenAssetPhotos::class)->keep($asset, $asset->condition, $request->file('image'));
             $asset->save();
             $ctx = AccountabilityContext::fromRequest($request, 'edit');
             if ($changesHolder) {

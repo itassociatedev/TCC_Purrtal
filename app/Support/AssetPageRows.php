@@ -66,7 +66,7 @@ final class AssetPageRows
             'entry' => $query->select(['id', 'name', 'asset_tag', 'image_path', 'branch'])
                 ->withExists([
                     'photoSubmissions as has_pending_photo' => fn ($photos) => $photos->where('status', 'pending'),
-                    'photoSubmissions as has_approved_photo' => fn ($photos) => $photos->where('status', 'approved')->whereNotNull('onedrive_item_id'),
+                    'photoSubmissions as has_approved_photo' => fn ($photos) => $photos->current(),
                 ])
                 ->toBase()->get()
                 ->each(function (object $row) {

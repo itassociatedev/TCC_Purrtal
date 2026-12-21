@@ -20,6 +20,7 @@ const actionLabels = {
     'admin.assets.import-workbook': 'Import workbook',
     'admin.assets.import-batches.reverse': 'Reverse import',
     'admin.assets.confirm-return': 'Confirm return',
+    'admin.assets.ticket-update': 'Update from ticket',
 };
 
 const statusClass = status => status === 'pending'
@@ -42,7 +43,7 @@ const th = 'whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase t
 const td = 'px-4 py-3';
 
 /** Asset History: what a user added, archived or asked to restore, and everything of theirs IT rejected. Executives and the IT Supervisor see everyone's. */
-export default function AssetHistory({ counts = {}, added, archived, requests, rejected, rejectedScope = 'all', canSwitchRejectedScope = false, seesEverything = false, filters = {} }) {
+export default function AssetHistory({ counts = {}, added, archived, requests, rejected, changes, seesAllChanges = false, canOpenTickets = false, rejectedScope = 'all', canSwitchRejectedScope = false, seesEverything = false, filters = {} }) {
     const { auth } = usePage().props;
     const tab = filters.tab || 'archived';
     const [search, setSearch] = useState(filters.search || '');
@@ -54,6 +55,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
     const archivedRows = archived?.data || [];
     const requestRows = requests?.data || [];
     const rejectedRows = rejected?.data || [];
+    const changeRows = changes?.data || [];
     const canRetakePhotos = Boolean(auth?.user?.asset_access?.canOpenEntry);
     const hasActiveFilters = Boolean(search.trim() || from || to || (tab === 'requests' && (status || action)));
 
@@ -98,6 +100,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
 
     const tabs = [
         ['archived', `Archived (${counts.archived ?? 0})`],
+        ['changes', `Changes (${counts.changes ?? 0})`],
         ['added', `Added (${counts.added ?? 0})`],
         ['requests', `Requests (${counts.requests ?? 0})`],
         ['rejected', `Rejected (${counts.rejected ?? 0})`],
@@ -121,7 +124,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                 <div className="flex w-full flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                     <h2 className="text-xl font-semibold leading-tight text-gray-800">Asset History</h2>
                     <span className="w-fit rounded-full bg-gray-100 px-3 py-1 text-xs font-bold text-gray-700">
-                        {seesEverything ? 'Everyone' : 'Your own activity'}
+                        {seesEverything || (tab === 'changes' && seesAllChanges) ? 'Everyone' : 'Your own activity'}
                     </span>
                 </div>
             }
@@ -233,6 +236,39 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                             </table>
                         )}
 
+                        {tab === 'changes' && (
+                            <table className="stack-table w-full divide-y divide-gray-200 text-sm text-gray-700">
+                                <thead className="bg-gray-50">
+                                    <tr>
+                                        {['Asset', 'Tag', 'What changed', 'Changed by', 'When', 'Ticket'].map(label => <th key={label} className={th}>{label}</th>)}
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100">
+                                    {changeRows.length === 0 ? <Empty colSpan={6}>{hasActiveFilters ? 'No asset changes match these filters.' : 'No asset changes recorded yet. Every edit from now on shows here.'}</Empty> : changeRows.map(change => (
+                                        <StackRow key={change.id} title={change.asset_name} note={change.asset_tag}>
+                                            <td data-label="Asset" className={`${td} font-bold text-gray-900`}><div className="cell-text">{change.asset_name}</div></td>
+                                            <td data-label="Tag" className={`${td} whitespace-nowrap font-mono`}>{change.asset_tag}</td>
+                                            <td data-label="What changed" className={td}>
+                                                <ul className="space-y-1">
+                                                    {change.details.map(({ label, from, to }) => <li key={label} className="break-words"><span className="font-bold">{label}:</span> {from || 'Blank'} → <span className="font-bold text-gray-900">{to || 'Blank'}</span></li>)}
+                                                </ul>
+                                            </td>
+                                            <td data-label="Changed by" className={td}>
+                                                <div>{change.requester?.name || change.user?.name || 'System'}</div>
+                                                {change.requester && change.user && change.requester.id !== change.user.id && <div className="text-xs text-gray-500">Approved by {change.user.name}</div>}
+                                            </td>
+                                            <td data-label="When" className={td}>{formatDate(change.created_at)}</td>
+                                            <td data-label="Ticket" className={`${td} whitespace-nowrap`}>
+                                                {!change.ticket ? '—' : canOpenTickets
+                                                    ? <Link href={route('tickets.all', { selected_ticket: change.ticket.id })} className="font-bold text-indigo-700 hover:underline">{change.ticket.ticket_code}</Link>
+                                                    : change.ticket.ticket_code}
+                                            </td>
+                                        </StackRow>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+
                         {tab === 'added' && (
                             <table className="stack-table w-full divide-y divide-gray-200 text-sm text-gray-700">
                                 <thead className="bg-gray-50">
@@ -314,6 +350,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                         )}
                     </div>
                     {tab === 'archived' && <Pager page={archived} pageName="archived_page" label="archived asset(s)" />}
+                    {tab === 'changes' && <Pager page={changes} pageName="changes_page" label="asset change(s)" />}
                     {tab === 'added' && <Pager page={added} pageName="added_page" label="added asset(s)" />}
                     {tab === 'requests' && <Pager page={requests} pageName="requests_page" label="request(s)" />}
                     {tab === 'rejected' && <Pager page={rejected} pageName="rejected_page" label="rejected item(s)" />}

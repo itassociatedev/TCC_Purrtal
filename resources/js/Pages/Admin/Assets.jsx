@@ -16,6 +16,7 @@ import { getAssetLinks } from '@/Config/navigation';
 import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal'; 
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
+import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
@@ -807,7 +808,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const openEditModal = (asset) => {
         setIsEditMode(true); clearErrors();
         setData({ 
-            ...asset, supplier_id: asset?.supplier_id || '', user_id: asset?.user_id || '', branch: getBranchValue(asset?.branch), image: null 
+            ...asset, supplier_id: asset?.supplier_id || '', user_id: asset?.user_id || '', branch: getBranchValue(asset?.branch), image: null, saved_condition: asset?.condition || ''
         });
         setImagePreview(assetPhotoUrl(asset));
         setIsModalOpen(true);
@@ -1572,6 +1573,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={unitValue('condition', 'Good') || 'Good'} onChange={e => setUnitValue('condition', e.target.value)}>
                                     {conditionOptionsFor(unitValue('condition', 'Good')).map(condition => <option key={condition} value={condition}>{condition}</option>)}
                                 </select>
+                                {isEditMode && becomesBroken(data.condition, data.saved_condition) && !data.image && <p role="status" className="mt-1 text-xs font-bold text-amber-700">Add a new photo below that shows it is broken. The old photo is kept in the Old Images folder.</p>}
                             </div>
                         </div>
 
@@ -1682,7 +1684,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
                     
                     <div className="mt-6 pt-6 border-t border-gray-100">
-                        <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + ' (Optional)' : 'Asset Image (Optional)'} className="mb-2" />
+                        <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + ' (Optional)' : isEditMode && becomesBroken(data.condition, data.saved_condition) ? 'New photo of the broken asset *' : 'Asset Image (Optional)'} className="mb-2" />
                         <div className="flex flex-col sm:flex-row gap-6 items-start">
                             <div className="w-full sm:w-1/3">
                                 <AssetImageSourceButtons onSelect={file => {

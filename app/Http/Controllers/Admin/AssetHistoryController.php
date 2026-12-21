@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
+use App\Models\AssetChange;
 use App\Models\AssetChangeRequest;
 use App\Models\AssetPhotoSubmission;
 use App\Services\AssetTagGenerator;
+use App\Services\TicketAccess;
 use App\Support\AssetAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -16,6 +18,7 @@ use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 /**
+ * Changes tab: every saved edit of an asset, from any page. The whole IT department sees everyone's; others their own.
  * Asset History tab: the assets a user added, the archives they made or asked for, and their restore
  * requests, plus every rejected approval (asset requests and photo submissions) from Asset Management.
  * Executives and the IT Supervisor see everyone's history and every archived asset; everyone else sees their own.
@@ -31,7 +34,7 @@ class AssetHistoryController extends Controller
         abort_unless(AssetAccess::allows($user, AssetAccess::VIEW_HISTORY), 403);
         $all = AssetAccess::seesEverything($user);
         $validated = $request->validate([
-            'tab' => ['nullable', Rule::in(['archived', 'added', 'requests', 'rejected'])],
+            'tab' => ['nullable', Rule::in(['archived', 'added', 'requests', 'rejected', 'changes'])],
             'search' => ['nullable', 'string', 'max:120'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
@@ -135,6 +138,22 @@ class AssetHistoryController extends Controller
             'reviewed_at' => $change->reviewed_at,
         ];
 
+        $seesAllChanges = $all || AssetAccess::isItStaff($user);
+        $changes = AssetChange::query()
+            ->with(['user:id,name', 'requester:id,name', 'ticket:id,ticket_code'])
+            ->when(!$seesAllChanges, fn ($query) => $query->where(fn ($mine) => $mine->where('user_id', $user->id)->orWhere('requested_by', $user->id)))
+            ->when($search !== '', fn ($query) => $query->where(function ($match) use ($term) {
+                $match->where('asset_tag', 'like', $term)
+                    ->orWhere('asset_name', 'like', $term)
+                    ->orWhere('details', 'like', $term)
+                    ->orWhereHas('user', fn ($person) => $person->where('name', 'like', $term))
+                    ->orWhereHas('requester', fn ($person) => $person->where('name', 'like', $term))
+                    ->orWhereHas('ticket', fn ($ticket) => $ticket->where('ticket_code', 'like', $term));
+            }))
+            ->when($filters['from'] !== '', fn ($query) => $query->whereDate('created_at', '>=', $filters['from']))
+            ->when($filters['to'] !== '', fn ($query) => $query->whereDate('created_at', '<=', $filters['to']))
+            ->latest('id');
+
         $canSwitchRejectedScope = !$all && AssetAccess::isItStaff($user);
         $rejectedScope = $all ? 'all' : ($canSwitchRejectedScope ? ($validated['scope'] ?? 'mine') : 'mine');
         [$rejectedPhotos, $rejectedChanges] = $this->rejectedQueries($user, $rejectedScope === 'mine', $search, $filters);
@@ -144,12 +163,16 @@ class AssetHistoryController extends Controller
                 'archived' => (clone $archived)->count(),
                 'added' => (clone $added)->count(),
                 'requests' => (clone $requests)->count(),
+                'changes' => (clone $changes)->count(),
                 'rejected' => (clone $rejectedPhotos)->count() + (clone $rejectedChanges)->count(),
             ],
             'added' => $open('added') ? $added->paginate(15, ['id', 'name', 'asset_tag', 'branch', 'department', 'created_by', 'created_at'], 'added_page')->withQueryString() : null,
             'archived' => $open('archived') ? $archived->paginate(15, ['*'], 'archived_page')->withQueryString()->through($archivedRow) : null,
             'requests' => $open('requests') ? $requests->paginate(15, ['id', 'action', 'summary', 'status', 'requested_by', 'reviewed_by', 'review_note', 'created_at', 'reviewed_at'], 'requests_page')->withQueryString()->through($requestRow) : null,
             'rejected' => $open('rejected') ? $this->rejectedPage($rejectedPhotos, $rejectedChanges) : null,
+            'changes' => $open('changes') ? $changes->paginate(15, ['*'], 'changes_page')->withQueryString() : null,
+            'seesAllChanges' => $seesAllChanges,
+            'canOpenTickets' => TicketAccess::role($user) !== 'employee',
             'rejectedScope' => $rejectedScope,
             'canSwitchRejectedScope' => $canSwitchRejectedScope,
             'seesEverything' => $all,

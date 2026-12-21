@@ -4,7 +4,9 @@ namespace App\Console\Commands;
 
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
+use App\Models\AssetPhotoSubmission;
 use App\Services\AssetArchiver;
+use App\Services\BrokenAssetPhotos;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -13,10 +15,12 @@ use Illuminate\Support\Facades\Storage;
 class UploadHeldArchiveProofs extends Command
 {
     protected $signature = 'assets:upload-held-proofs';
-    protected $description = 'Upload archive proof photos that were held while OneDrive could not be reached';
+    protected $description = 'Upload archive proof and broken asset photos that were held while OneDrive could not be reached';
 
-    public function handle(AssetArchiver $archiver): int
+    public function handle(AssetArchiver $archiver, BrokenAssetPhotos $brokenPhotos): int
     {
+        AssetPhotoSubmission::waitingForOneDrive()->orderBy('id')->limit(50)->get()->each($brokenPhotos->upload(...));
+
         foreach (DB::table('held_archive_proofs')->orderBy('id')->get() as $held) {
             $asset = (new Asset)->forceFill([
                 'id' => $held->source_asset_id,

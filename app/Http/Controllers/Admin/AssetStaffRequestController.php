@@ -9,6 +9,7 @@ use App\Models\AssetStaffRequest;
 use App\Models\SystemLog;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetTickets;
+use App\Services\BrokenAssetPhotos;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
@@ -183,6 +184,9 @@ class AssetStaffRequestController extends Controller
         ], [
             'condition_on_return.required' => 'Record the condition the asset came back in.',
         ]);
+        if (!$request->attributes->get('asset_change_approval_bypass') && $staffRequest->asset) {
+            BrokenAssetPhotos::check($request, 'broken_photo', $staffRequest->asset, $data['condition_on_return'], $staffRequest);
+        }
 
         DB::transaction(function () use ($request, $staffRequest, $data) {
             $row = AssetStaffRequest::whereKey($staffRequest->id)->lockForUpdate()->firstOrFail();
@@ -204,8 +208,10 @@ class AssetStaffRequestController extends Controller
             if (!$ctx->requestedBy) {
                 $ctx = $ctx->withRequester($row->user);
             }
+            $request->attributes->set('asset_change_ticket_id', $row->ticket_id);
             app(AssetAccountabilityService::class)->release($asset, 'returned', $ctx, $data['condition_on_return']);
             // Condition is not a holder field: the asset in storage shows what came back.
+            app(BrokenAssetPhotos::class)->keep($asset, $data['condition_on_return'], $request->file('broken_photo'), $row);
             $asset->forceFill(['condition' => $data['condition_on_return']])->save();
 
             $row->update([

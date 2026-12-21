@@ -394,6 +394,7 @@ class TicketController extends Controller
             'filters' => ['location_filter' => $locationFilter, 'branch_filter' => $branchFilter, 'assignee_filter' => $assigneeFilter, 'resolver_filter' => $resolverFilter, 'leaderboard_period' => $filters['leaderboard_period'] ?? 'all', 'priority_filter' => $priorityFilter, 'closed_period' => $filters['closed_period'] ?? '', 'date_from' => $filters['date_from'] ?? '', 'date_to' => $filters['date_to'] ?? '', 'status_filter' => $statusFilter, 'sort' => $sort, 'direction' => $direction, 'sort_active' => $request->filled('sort'), 'view' => $legacyStatusView ? 'all' : $view, 'search' => $filters['search'] ?? '', 'report_period' => $filters['report_period'] ?? 'all', 'per_page' => $perPage],
             'categories' => config('ticketing.categories'),
             'assetConditions' => $role === 'employee' ? [] : (app(\App\Services\AssetDropdownOptionService::class)->forForms()['conditions'] ?? []),
+            'assetStatuses' => $role === 'employee' ? [] : (app(\App\Services\AssetDropdownOptionService::class)->forForms()['statuses'] ?? []),
             // The shared role/department exceptions may choose any affected branch.
             'departments' => \App\Models\Department::orderBy('name')->get(['id', 'name']),
             'ticketLocations' => TicketLocation::query()
@@ -700,6 +701,8 @@ class TicketController extends Controller
             'troubleshooting_performed' => ['nullable', 'string', 'max:5000'],
             'corrective_actions' => ['nullable', 'string', 'max:5000'],
             'resolution_details' => ['nullable', 'string', 'max:5000'],
+            'asset_condition' => ['nullable', 'string', 'max:255'],
+            'asset_status' => ['nullable', 'string', 'max:255'],
             'workaround' => ['nullable', 'string', 'max:5000'],
             'recovery_plan' => ['nullable', 'string', 'max:5000'],
             'vendor' => ['nullable', 'string', 'max:255'],
@@ -766,7 +769,9 @@ class TicketController extends Controller
                 abort_if($role === 'member' && $locked->assigned_to !== $actor->id, 403);
                 // Detect elapsed breaches before any priority change can hide them.
                 $sla->check($locked);
+                $resolving = ($data['status'] ?? null) === 'resolved' && $locked->status !== 'resolved';
                 $sla->apply($locked, $actor, $role, $data);
+                app(AssetTickets::class)->saveFindings($locked, $actor, $data['asset_condition'] ?? null, $data['asset_status'] ?? null, $resolving, request());
             }
         });
         if ($action === 'dismiss_feedback') return back();

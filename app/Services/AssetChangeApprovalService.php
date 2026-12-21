@@ -48,6 +48,7 @@ class AssetChangeApprovalService
         'admin.assets.import-batches.reverse' => 'Reverse saved import',
         'admin.assets.archived.restore' => 'Restore archived asset',
         'admin.assets.confirm-return' => 'Confirm asset return',
+        AssetTickets::UPDATE_ACTION => 'Update asset from its ticket',
         AssetMissingDetailsController::FILL_ACTION => 'Fill missing details',
         'admin.assets.settings.options.store' => 'Add dropdown option',
         'admin.assets.settings.options.update' => 'Rename dropdown option',
@@ -59,7 +60,7 @@ class AssetChangeApprovalService
     ];
 
     /** Fields shown side by side on the approval page. */
-    private const COMPARED_FIELDS = [
+    public const COMPARED_FIELDS = [
         'name' => 'Asset name', 'asset_tag' => 'Asset tag', 'category' => 'Category', 'classification' => 'Classification',
         'branch' => 'Branch', 'department' => 'Department', 'area' => 'Area', 'condition' => 'Condition', 'asset_status' => 'Status',
         'serial_no' => 'Serial no.', 'model_no' => 'Model no.', 'color' => 'Color', 'remarks' => 'Remarks', 'supplier_name' => 'Supplier',
@@ -67,7 +68,7 @@ class AssetChangeApprovalService
     ];
 
     /** Requests that change an asset's details or holder. */
-    private const COMPARED_ACTIONS = ['admin.assets.update', 'admin.assets.accountability', 'admin.assets.bulk-transfer', 'admin.assets.unassign'];
+    private const COMPARED_ACTIONS = ['admin.assets.update', 'admin.assets.accountability', 'admin.assets.bulk-transfer', 'admin.assets.unassign', AssetTickets::UPDATE_ACTION];
 
     /** Requests that give assets to people. */
     private const PEOPLE_ACTIONS = ['admin.assets.store', 'admin.assets.accountability', 'admin.assets.bulk-transfer'];
@@ -156,7 +157,7 @@ class AssetChangeApprovalService
         if ($action === 'admin.assets.unassign') {
             return $person(null);
         }
-        if (!in_array($action, self::COMPARED_ACTIONS, true)) {
+        if ($action === AssetTickets::UPDATE_ACTION || !in_array($action, self::COMPARED_ACTIONS, true)) {
             return [];
         }
 
@@ -347,7 +348,7 @@ class AssetChangeApprovalService
     public static function assetIds(AssetChangeRequest $change): array
     {
         return match ($change->action) {
-            'admin.assets.update', 'admin.assets.accountability', 'admin.assets.archive' => array_filter([(int) $change->target_id]),
+            'admin.assets.update', 'admin.assets.accountability', 'admin.assets.archive', AssetTickets::UPDATE_ACTION => array_filter([(int) $change->target_id]),
             'admin.assets.bulk-transfer', 'admin.assets.bulk-archive', 'admin.assets.unassign' => array_map('intval', (array) ($change->payload['ids'] ?? [])),
             default => [],
         };
@@ -496,7 +497,7 @@ class AssetChangeApprovalService
         return $stored;
     }
 
-    private function restoreFiles(array $storedFiles): array
+    public function restoreFiles(array $storedFiles): array
     {
         $files = [];
         foreach ($storedFiles as $field => $metadata) {
@@ -524,6 +525,7 @@ class AssetChangeApprovalService
             'admin.assets.update',
             'admin.assets.archive',
             'admin.assets.accountability',
+            AssetTickets::UPDATE_ACTION,
         ];
         $targetAsset = $change->target_id && in_array($change->action, $assetTargetActions, true)
             ? Asset::findOrFail($change->target_id)
@@ -543,6 +545,12 @@ class AssetChangeApprovalService
             'admin.assets.confirm-return' => app(\App\Http\Controllers\Admin\AssetStaffRequestController::class)->confirmReturn(
                 $request,
                 \App\Models\AssetStaffRequest::findOrFail($change->target_id)
+            ),
+            AssetTickets::UPDATE_ACTION => app(AssetTickets::class)->updateAsset(
+                \App\Models\AssetStaffRequest::findOrFail($change->payload['staff_request_id']),
+                $targetAsset,
+                Arr::only($change->payload, ['condition', 'asset_status']),
+                $request->file('broken_photo')
             ),
             'admin.assets.import-batches.reverse' => app(AssetImportBatchController::class)->reverse(
                 $request,
