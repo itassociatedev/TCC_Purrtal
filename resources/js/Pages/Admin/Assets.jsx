@@ -4,7 +4,7 @@ import SidebarLayout from '@/Layouts/SidebarLayout';
 import axios from 'axios';
 import { newTaskId, trackTask } from '@/Utils/assetTasks';
 import SortTh, { useSort } from '@/Components/SortTh';
-import { Figure } from '@/Components/Assets/ProgressBar';
+import ProgressBar, { Figure } from '@/Components/Assets/ProgressBar';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -706,6 +706,9 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         openAddModal();
     });
 
+    // How much of the form is sent, 0 to 100. Null when nothing is being saved.
+    const [sent, setSent] = useState(null);
+    const saving = sent !== null;
     const closeModal = () => {
         setIsModalOpen(false);
         setImagePreview(null);
@@ -713,7 +716,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         setPreviewTags([]);
         setUnitPreviews({});
         reset();
-        setActiveTab('overview');
+        // Editing stays on the tab it was opened from.
+        setActiveTab(tab => (tab === 'addAsset' ? 'overview' : tab));
     };
 
     // Keep the tag in step with the branch while adding a new asset.
@@ -778,6 +782,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     }, [qtyNumber, isModalOpen, isEditMode]);
 
     const unitValue = (field, fallback = '') => (isMulti ? (data.units?.[unitIndex]?.[field] ?? fallback) : (data[field] ?? fallback));
+    const hasNewPhoto = Boolean(data.image || data.units?.some(unit => unit.image));
     const setUnitValue = (field, value) => {
         if (isMulti) setData('units', (data.units || []).map((unit, i) => (i === unitIndex ? { ...unit, [field]: value } : unit)));
         else setData(field, value);
@@ -827,11 +832,18 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         }
         clearErrors('warranty_expiration');
 
+        const options = {
+            forceFormData: true,
+            onStart: () => setSent(0),
+            onProgress: progress => setSent(progress?.percentage ?? 0),
+            onFinish: () => setSent(null),
+            onSuccess: () => closeModal(),
+        };
         if (isEditMode) {
-            router.post(route('admin.assets.update', data.id), { _method: 'put', ...data }, { forceFormData: true, onSuccess: () => closeModal(), onError: failed => setError(failed) });
+            router.post(route('admin.assets.update', data.id), { _method: 'put', ...data }, { ...options, preserveScroll: true, onError: failed => setError(failed) });
         } else {
             transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [] }));
-            post(route('admin.assets.store'), { forceFormData: true, onSuccess: () => closeModal() });
+            post(route('admin.assets.store'), options);
         }
     };
     
@@ -1072,7 +1084,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
     const AssetFormWrapper = isEditMode ? Modal : 'section';
     const assetFormWrapperProps = isEditMode
-        ? { show: true, onClose: closeModal, maxWidth: '5xl' }
+        ? { show: true, onClose: () => !saving && closeModal(), maxWidth: '5xl' }
         : {
             ref: assetFormRef,
             className: 'max-w-[100rem] mx-auto sm:px-6 lg:px-8 mt-0 mb-6 bg-white rounded-xl shadow-sm border border-gray-200',
@@ -1141,7 +1153,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     {activeTab !== 'addAsset' && (
                         <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-6 overflow-visible">
                             <div className="flex items-center gap-2 px-4 pt-3 border-b border-gray-200" role="tablist" aria-label="Asset views">
-                                <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { closeModal(); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'overview' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Overview</button>
+                                <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { closeModal(); setActiveTab('overview'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'overview' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Overview</button>
                                 <button type="button" role="tab" aria-selected={activeTab === 'assetList'} onClick={() => { closeModal(); setActiveTab('assetList'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'assetList' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Asset List</button>
                             </div>
                             <div className="p-4">
@@ -1716,10 +1728,16 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
                     
                     {errors.asset && <p role="alert" className="mt-6 text-sm text-red-600">{errors.asset}</p>}
-                    <div className="mt-8 flex justify-end gap-3 border-t border-gray-100 pt-6">
-                        <SecondaryButton type="button" onClick={closeModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" disabled={processing} className="font-black uppercase tracking-wider text-xs bg-indigo-600 hover:bg-indigo-700">
-                            {isEditMode ? 'Update Asset Data' : 'Save New Asset'}
+                    <div className="mt-8 flex flex-wrap items-center justify-end gap-3 border-t border-gray-100 pt-6">
+                        {saving && (
+                            <div className="min-w-[12rem] flex-1">
+                                <p role="status" className="mb-1 text-sm font-semibold text-gray-700">{hasNewPhoto && sent < 100 ? 'Uploading photo…' : 'Saving…'}{hasNewPhoto && sent < 100 && <span aria-hidden="true" className="tabular-nums"> {Math.floor(sent)}%</span>}</p>
+                                <ProgressBar value={hasNewPhoto && sent < 100 ? sent : null} label="Saving the asset" />
+                            </div>
+                        )}
+                        <SecondaryButton type="button" disabled={saving} onClick={closeModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
+                        <PrimaryButton type="submit" disabled={saving || processing} className="font-black uppercase tracking-wider text-xs bg-indigo-600 hover:bg-indigo-700">
+                            {saving ? 'Saving…' : isEditMode ? 'Update Asset Data' : 'Save New Asset'}
                         </PrimaryButton>
                     </div>
                 </form>
