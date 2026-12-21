@@ -7,6 +7,36 @@
 /* Long text in a table cell: one line while it is short, then it wraps. Keeps one column from filling a small screen. */
 .cell-text { display: block; width: max-content; max-width: min(16rem, 36vw); white-space: normal; overflow-wrap: anywhere; }
 
+/* Ten columns side by side; the theme sets wider cells. */
+@media (min-width: 640px) {
+    .tight-table :is(th, td) { padding-inline: 0.5rem !important; }
+    .tight-table .cell-text { width: auto; min-width: 10rem; }
+}
+
+/* A wide table on a phone: each row shows its name and tag, and opens into a card with its column names. */
+.stack-summary { display: none; }
+@media (max-width: 639px) {
+    .stack-table, .stack-table :is(thead, tbody, td) { display: block; }
+    .stack-table thead { position: static; }
+    .stack-table thead tr { display: flex; flex-wrap: wrap; }
+    .stack-table th:not(:has(button)), .stack-table th:nth-child(n+3) { display: none; }
+    .stack-table th { padding-block: 0.5rem; }
+    .stack-table tbody tr { display: block; }
+    .stack-table tr[data-open] { padding-bottom: 0.75rem; }
+    .stack-table tr:not([data-open]) td[data-label], .stack-table td:is([data-label='Asset'], [data-label='Tag'], [data-label='Details'], [data-label='Type'], [data-label='Request']) { display: none !important; }
+    .stack-table td.stack-summary { display: block; padding: 0 !important; }
+    .stack-summary button { display: flex; width: 100%; min-height: 3rem; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 1rem; text-align: left; }
+    .stack-summary button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+    .stack-summary strong, .stack-summary small { display: block; overflow-wrap: anywhere; }
+    .stack-summary small { margin-top: 0.125rem; font-size: 0.75rem; opacity: 0.75; }
+    .stack-arrow { transition: transform 160ms ease-out; }
+    tr[data-open] .stack-arrow { transform: rotate(180deg); }
+    .stack-table td[data-label] { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0.5rem; padding-block: 0.25rem; white-space: normal; overflow-wrap: anywhere; }
+    .stack-table td[data-label]::before { content: attr(data-label); font-family: inherit; font-weight: 600; font-size: 0.75rem; color: rgb(107 114 128); }
+    .stack-table td[data-label] > * { grid-column: 2; justify-self: start; }
+    .stack-table .cell-text { width: auto; max-width: none; }
+}
+
 /* Asset list on a phone: checkbox and name only; the name cell carries the main details. */
 @media (max-width: 639px) {
     .asset-list-table :is(th, td):not(.asset-list-main) { display: none; }

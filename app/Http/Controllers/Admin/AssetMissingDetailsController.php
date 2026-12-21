@@ -45,6 +45,9 @@ class AssetMissingDetailsController extends Controller
 
     private const MAX_ASSETS = 500;
 
+    /** One request for approval holds everything sent together, so it is decided once. */
+    private const MAX_WAITING_ASSETS = 20000;
+
     public function index(Request $request)
     {
         $user = $request->user();
@@ -80,17 +83,26 @@ class AssetMissingDetailsController extends Controller
 
         $saved = [];
         $skipped = 0;
-        DB::transaction(function () use ($request, $entries, &$saved, &$skipped) {
+        $done = 0;
+        $progress = $request->attributes->get('asset_import_progress');
+        // An approved request can hold thousands of assets, more than the usual 30 seconds allows.
+        if (count($ids) > self::MAX_ASSETS && ($limit = (int) ini_get('max_execution_time')) > 0 && $limit < 300) {
+            set_time_limit(300);
+        }
+        DB::transaction(function () use ($request, $entries, $ids, $progress, &$saved, &$skipped, &$done) {
             foreach ($entries as $entry) {
                 $assets = Asset::active()->whereIn('id', $entry['ids'])->orderBy('id')->lockForUpdate()->get();
                 $skipped += count($entry['ids']) - $assets->count(); // archived while the entry waited for approval
                 foreach ($assets as $asset) {
-                    $done = match ($entry['field']) {
+                    $changed = match ($entry['field']) {
                         'accountability' => $this->assign($request, $asset, $entry),
                         'keep_individual' => $this->keepIndividual($asset, $entry),
                         default => $this->fillDetail($asset, $entry),
                     };
-                    $done ? $saved[] = $asset->id : $skipped++;
+                    $changed ? $saved[] = $asset->id : $skipped++;
+                    if ($progress && ++$done % 25 === 0) {
+                        $progress(min($done, count($ids)), count($ids));
+                    }
                 }
             }
         });
@@ -111,8 +123,8 @@ class AssetMissingDetailsController extends Controller
     {
         $entries = $request->validate([
             'entries' => 'required|array|min:1|max:'.self::MAX_ASSETS,
-            'entries.*.ids' => 'required|array|min:1',
-            'entries.*.ids.*' => 'integer',
+            // Checked as one list: a rule per number is slow for thousands of assets.
+            'entries.*.ids' => ['required', 'array', 'min:1', fn ($name, $ids, $fail) => array_filter((array) $ids, fn ($id) => filter_var($id, FILTER_VALIDATE_INT) === false) ? $fail('Choose assets from the list.') : null],
             'entries.*.field' => 'required|string|in:keep_individual,'.implode(',', array_keys(self::FIELDS)),
             'entries.*.value' => 'nullable|string|max:255',
             'entries.*.none' => 'nullable|boolean',
@@ -126,8 +138,10 @@ class AssetMissingDetailsController extends Controller
             'entries.*.from' => 'nullable|integer',
         ])['entries'];
 
-        if (array_sum(array_map(fn ($entry) => count($entry['ids']), $entries)) > self::MAX_ASSETS) {
-            self::refuse('Send at most '.self::MAX_ASSETS.' details at a time.');
+        $waits = $request->attributes->get('asset_change_approval_bypass') || AssetAccess::needsApproval($request->user(), AssetAccess::EDIT);
+        $most = $waits ? self::MAX_WAITING_ASSETS : self::MAX_ASSETS;
+        if (array_sum(array_map(fn ($entry) => count($entry['ids']), $entries)) > $most) {
+            self::refuse("Send at most {$most} details at a time.");
         }
 
         $options = app(AssetDropdownOptionService::class)->forForms();
@@ -170,7 +184,8 @@ class AssetMissingDetailsController extends Controller
                     default => $entry['value'] ?? 'Cleared',
                 },
                 'assets' => count($entry['ids']).': '.$mine->countBy('name')->map(fn ($count, $name) => $count > 1 ? "{$name} x{$count}" : $name)->implode(', '),
-                'tags' => $mine->pluck('asset_tag')->take(10)->implode(', ').($mine->count() > 10 ? ' and '.($mine->count() - 10).' more' : ''),
+                'tags' => $mine->pluck('asset_tag')->take(10)->implode(', '),
+                'asset_count' => count($entry['ids']),
             ];
         }, $entries);
     }

@@ -146,6 +146,29 @@ class AssetTicketLinkTest extends TestCase
         $this->assertSame(['resolved', 'resolved'], [$ticket->fresh()->status, $row->fresh()->status]);
     }
 
+    public function test_a_return_the_approver_rejects_goes_back_to_the_ticket_with_the_reason(): void
+    {
+        [$row, $ticket] = $this->report('return');
+        $this->work($ticket, $this->leader, 'assign')->assertSessionHasNoErrors();
+        $this->actingAs($this->associate)->post(route('admin.assets.confirm-return', $row), ['condition_on_return' => 'Fair'])->assertSessionHasNoErrors();
+        $change = AssetChangeRequest::sole();
+
+        // The approver can open the ticket from the request.
+        $this->actingAs($this->leader)->get(route('admin.assets.approvals.index'))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('requests.data.0.ticket', ['id' => $ticket->id, 'code' => $ticket->ticket_code, 'can_open' => true])->etc());
+        $this->post(route('admin.assets.approvals.reject', $change), ['note' => 'The charger is missing.'])->assertSessionHasNoErrors();
+
+        $this->assertSame($this->employee->id, $this->asset->fresh()->user_id);
+        $this->assertTrue($ticket->activities()->where('type', 'asset_return_not_approved')->where('message', 'like', '%The charger is missing.%')->exists());
+        $seen = fn (?string $reason) => $this->actingAs($this->associate)->get(route('tickets.all', ['selected_ticket' => $ticket->id]))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('selectedTicket.asset.not_approved', $reason)->where('selectedTicket.asset.can_confirm', $reason !== null)->etc());
+        $seen('The charger is missing.');
+
+        // Confirming again starts a new approval, and the old reason is gone.
+        $this->post(route('admin.assets.confirm-return', $row), ['condition_on_return' => 'Good'])->assertSessionHasNoErrors();
+        $seen(null);
+    }
+
     public function test_the_supervisor_can_decline_a_return_and_staff_cannot_confirm_one(): void
     {
         [$row, $ticket] = $this->report('return');

@@ -14,10 +14,13 @@ use App\Models\AssetStaffRequest;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Services\AssetChangeApprovalService;
+use App\Services\AssetTickets;
+use App\Services\TicketAccess;
 use App\Support\AssetAccess;
 use App\Support\AssetTask;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -31,6 +34,9 @@ class AssetApprovalController extends Controller
 {
     /** Approving these reads a whole file, which can take minutes. */
     private const IMPORT_ACTIONS = ['admin.assets.import', 'admin.assets.import-workbook'];
+
+    /** Missing details for more assets than this are approved in the background too. */
+    private const FILL_IN_REQUEST = 100;
 
     /** One transfer can hold over a thousand assets; the page shows the first ones and how many more there are. */
     private const ASSETS_SHOWN = AssetChangeApprovalService::ASSETS_SHOWN;
@@ -54,10 +60,53 @@ class AssetApprovalController extends Controller
             : null;
     }
 
+    /** @return Collection<int, int> the assets a request names, or those of one entry of a missing details request */
+    private static function relatedAssetIds(AssetChangeRequest $change, ?int $entry = null): Collection
+    {
+        $payload = $change->payload ?? [];
+        if ($change->action === AssetMissingDetailsController::FILL_ACTION) {
+            $entries = $payload['entries'] ?? [];
+
+            return collect($entry === null ? $entries : [$entries[$entry] ?? []])->pluck('ids')->flatten()->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        }
+
+        return collect([self::targetAssetId($change), $payload['id'] ?? null])
+            ->merge(is_array($payload['ids'] ?? null) ? $payload['ids'] : [])
+            ->filter(fn ($id) => is_numeric($id))->map(fn ($id) => (int) $id)->unique()->values();
+    }
+
+    /** Every asset of a request, a page at a time. The approvals page itself shows only the first ones. */
+    private function assets(Request $request, AssetChangeRequest $change)
+    {
+        $user = $request->user();
+        abort_unless(AssetAccess::canDecide($user, $change) || AssetAccess::seesEverything($user)
+            || in_array((int) $user->id, [(int) $change->requested_by, (int) $change->reviewed_by], true), 403);
+        $data = $request->validate(['entry' => ['nullable', 'integer', 'min:0'], 'search' => ['nullable', 'string', 'max:120'], 'page' => ['nullable', 'integer', 'min:1']]);
+        $ids = self::relatedAssetIds($change, isset($data['entry']) ? (int) $data['entry'] : null);
+        $term = trim($data['search'] ?? '');
+
+        $page = Asset::whereIntegerInRaw('id', $ids->all())
+            ->when($term !== '', fn ($query) => $query->where(fn ($match) => collect(['asset_tag', 'name', 'branch', 'area', 'assigned_personnel'])
+                ->each(fn ($column) => $match->orWhere($column, 'like', "%{$term}%"))))
+            ->orderBy('asset_tag')
+            ->paginate(50, ['id', 'asset_tag', 'name', 'branch', 'department', 'area', 'assigned_personnel', 'accountability_type']);
+
+        return response()->json([
+            'assets' => $page->items(),
+            'found' => $page->total(),
+            'total' => $ids->count(),
+            'page' => $page->currentPage(),
+            'pages' => $page->lastPage(),
+        ]);
+    }
+
     public function index(Request $request)
     {
         $user = $request->user();
         abort_unless(AssetAccess::canViewAssetApprovals($user), 403);
+        if ($request->filled('assets_of')) {
+            return $this->assets($request, AssetChangeRequest::findOrFail($request->integer('assets_of')));
+        }
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:120'],
             'from' => ['nullable', 'date_format:Y-m-d'],
@@ -126,15 +175,18 @@ class AssetApprovalController extends Controller
                 : User::whereIn('id', $userIds)->get(['id', 'name'])->keyBy('id');
 
             $teams = [];
+            // A confirmed return is worked on in a ticket.
+            $tickets = AssetStaffRequest::with('ticket:id,ticket_code')
+                ->whereIn('id', $changes->where('action', 'admin.assets.confirm-return')->pluck('target_id'))->get()->pluck('ticket', 'id');
+            $opensTickets = TicketAccess::role(request()->user()) !== 'employee';
 
-            return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById, &$teams) {
+            return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById, $tickets, $opensTickets, &$teams) {
                 $payload = $change->payload ?? [];
-                $relatedAssetIds = collect([self::targetAssetId($change), $payload['id'] ?? null])
-                    ->merge(is_array($payload['ids'] ?? null) ? $payload['ids'] : [])
-                    ->filter(fn ($id) => is_numeric($id))
-                    ->map(fn ($id) => (int) $id)
-                    ->unique()
-                    ->values();
+                $filling = $change->action === AssetMissingDetailsController::FILL_ACTION;
+                $allAssetIds = self::relatedAssetIds($change);
+                // Missing details list their assets per entry instead.
+                $relatedAssetIds = $filling ? collect() : $allAssetIds;
+                $ticket = $change->action === 'admin.assets.confirm-return' ? $tickets->get($change->target_id) : null;
                 $relatedUserIds = collect([$payload['user_id'] ?? null, $payload['team_leader_id'] ?? null])
                     ->merge(is_array($payload['user_ids'] ?? null) ? $payload['user_ids'] : [])
                     ->merge(is_array($payload['excluded_user_ids'] ?? null) ? $payload['excluded_user_ids'] : [])
@@ -148,6 +200,7 @@ class AssetApprovalController extends Controller
                     : collect();
 
                 return $requestDetails($change) + [
+                    'ticket' => $ticket ? ['id' => $ticket->id, 'code' => $ticket->ticket_code, 'can_open' => $opensTickets] : null,
                     // Approved in the background right now.
                     'applying' => $change->status === 'pending' && Cache::has(self::applyingKey($change->id)),
                     'people' => $change->status === 'pending' ? AssetChangeApprovalService::people($change, $teams) : null,
@@ -164,9 +217,7 @@ class AssetApprovalController extends Controller
                     'comparison' => array_slice($change->comparison ?? ($change->status === 'pending' && $newer->isEmpty()
                         ? AssetChangeApprovalService::comparison($change, $assetsById->only($relatedAssetIds->take(self::ASSETS_SHOWN)->all()), $usersById)
                         : null) ?? [], 0, self::ASSETS_SHOWN),
-                    'asset_total' => $change->action === AssetMissingDetailsController::FILL_ACTION
-                        ? collect($payload['entries'] ?? [])->pluck('ids')->flatten()->unique()->count()
-                        : $relatedAssetIds->count(),
+                    'asset_total' => $allAssetIds->count(),
                     'related_assets' => $relatedAssetIds->take(self::ASSETS_SHOWN)->map(fn (int $id) => [
                         'id' => $id,
                         'asset_tag' => $assetsById->get($id)?->asset_tag,
@@ -390,10 +441,12 @@ class AssetApprovalController extends Controller
         return "asset-approval-{$changeId}";
     }
 
-    /** Starts an import approval on the background worker. Null when it has to be applied in this request. */
+    /** Starts a long approval (an import, or missing details for many assets) on the background worker. Null when it has to be applied in this request. */
     private function approveInBackground(User $actor, AssetChangeRequest $change, ?string $note): ?string
     {
-        if (!in_array($change->action, self::IMPORT_ACTIONS, true) || !AssetTask::workerRunning()) {
+        $long = in_array($change->action, self::IMPORT_ACTIONS, true)
+            || ($change->action === AssetMissingDetailsController::FILL_ACTION && self::relatedAssetIds($change)->count() > self::FILL_IN_REQUEST);
+        if (!$long || !AssetTask::workerRunning()) {
             return null;
         }
         // Outlasts the job's own time limit, then frees the request if the worker was stopped halfway.
@@ -539,6 +592,9 @@ class AssetApprovalController extends Controller
                 $lockedChange->summary.': '.$data['note'],
                 route('admin.assets.approvals.index', ['tab' => 'changes', 'view' => 'mine'])
             ));
+            if ($change->action === 'admin.assets.confirm-return' && $return = AssetStaffRequest::find($change->target_id)) {
+                app(AssetTickets::class)->record($return, 'asset_return_not_approved', "The return was not approved yet: {$data['note']}");
+            }
         });
         $service->cleanupAfterDecision($change->fresh());
         $this->closeHandoffs($change);

@@ -177,6 +177,46 @@ class AssetMissingDetailsTest extends TestCase
         $this->assertSame('approved', $change->fresh()->status);
     }
 
+    public function test_more_assets_than_one_save_takes_are_one_request_with_every_asset_listed(): void
+    {
+        Asset::insert(array_map(fn ($n) => ['name' => 'Staples', 'asset_tag' => sprintf('MKT-%05d', $n), 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'New', 'qty' => 1], range(1, 620)));
+        $ids = Asset::orderBy('id')->pluck('id')->all();
+        $entries = ['entries' => [['ids' => $ids, 'field' => 'color', 'value' => 'Blue']]];
+        $this->actingAs($intern = $this->user('IT Intern'))->post(route(self::URL), $entries)->assertSessionHasNoErrors();
+        $change = AssetChangeRequest::sole();
+        $list = fn (array $query = []) => $this->getJson(route('admin.assets.approvals.index', ['assets_of' => $change->id, 'entry' => 0, ...$query]));
+        $list()->assertOk()->assertJson(['total' => 620, 'found' => 620, 'pages' => 13])->assertJsonCount(50, 'assets')->assertJsonPath('assets.0.asset_tag', 'MKT-00001');
+        $list(['page' => 13])->assertJsonCount(20, 'assets');
+        $list(['search' => '00619'])->assertJson(['found' => 1, 'total' => 620]);
+        $this->actingAs($this->user('IT Intern'))->getJson(route('admin.assets.approvals.index', ['assets_of' => $change->id]))->assertForbidden();
+
+        // The same thing asked for other assets is grouped with it; another value is not.
+        $this->actingAs($intern)->post(route(self::URL), ['entries' => [['ids' => [$ids[0]], 'field' => 'color', 'value' => 'Blue']]]);
+        $this->post(route(self::URL), ['entries' => [['ids' => [$ids[0]], 'field' => 'color', 'value' => 'Red']]]);
+        [$same, $again, $other] = AssetChangeRequest::orderBy('id')->get()->map(fn ($row) => \App\Services\AssetChangeApprovalService::sameKey($row))->all();
+        $this->assertSame([true, false], [$same === $again, $same === $other]);
+
+        $this->actingAs($this->user());
+        $this->postJson(route(self::URL), $entries)->assertJsonValidationErrors('entries'); // a direct save stays short
+        $this->post(route('admin.assets.approvals.approve', $change))->assertSessionHasNoErrors();
+        $this->assertSame(620, Asset::where('color', 'Blue')->count());
+    }
+
+    public function test_a_large_request_is_approved_in_the_background(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        \App\Support\AssetTask::workerSeen();
+        $ids = array_map(fn ($n) => $this->asset("MKT-{$n}")->id, range(1, 101));
+        $this->actingAs($this->user('IT Intern'));
+        foreach ([$ids, [$ids[0]]] as $some) {
+            $this->post(route(self::URL), ['entries' => [['ids' => $some, 'field' => 'color', 'value' => 'Blue']]])->assertSessionHasNoErrors();
+        }
+        $this->actingAs($this->user())->post(route('admin.assets.approvals.bulk-approve'), ['ids' => AssetChangeRequest::pluck('id')->all()])->assertSessionHasNoErrors();
+
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\RunAssetApproval::class, 1);
+        $this->assertSame(['pending', 'approved'], AssetChangeRequest::orderBy('id')->pluck('status')->all());
+    }
+
     public function test_access_follows_the_asset_matrix(): void
     {
         $asset = $this->asset('MKT-1');

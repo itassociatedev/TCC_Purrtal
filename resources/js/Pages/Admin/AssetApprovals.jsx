@@ -9,6 +9,7 @@ import { getAssetLinks } from '@/Config/navigation';
 import PhotoReview from '@/Pages/Assets/PhotoReview';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import { trackTask } from '@/Utils/assetTasks';
+import RequestAssets from '@/Components/Assets/RequestAssets';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
 
 const localDateTime = date => {
@@ -33,7 +34,7 @@ const hiddenRequestFields = new Set([
     'file', 'image', 'image_path', 'photo_path', 'accountability_form',
     'user', 'supplier', 'created_at', 'updated_at', '_token', '_method',
     'accountable_users', 'accountableUsers', 'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status',
-    'pending_assignment_ids', 'disabled_holders', 'branch_id',
+    'pending_assignment_ids', 'disabled_holders', 'branch_id', 'asset_count',
 ]);
 
 const humanizeField = field => field
@@ -76,7 +77,7 @@ const displayDetailValue = (field, value) => {
     return String(value);
 };
 
-function ApprovalRequestDetails({ payload = {}, relatedAssets = [], assetTotal = 0, relatedUsers = [], files = [] }) {
+function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], assetTotal = 0, relatedUsers = [], files = [] }) {
     const photos = files.filter(file => file.download_url && String(file.mime || '').startsWith('image/'));
     const displayedFields = new Set(requestDetailGroups.flatMap(group => group.fields.map(([field]) => field)));
     const groupedFields = requestDetailGroups.map(group => ({
@@ -92,6 +93,7 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], assetTotal =
         .filter(detail => detail.value);
     const units = Array.isArray(payload.units) ? payload.units.map((unit, index) => ({
         title: unit?.title || `Asset ${index + 1}`,
+        total: unit?.asset_count || 0,
         values: Object.entries(unit || {})
             .filter(([field, value]) => field !== 'title' && !hiddenRequestFields.has(field) && value !== null && value !== '')
             .map(([field, value]) => ({ label: humanizeField(field), value: displayDetailValue(field, value) }))
@@ -128,7 +130,7 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], assetTotal =
                             </span>
                         ))}
                     </div>
-                    <MoreAssets shown={relatedAssets.length} total={assetTotal} />
+                    <MoreAssets changeId={changeId} shown={relatedAssets.length} total={assetTotal} />
                 </section>
             )}
             {relatedUsers.length > 0 && (
@@ -183,10 +185,11 @@ function ApprovalRequestDetails({ payload = {}, relatedAssets = [], assetTotal =
                                     {unit.values.map(detail => (
                                         <div key={detail.label} className="flex items-start justify-between gap-3 text-sm">
                                             <dt className="text-gray-500">{detail.label}</dt>
-                                            <dd className="break-all text-right font-semibold text-gray-900">{detail.value}</dd>
+                                            <dd className="min-w-0 break-words text-right font-semibold text-gray-900">{detail.value}</dd>
                                         </div>
                                     ))}
                                 </dl>
+                                {unit.total > 10 && <RequestAssets changeId={changeId} entry={index} total={unit.total} className="mt-3" />}
                             </div>
                         ))}
                     </div>
@@ -302,8 +305,8 @@ function Chevron({ open }) {
 }
 
 /** Only the first assets of a large request are sent to the page. */
-function MoreAssets({ shown, total }) {
-    return total > shown ? <p className="mt-2 text-sm text-gray-600">and {(total - shown).toLocaleString()} more assets</p> : null;
+function MoreAssets({ changeId, shown, total }) {
+    return total > shown ? <p className="mt-2 text-sm text-gray-600">Showing the first {shown.toLocaleString()}. <RequestAssets changeId={changeId} total={total} /></p> : null;
 }
 
 function ChangesTable({ rows, before, after, line }) {
@@ -320,7 +323,7 @@ function ChangesTable({ rows, before, after, line }) {
 }
 
 /** What the request changes, next to the details the asset had when it was sent. */
-function BeforeAfter({ assets, total }) {
+function BeforeAfter({ changeId, assets, total }) {
     return (
         <section className="max-h-96 space-y-4 overflow-y-auto rounded-lg border border-gray-200 bg-white p-4 text-gray-900">
             <h3 className="text-sm font-semibold">What changes</h3>
@@ -332,7 +335,7 @@ function BeforeAfter({ assets, total }) {
                         : <p className="mt-1 text-sm text-gray-600">No listed details change.</p>}
                 </div>
             ))}
-            <MoreAssets shown={assets.length} total={total} />
+            <MoreAssets changeId={changeId} shown={assets.length} total={total} />
         </section>
     );
 }
@@ -350,7 +353,7 @@ function NewerChangesNotice({ assets, total, busy, canApprove, onApprove }) {
                     ) : <p className="mt-1 text-xs">Open the asset to check its current details first.</p>}
                 </div>
             ))}
-            <MoreAssets shown={assets.length} total={total} />
+            {total > assets.length && <p className="mt-2">and {(total - assets.length).toLocaleString()} more changed assets</p>}
             {canApprove && <button type="button" disabled={busy} onClick={onApprove} className="mt-3 rounded-md border border-amber-600 bg-white px-3 py-1.5 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50">Approve anyway</button>}
         </div>
     );
@@ -376,7 +379,9 @@ const needsCheck = change => (change.newer_assets || []).length > 0 || (change.p
 function SameRequests({ changes, busy, onApprove, children }) {
     const [open, setOpen] = useState(false);
     const [typeLabel, typeStyle] = requestTypes[changes[0].action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
-    const asks = (changes[0].comparison?.[0]?.changes || []).map(row => `${row.label}: ${row.then || 'Empty'}`).join(', ');
+    // Missing details list what they fill in per entry; entries that ask the same are named once.
+    const asks = [...new Set((changes[0].comparison?.[0]?.changes || changes[0].payload?.units || [])
+        .map(row => `${row.label || row.title}: ${row.then || row.new_value || 'Empty'}`))].slice(0, 5).join(', ');
     const assets = changes.reduce((total, change) => total + Math.max(1, change.asset_total || 0), 0);
     return (
         <div>
@@ -446,6 +451,14 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
             {open && (
                 <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 xl:pl-[3.75rem]">
                     <p className="text-sm text-gray-700">{change.summary}</p>
+                    {change.ticket && (
+                        <p className="text-sm text-gray-700">
+                            Return ticket: {change.ticket.can_open
+                                ? <Link href={route('tickets.all', { selected_ticket: change.ticket.id })} className="font-semibold text-indigo-700 underline underline-offset-2">#{change.ticket.code}</Link>
+                                : <span className="font-semibold">#{change.ticket.code}</span>}
+                            {pending ? '. Approving moves the asset to In Storage. Rejecting sends your reason to the ticket.' : ''}
+                        </p>
+                    )}
                     {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} total={change.newer_total} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}
                     {peopleChanges.length > 0 && <PeopleChangedNotice changes={peopleChanges} busy={busy} onApprove={canApprove && newerAssets.length === 0 ? () => send('approve', { note: '', approve_anyway: true }) : null} />}
                     {change.people?.team?.length > 0 && (
@@ -454,7 +467,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                             <p className="mt-1 text-gray-700">{change.people.team.join(', ')}</p>
                         </section>
                     )}
-                    {newerAssets.length === 0 && change.comparison?.length > 0 && <BeforeAfter assets={change.comparison} total={change.asset_total} />}
+                    {newerAssets.length === 0 && change.comparison?.length > 0 && <BeforeAfter changeId={change.id} assets={change.comparison} total={change.asset_total} />}
                     {!pending && (
                         <p className="text-xs text-gray-500">
                             {change.status === 'approved' ? 'Approved' : 'Rejected'} by {change.reviewer?.name || 'Former user'}{change.approved_for?.name ? ` for ${change.approved_for.name}` : ''} · {formatDate(change.reviewed_at)}
@@ -471,7 +484,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                         </p>
                     )}
                     <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-                        <ApprovalRequestDetails payload={change.payload} relatedAssets={change.related_assets} assetTotal={change.asset_total} relatedUsers={change.related_users} files={change.files} />
+                        <ApprovalRequestDetails changeId={change.id} payload={change.payload} relatedAssets={change.related_assets} assetTotal={change.asset_total} relatedUsers={change.related_users} files={change.files} />
                     </div>
                     {pending && canHandOff && showHandoff && (
                         <HandoffControl type="change" id={change.id} holder={holder} associates={associates} />

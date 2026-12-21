@@ -1793,21 +1793,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             </div>
                         )}
 
-                        {(viewingAsset?.accountability_type === 'shared' || viewingTeam.length > 1) && (
-                            <section className="asset-detail-assignment-panel mb-6 rounded-lg border border-indigo-100 bg-indigo-50/50 p-5" aria-labelledby="asset-shared-with-heading">
-                                <h3 id="asset-shared-with-heading" className="text-sm font-black text-gray-900">Shared with {viewingTeam.length} {viewingTeam.length === 1 ? 'person' : 'people'}</h3>
-                                {viewingTeam.length ? (
-                                    <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm text-gray-800 sm:grid-cols-3">
-                                        {viewingTeam.map(user => (
-                                            <li key={user.id} className={`min-w-0 break-words ${user.pivot?.is_team_leader ? 'col-span-full font-black text-indigo-700' : ''}`}>
-                                                {user.name}{user.pivot?.is_team_leader ? ' (Team Leader)' : ''}
-                                            </li>
-                                        ))}
-                                    </ul>
-                                ) : <p className="mt-2 text-sm text-gray-600">No one is recorded for this shared asset yet.</p>}
-                            </section>
-                        )}
-
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 text-sm">
                             <div className="space-y-4 bg-gray-50 p-5 rounded-lg border border-gray-100">
                                 <h4 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-2">Specifications</h4>
@@ -1822,13 +1807,26 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
                             <div className="asset-detail-assignment-panel space-y-4 bg-indigo-50/50 p-5 rounded-lg border border-indigo-50">
                                 <h4 className="text-[11px] font-black text-indigo-400 uppercase tracking-wider mb-2">Assignment Details</h4>
-                                <div className="flex justify-between border-b border-indigo-100 pb-2">
-                                    <span className="text-gray-500 font-bold text-xs">Assigned To:</span> 
-                                    <span className="font-black text-indigo-700 text-xs text-right">
-                                        {viewingTeam.length
-                                            ? <>{viewingTeam[0].name}{viewingTeam.length > 1 && ` + ${viewingTeam.length - 1} more`}</>
-                                            : (viewingAsset?.user?.name || viewingAsset?.assigned_personnel || '-')}
-                                    </span>
+                                <div className="border-b border-indigo-100 pb-2">
+                                    <div className="flex justify-between gap-4">
+                                        <span className="shrink-0 text-gray-500 font-bold text-xs">Assigned To:</span>
+                                        <span className="min-w-0 break-words font-black text-indigo-700 text-xs text-right">
+                                            {viewingTeam.length
+                                                ? <>{viewingTeam[0].name}{viewingTeam[0].pivot?.is_team_leader ? ' (Team Leader)' : ''}</>
+                                                : (viewingAsset?.user?.name || viewingAsset?.assigned_personnel || '-')}
+                                        </span>
+                                    </div>
+                                    {viewingTeam.length > 1 && (
+                                        <details key={viewingAsset.id} className="group mt-1 text-xs">
+                                            <summary className="ml-auto w-fit cursor-pointer list-none rounded py-1 font-bold text-indigo-700 underline underline-offset-2 [&::-webkit-details-marker]:hidden">
+                                                <span className="group-open:hidden">See {viewingTeam.length - 1} more</span>
+                                                <span className="hidden group-open:inline">See less</span>
+                                            </summary>
+                                            <ul aria-label="Also assigned" className="mt-1 max-h-48 space-y-1.5 overflow-y-auto pr-1 text-right text-gray-800">
+                                                {viewingTeam.slice(1).map(user => <li key={user.id} className="break-words">{user.name}</li>)}
+                                            </ul>
+                                        </details>
+                                    )}
                                 </div>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Accountability:</span><span className="font-black text-gray-900 text-xs capitalize">{viewingAsset?.accountability_type === 'shared' ? 'Shared' : 'Individual'}</span></div>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Branch:</span> <span className="font-black text-gray-900 text-xs">{getBranchValue(viewingAsset?.branch) || 'N/A'}</span></div>

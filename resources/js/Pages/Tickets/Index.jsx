@@ -261,7 +261,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
             <div className="ticket-dialog-intake"><TicketSlaSummary ticket={ticket} /></div>
             <p className="ticket-description">{ticket.description}</p>
             <div className="ticket-dialog-intake"><TicketIntakeDetails ticket={ticket} /></div>
-            {ticket.asset && <TicketAssetPanel asset={ticket.asset} onDone={onClose} />}
+            {ticket.asset && <TicketAssetPanel asset={ticket.asset} staff={role !== 'employee'} ticketDone={['resolved', 'closed', 'rejected'].includes(ticket.status)} onDone={onClose} />}
             {/* Native validation otherwise stops submission before Inertia can
                 display errors. Surface its message beside the save controls too. */}
             {actions.length > 0 && <form onSubmit={submit} onInvalidCapture={e => form.setError('validation', e.target.validationMessage)}>

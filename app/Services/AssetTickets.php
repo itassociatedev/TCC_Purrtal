@@ -156,8 +156,9 @@ class AssetTickets
         $rows = $tickets->pluck('assetRequest')->filter();
         if ($rows->isNotEmpty()) {
             $visible = AssetAccess::allows($actor, AssetAccess::VIEW_LIST) ? AssetAccess::visibleIds($actor, $rows->pluck('asset_id')) : [];
-            $waiting = AssetChangeRequest::where('action', 'admin.assets.confirm-return')->where('status', 'pending')
-                ->whereIn('target_id', $rows->pluck('id'))->pluck('target_id')->map(fn ($id) => (int) $id)->all();
+            // The newest confirmation of each return decides what the ticket says.
+            $confirmations = AssetChangeRequest::where('action', 'admin.assets.confirm-return')
+                ->whereIn('target_id', $rows->pluck('id'))->orderBy('id')->get(['id', 'target_id', 'status', 'review_note'])->keyBy('target_id');
             $handedOff = AssetAccess::handedOffStaffRequestIds($actor);
             $handlesAll = AssetStaffRequestController::handlesAll($actor);
             $assigns = AssetAccess::allows($actor, AssetAccess::ASSIGN);
@@ -175,7 +176,8 @@ class AssetTickets
             $asset = $row->asset;
             $open = $row->kind === 'return' && in_array($row->status, AssetStaffRequestController::ACTIVE_STATUSES, true);
             $held = $open && $row->stillHeld();
-            $isWaiting = $held && in_array($row->id, $waiting, true);
+            $confirmation = $held ? $confirmations->get($row->id) : null;
+            $isWaiting = $confirmation?->status === 'pending';
             $handed = in_array($row->id, $handedOff, true);
             $ticket->setAttribute('asset', [
                 'id' => $row->id,
@@ -191,6 +193,7 @@ class AssetTickets
                 'can_open' => in_array((int) $row->asset_id, $visible, true),
                 'already_released' => $open && !$held,
                 'waiting_approval' => $isWaiting,
+                'not_approved' => $confirmation?->status === 'rejected' ? $confirmation->review_note : null,
                 'can_confirm' => $held && !$isWaiting && $assigns && ($leader || (int) $ticket->assigned_to === (int) $actor->id),
                 'confirms_directly' => $direct || $handed,
                 'can_decline' => $open && ($handlesAll || $handed),

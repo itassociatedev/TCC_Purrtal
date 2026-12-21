@@ -212,7 +212,7 @@ html[data-clinic-appearance=updated] .clinic-signin-card button.bg-gray-800:hove
 html[data-clinic-appearance=updated] .clinic-appearance button[aria-pressed=true]:not(.ticket-faq-library-item){background:#111;color:#fff}
 /* Restrained color accents, with black interaction highlights retained. */
 html[data-clinic-appearance=updated]{--clinic-accent-soft:#eff1fb;--clinic-accent-line:#dce1f3;--clinic-accent-ink:#59658f;--clinic-canvas:#f5f6fa}
-html[data-clinic-appearance=updated][data-clinic-theme=dark]{--clinic-accent-soft:#252d45;--clinic-accent-line:#414c6b;--clinic-accent-ink:#b3bfeb;--clinic-canvas:#131923}
+html[data-clinic-appearance=updated][data-clinic-theme=dark]{--clinic-accent-soft:var(--g-252d45,#252d45);--clinic-accent-line:var(--g-414c6b,#414c6b);--clinic-accent-ink:#b3bfeb;--clinic-canvas:var(--g-131923,#131923)}
 html[data-clinic-appearance=updated] .clinic-content{background:var(--clinic-canvas)}
 html[data-clinic-appearance=updated] .clinic-topbar{border-bottom:2px solid var(--clinic-accent-line)}
 html[data-clinic-appearance=updated] .clinic-workspace-label>span{color:var(--clinic-accent-ink)}

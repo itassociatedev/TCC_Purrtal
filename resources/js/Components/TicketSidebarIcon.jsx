@@ -1,4 +1,4 @@
-// Thin outline icons match the reference: muted blue normally, black when active.
+// Thin outline icons match the reference: muted blue normally, black when active. Dark mode colors are in clinic-dark.css.
 // Inline SVG stays crisp at sidebar size and needs no image or icon dependency.
 export default function TicketSidebarIcon({ kind, active }) {
     const paths = {

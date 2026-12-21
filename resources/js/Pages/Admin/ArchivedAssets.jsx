@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import SortTh, { useSort } from '@/Components/SortTh';
+import StackRow from '@/Components/StackRow';
 import { getAssetLinks } from '@/Config/navigation';
 import PaginationControls from '@/Components/PaginationControls';
 
@@ -76,22 +77,22 @@ export default function ArchivedAssets({ auth, assets, canRestore = false }) {
         >
             <Head title="Archived Assets" />
             <div className="py-6 sm:py-12">
-                <div className="mx-auto max-w-[100rem] sm:px-6 lg:px-8">
+                <div className="mx-auto max-w-[100rem]">
                     <div className="mb-6 flex w-full flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
                         <div className="relative max-h-[550px] w-full overflow-auto">
-                            <table className="relative min-w-full table-auto divide-y divide-gray-200">
+                            <table className="stack-table tight-table relative w-full table-auto divide-y divide-gray-200">
                                 <thead className="sticky top-0 z-20 border-b border-gray-200 bg-gray-100 shadow-sm">
                                     <tr>
-                                        <SortTh col="name" {...sorting} className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Asset</SortTh>
-                                        <SortTh col="asset_tag" {...sorting} className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Asset Tag</SortTh>
-                                        <SortTh col="category" {...sorting} className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Category</SortTh>
-                                        <SortTh col="department" {...sorting} className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Department</SortTh>
-                                        <SortTh col="branch" {...sorting} className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Branch</SortTh>
-                                        <SortTh col="archived_at" {...sorting} className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Archived On</SortTh>
-                                        <SortTh col="archiver" {...sorting} className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Archived By</SortTh>
-                                        <SortTh col="archive_reason" {...sorting} className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Reason</SortTh>
-                                        <th scope="col" className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Photo</th>
-                                        <th scope="col" className="whitespace-nowrap px-4 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Action</th>
+                                        <SortTh col="name" {...sorting} className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Asset</SortTh>
+                                        <SortTh col="asset_tag" {...sorting} className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Asset Tag</SortTh>
+                                        <SortTh col="category" {...sorting} className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Category</SortTh>
+                                        <SortTh col="department" {...sorting} className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Department</SortTh>
+                                        <SortTh col="branch" {...sorting} className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Branch</SortTh>
+                                        <SortTh col="archived_at" {...sorting} className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Archived On</SortTh>
+                                        <SortTh col="archiver" {...sorting} className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Archived By</SortTh>
+                                        <SortTh col="archive_reason" {...sorting} className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Reason</SortTh>
+                                        <th scope="col" className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Photo</th>
+                                        <th scope="col" className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-200 bg-white">
@@ -102,32 +103,32 @@ export default function ArchivedAssets({ auth, assets, canRestore = false }) {
                                             </td>
                                         </tr>
                                     ) : paginatedAssets.map(asset => (
-                                        <tr key={asset.id} className="text-sm text-gray-700">
-                                            <td className="whitespace-nowrap px-4 py-4 font-bold text-gray-900"><div className="cell-text">{asset.name}</div></td>
-                                            <td className="whitespace-nowrap px-4 py-4 font-mono font-bold">{asset.asset_tag}</td>
-                                            <td className="whitespace-nowrap px-4 py-4">{asset.category || '-'}</td>
-                                            <td className="whitespace-nowrap px-4 py-4">{asset.department || '-'}</td>
-                                            <td className="whitespace-nowrap px-4 py-4">{asset.branch || '-'}</td>
-                                            <td className="whitespace-nowrap px-4 py-4">
+                                        <StackRow key={asset.id} title={asset.name} note={asset.asset_tag} className="text-sm text-gray-700">
+                                            <td data-label="Asset" className="px-2 py-4 font-bold text-gray-900"><div className="cell-text">{asset.name}</div></td>
+                                            <td data-label="Tag" className="whitespace-nowrap px-2 py-4 font-mono font-bold">{asset.asset_tag}</td>
+                                            <td data-label="Category" className="px-2 py-4">{asset.category || '-'}</td>
+                                            <td data-label="Department" className="px-2 py-4">{asset.department || '-'}</td>
+                                            <td data-label="Branch" className="px-2 py-4">{asset.branch || '-'}</td>
+                                            <td data-label="Archived on" className="px-2 py-4">
                                                 {asset.archived_at ? new Date(asset.archived_at).toLocaleDateString() : '-'}
                                             </td>
-                                            <td className="whitespace-nowrap px-4 py-4">
+                                            <td data-label="Archived by" className="px-2 py-4">
                                                 <div>{asset.archiver?.name || '-'}</div>
                                                 {asset.archive_requester && asset.archive_requester.id !== asset.archiver?.id && (
                                                     <div className="text-xs text-gray-500">Requested by {asset.archive_requester.name}</div>
                                                 )}
                                             </td>
-                                            <td className="whitespace-nowrap px-4 py-4">
+                                            <td data-label="Reason" className="px-2 py-4">
                                                 {asset.archive_reason === 'import_reversal' ? 'Import archived' : 'Archived'}
                                             </td>
-                                            <td className="whitespace-nowrap px-4 py-4">
+                                            <td data-label="Photo" className="px-2 py-4">
                                                 {asset.proof_url ? (
                                                     <a href={asset.proof_url} target="_blank" rel="noreferrer">
                                                         <img src={asset.proof_url} alt={`Photo of ${asset.name}`} className="h-12 w-12 rounded object-cover" />
                                                     </a>
                                                 ) : '-'}
                                             </td>
-                                            <td className="whitespace-nowrap px-4 py-4">
+                                            <td data-label="Action" className="px-2 py-4">
                                                 {canRestore ? (
                                                     <button
                                                         type="button"
@@ -138,7 +139,7 @@ export default function ArchivedAssets({ auth, assets, canRestore = false }) {
                                                     </button>
                                                 ) : <span className="text-xs text-gray-400">-</span>}
                                             </td>
-                                        </tr>
+                                        </StackRow>
                                     ))}
                                 </tbody>
                             </table>

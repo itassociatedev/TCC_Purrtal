@@ -1,8 +1,26 @@
 import { useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 
+const STEPS = ['Get the asset and check it', 'Confirm return', 'Approval in Asset Approvals', 'Resolve this ticket'];
+
+/** Where a return is, and what to do next. */
+function ReturnSteps({ asset }) {
+    const returned = asset.status === 'resolved' || asset.already_released;
+    const steps = STEPS.filter((step, index) => index !== 2 || !asset.confirms_directly || asset.waiting_approval);
+    const now = returned ? steps.length - 1 : asset.waiting_approval ? 2 : 0;
+    const next = returned ? 'The asset is off the employee’s name. Choose “Resolve Ticket” under Action below.'
+        : asset.waiting_approval ? 'Wait for the IT Supervisor or EVP to approve. You will get a notification.'
+            : asset.not_approved ? 'Fix what the approver asked for, then choose “Confirm return” again.'
+                : asset.can_confirm ? 'Once you have the asset, choose “Confirm return” and its condition.'
+                    : 'The person this ticket is assigned to, or the IT leader, confirms the return.';
+    return <div className="ticket-asset-steps">
+        <ol>{steps.map((step, index) => <li key={step} aria-current={index === now ? 'step' : undefined} className={index < now ? 'done' : undefined}>{step}</li>)}</ol>
+        <p role="status"><strong>Next:</strong> {next} {asset.waiting_approval && <Link href={route('admin.assets.approvals.index')}>Open Asset Approvals</Link>}</p>
+    </div>;
+}
+
 /** The asset a ticket is about. A return is confirmed or declined here; it is still an asset change. */
-export default function TicketAssetPanel({ asset, onDone }) {
+export default function TicketAssetPanel({ asset, staff = false, ticketDone = false, onDone }) {
     const conditions = usePage().props.assetConditions || [];
     const [mode, setMode] = useState(null);
     const [condition, setCondition] = useState(conditions.includes(asset.condition) ? asset.condition : '');
@@ -21,6 +39,7 @@ export default function TicketAssetPanel({ asset, onDone }) {
         if (mode === 'confirm') router.post(route('admin.assets.confirm-return', asset.id), { condition_on_return: condition, resolution_note: note || null }, options);
         else router.patch(route('admin.assets.staff-requests.update', asset.id), { status: 'rejected', resolution_note: note }, options);
     };
+    const guided = staff && !ticketDone;
     const start = next => { setMode(next); setNote(''); setErrors({}); };
 
     return <section className="ticket-asset-panel" aria-labelledby="ticket-asset-title">
@@ -30,8 +49,12 @@ export default function TicketAssetPanel({ asset, onDone }) {
             <p>{[asset.branch, asset.condition && `Condition: ${asset.condition}`, `Held by: ${asset.holder || 'no one'}`].filter(Boolean).join(' · ')}</p>
         </> : <p>This asset is no longer in the active list. It may have been archived.</p>}
         {asset.photo_url && <a href={asset.photo_url} target="_blank" rel="noreferrer"><img src={asset.photo_url} alt="Photo sent with the request" /></a>}
-        {asset.already_released && <p role="status">This asset is no longer with the employee. You can resolve the ticket.</p>}
-        {asset.waiting_approval && <p role="status">The return is waiting for approval in Asset Approvals.</p>}
+        {asset.not_approved && <p className="ticket-error" role="alert">The return was not approved: {asset.not_approved}</p>}
+        {guided && asset.kind === 'return' && asset.status !== 'rejected' && <ReturnSteps asset={asset} />}
+        {guided && asset.kind === 'return' && asset.status === 'rejected' && <p role="status"><strong>Next:</strong> The employee keeps the asset. Resolve this ticket.</p>}
+        {guided && asset.kind === 'issue' && <p role="status"><strong>Next:</strong> Repair or replace the asset, then resolve this ticket. Its condition and status do not change by themselves: open the asset to update them.</p>}
+        {!guided && asset.already_released && <p role="status">This asset is no longer with the employee.</p>}
+        {!guided && asset.waiting_approval && <p role="status">The return is waiting for approval in Asset Approvals.</p>}
         {asset.kind === 'return' && asset.status === 'resolved' && <p role="status">Return confirmed. The asset was received.</p>}
         {asset.kind === 'return' && asset.status === 'rejected' && <p role="status">Return declined.</p>}
         {!mode && (asset.can_confirm || asset.can_decline) && <div className="ticket-dialog-actions">

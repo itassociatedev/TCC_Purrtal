@@ -26,7 +26,8 @@ const FIELDS = [
 ];
 const FIELD = Object.fromEntries(FIELDS.map(field => [field.key, field]));
 const SAVE_SIZE = 100; // assets per save, so one save stays short
-const REQUEST_SIZE = 300; // details per approval request, so approving one does not take too long
+const REQUEST_SIZE = 20000; // the most details and entries the server accepts in one approval request
+const REQUEST_ENTRIES = 500;
 const ASK_ABOVE = 5; // individual assets one person can hold before the page asks if they are shared
 
 const uniq = values => [...new Set(values)];
@@ -379,11 +380,9 @@ function MissingDetails({ auth, assets = [], users = [], departments = [], suppl
     const send = async () => {
         const requests = [[]];
         drafts.forEach(entry => {
-            for (let start = 0; start < entry.ids.length; start += SAVE_SIZE) {
-                const part = { ...entry, ids: entry.ids.slice(start, start + SAVE_SIZE) };
-                const used = requests.at(-1).reduce((sum, item) => sum + item.ids.length, 0);
-                used + part.ids.length > REQUEST_SIZE ? requests.push([part]) : requests.at(-1).push(part);
-            }
+            const used = requests.at(-1).reduce((sum, item) => sum + item.ids.length, 0);
+            const full = requests.at(-1).length === REQUEST_ENTRIES || used + entry.ids.length > REQUEST_SIZE;
+            full ? requests.push([entry]) : requests.at(-1).push(entry);
         });
         setSending(true);
         setProblems({});
