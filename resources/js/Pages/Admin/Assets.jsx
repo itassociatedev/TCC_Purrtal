@@ -4,6 +4,7 @@ import SidebarLayout from '@/Layouts/SidebarLayout';
 import axios from 'axios';
 import { newTaskId, trackTask } from '@/Utils/assetTasks';
 import SortTh, { useSort } from '@/Components/SortTh';
+import { Figure } from '@/Components/Assets/ProgressBar';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -1150,15 +1151,15 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     )}
 
                     {activeTab !== 'addAsset' && <AssetRowsNotice rows={assetRows} />}
-                    {activeTab === 'overview' && !assetRows.loading && <>
+                    {activeTab === 'overview' && <>
                     <div className="grid gap-6 mb-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg></div>
-                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words">{stats.totalRecords}</p>{stats.totalItems !== stats.totalRecords && <p className="text-[11px] font-bold text-gray-500">{stats.totalItems} units (counting quantity)</p>}</div>
+                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.totalRecords}</Figure></p>{!assetRows.loading && stats.totalItems !== stats.totalRecords && <p className="text-[11px] font-bold text-gray-500">{stats.totalItems} units (counting quantity)</p>}</div>
                         </div>
                         <div className="bg-white rounded-xl shadow-sm border border-emerald-50 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></div>
-                            <div><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Original Value</p><p className="text-xl font-black text-gray-900">₱ {stats.totalValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</p></div>
+                            <div><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Original Value</p><p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p></div>
                         </div>
 
                         <div className="bg-white rounded-xl shadow-sm border border-red-100 p-6 flex flex-wrap items-center gap-4 relative overflow-hidden min-w-0">
@@ -1167,28 +1168,28 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             </div>
                             <div className="z-10 min-w-0">
                                 <p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Acc. Depreciation</p>
-                                <p className="text-xl font-black text-gray-900">₱ {stats.totalAccumulatedDepreciation.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</p>
+                                <p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalAccumulatedDepreciation.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p>
                             </div>
                         </div>
                         
                         <div className="bg-white rounded-xl shadow-sm border border-emerald-300 p-6 flex flex-wrap items-center gap-4 relative overflow-hidden min-w-0">
                             <div className="absolute -right-4 -top-4 w-16 h-16 bg-emerald-50 rounded-full opacity-50"></div>
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg></div>
-                            <div className="z-10"><p className="text-[11px] font-black text-emerald-600 uppercase tracking-tighter">Current Book Value</p><p className="text-xl font-black text-gray-900">₱ {stats.totalCurrentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</p></div>
+                            <div className="z-10"><p className="text-[11px] font-black text-emerald-600 uppercase tracking-tighter">Current Book Value</p><p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalCurrentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p></div>
                         </div>
 
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.856-1.487M15 10a3 3 0 11-6 0 3 3 0 016 0zM16 16a5 5 0 10-10 0" /></svg></div>
-                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Assigned Personnel</p><p className="text-2xl font-black text-gray-900 break-words">{stats.assignedCount}</p></div>
+                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Assigned Personnel</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.assignedCount}</Figure></p></div>
                         </div>
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-col justify-center relative min-w-0">
                             <div className="flex flex-wrap items-center gap-4 mb-3">
                                 <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-red-50 flex items-center justify-center text-red-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg></div>
-                                <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Needs Action</p><p className="text-2xl font-black text-gray-900 break-words">{stats.needsMaintenance}</p></div>
+                                <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Needs Action</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.needsMaintenance}</Figure></p></div>
                             </div>
                             <div className="flex gap-3 text-[9px] font-black uppercase tracking-widest border-t border-gray-50 pt-2">
-                                <span className="text-red-500">Broken: {stats.conditionBreakdown?.['Broken'] || 0}</span>
-                                <span className="text-yellow-600">Repair: {stats.conditionBreakdown?.['For Repair'] || 0}</span>
+                                <span className="text-red-500">Broken: <Figure loading={assetRows.loading}>{stats.conditionBreakdown?.['Broken'] || 0}</Figure></span>
+                                <span className="text-yellow-600">Repair: <Figure loading={assetRows.loading}>{stats.conditionBreakdown?.['For Repair'] || 0}</Figure></span>
                             </div>
                         </div>
                     </div>
@@ -1206,10 +1207,10 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                             <span className="font-bold text-gray-700 text-sm truncate">{branch}</span>
                                         </div>
                                         <div className="flex justify-between items-end mt-1">
-                                            <div><span className="text-xs text-gray-500">Units: </span><span className="font-bold text-gray-900">{itemData.items}</span></div>
+                                            <div><span className="text-xs text-gray-500">Units: </span><span className="font-bold text-gray-900"><Figure loading={assetRows.loading}>{itemData.items}</Figure></span></div>
                                             <div className="text-right">
-                                                <span className="block text-[9px] text-gray-400 uppercase font-bold">Orig: ₱{itemData.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</span>
-                                                <span className="font-bold text-emerald-600 text-sm leading-none">₱{itemData.currentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</span>
+                                                <span className="block text-[9px] text-gray-400 uppercase font-bold">Orig: <Figure loading={assetRows.loading}>₱{itemData.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</Figure></span>
+                                                <span className="font-bold text-emerald-600 text-sm leading-none"><Figure loading={assetRows.loading}>₱{itemData.currentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</Figure></span>
                                             </div>
                                         </div>
                                     </div>
@@ -1227,9 +1228,9 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                         <div key={cond} className="relative">
                                             <div className="flex justify-between text-xs mb-1">
                                                 <span className="font-bold text-gray-700">{cond}</span>
-                                                <span className="font-bold text-gray-700">{count} <span className="text-gray-400">({percent}%)</span></span>
+                                                <span className="font-bold text-gray-700"><Figure loading={assetRows.loading}>{count} <span className={assetRows.loading ? '' : 'text-gray-400'}>({percent}%)</span></Figure></span>
                                             </div>
-                                            <div className="w-full bg-gray-100 rounded-full h-2"><div className={`${colorClass} h-2 rounded-full`} style={{ width: `${percent}%` }}></div></div>
+                                            <div className="w-full bg-gray-100 rounded-full h-2"><div className={`${colorClass} h-2 rounded-full`} style={{ width: `${assetRows.loading ? 0 : percent}%` }}></div></div>
                                         </div>
                                     );
                                 })}
@@ -1326,7 +1327,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                     {(!Array.isArray(displayedAssets) || displayedAssets.length === 0) ? (
                                         <tr>
                                             <td colSpan="24" className="asset-list-main px-4 py-12 text-center">
-                                                <p className="font-bold text-gray-700 text-lg mb-2">No assets found for the selected view configuration.</p>
+                                                <p className="font-bold text-gray-700 text-lg mb-2">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets found for the selected view configuration.'}</p>
                                             </td>
                                         </tr>
                                     ) : (
@@ -2048,12 +2049,12 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                         </div>
                         <SecondaryButton type="button" onClick={() => loadSavedImports(savedImportsPage)} disabled={savedImportsLoading}>Refresh</SecondaryButton>
                     </div>
-                    {savedImportsLoading ? (
-                        <div className="py-12 text-center text-sm font-bold text-gray-500">Loading import history...</div>
+                    {savedImportsLoading && savedImports.length === 0 ? (
+                        <div role="status" className="placeholder-late py-12 text-center text-sm text-gray-500">Loading import history…</div>
                     ) : savedImports.length === 0 ? (
                         <div className="py-12 text-center text-sm text-gray-500">No saved imports yet.</div>
                     ) : (
-                        <div className="mt-5 overflow-x-auto">
+                        <div aria-busy={savedImportsLoading} className={`mt-5 overflow-x-auto transition-opacity duration-150 ${savedImportsLoading ? 'opacity-60' : ''}`}>
                             <table className="min-w-full text-left text-sm">
                                 <thead className="bg-gray-50 text-[10px] uppercase tracking-wider text-gray-500">
                                     <tr><th className="px-3 py-3">Workbook</th><th className="px-3 py-3">Uploaded By</th><th className="px-3 py-3">Results</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Actions</th></tr>

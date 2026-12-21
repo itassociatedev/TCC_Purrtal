@@ -139,7 +139,7 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                                             <td className="px-4 py-4 whitespace-nowrap">{asset.department || '-'}</td>
                                         </tr>
                                     ))}
-                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-12 text-center text-sm text-gray-500">No assets match your search or branch.</td></tr>}
+                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-12 text-center text-sm text-gray-500">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets match your search or branch.'}</td></tr>}
                                 </tbody>
                             </table>
                         </div>

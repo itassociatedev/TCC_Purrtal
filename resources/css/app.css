@@ -43,3 +43,18 @@
     .asset-list-table .cell-text { width: auto; max-width: none; }
     .asset-list-table :is(th, td).asset-list-main:nth-child(2) { width: 100%; }
 }
+
+/* Page bar. No glow; without motion it is a still line for as long as the page loads. */
+:root { --page-bar: #4f46e5; }
+:root.dark { --page-bar: #818cf8; }
+html #nprogress .peg { display: none; }
+html[data-clinic-motion=off] #nprogress .bar { transform: none !important; }
+
+/* Progress of unknown length (ProgressBar.jsx). Without motion: a pale full bar, which cannot be read as a percentage. */
+.progress-unknown { width: 40%; animation: progress-unknown 1.5s ease-in-out infinite; }
+@keyframes progress-unknown { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+html[data-clinic-motion=off] .progress-unknown { width: 100%; opacity: .4; }
+
+/* A placeholder keeps its space but only shows when the wait is long enough to notice. */
+.placeholder-late { animation: placeholder-late 150ms ease-out 100ms both; }
+@keyframes placeholder-late { from { opacity: 0; } }

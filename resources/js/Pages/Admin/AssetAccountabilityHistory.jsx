@@ -57,11 +57,12 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
     useEffect(() => {
         if (!assetId) return undefined;
         let cancelled = false;
-        setState({ loading: true, error: null, rows: [], tickets: [] });
+        // Same asset again (after a save): keep its rows until the new ones are in.
+        setState(old => ({ assetId, loading: true, error: null, rows: old.assetId === assetId ? old.rows : [], tickets: old.assetId === assetId ? old.tickets : [] }));
         window.axios
             .get(route('admin.assets.accountability-history', assetId))
-            .then(({ data }) => { if (!cancelled) setState({ loading: false, error: null, rows: data.history || [], tickets: data.tickets || [] }); })
-            .catch(() => { if (!cancelled) setState({ loading: false, error: 'The accountability history could not be loaded.', rows: [], tickets: [] }); });
+            .then(({ data }) => { if (!cancelled) setState({ assetId, loading: false, error: null, rows: data.history || [], tickets: data.tickets || [] }); })
+            .catch(() => { if (!cancelled) setState({ assetId, loading: false, error: 'The accountability history could not be loaded.', rows: [], tickets: [] }); });
 
         return () => { cancelled = true; };
     }, [assetId, reloadKey]);
@@ -72,7 +73,7 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
                 Accountability history
             </h4>
 
-            {state.loading && <p className="text-xs text-gray-500">Loading history…</p>}
+            {state.loading && state.rows.length === 0 && <p role="status" className="asset-history-row placeholder-late flex min-h-[3.5rem] items-center rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-500">Loading history…</p>}
             {state.error && <p role="alert" className="text-xs font-bold text-red-600">{state.error}</p>}
             {!state.loading && !state.error && state.rows.length === 0 && (
                 <p className="text-xs text-gray-500">No one has been recorded as accountable for this asset yet.</p>
