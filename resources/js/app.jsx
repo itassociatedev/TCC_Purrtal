@@ -69,6 +69,6 @@ createInertiaApp({
         ));
     },
     progress: {
-        color: '#4B5563',
+        color: 'var(--page-bar)', // app.css; shown after 250 ms, so quick pages show no bar
     },
 });

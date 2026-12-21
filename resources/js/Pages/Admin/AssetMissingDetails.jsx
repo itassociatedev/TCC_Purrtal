@@ -3,6 +3,7 @@ import { Head, router } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import PaginationControls from '@/Components/PaginationControls';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
+import ProgressBar from '@/Components/Assets/ProgressBar';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import { getAssetLinks } from '@/Config/navigation';
 
@@ -227,17 +228,60 @@ function SharedSuggestion({ person, rows, onShare, onKeep, busy, problem }) {
 /** What is missing, and who holds many assets, is only right with every asset here, so the page starts when they all are. */
 export default function AssetMissingDetails({ assets, assetIds, ...props }) {
     const assetRows = useAssetRows('missing-details', assets, assetIds);
-    if (!assetRows.loading) return <MissingDetails {...props} assets={assetRows.rows} />;
 
     return (
         <SidebarLayout activeModule="Assets" sidebarLinks={getAssetLinks(props.auth)} header={<h2 className="text-xl font-semibold leading-tight text-gray-800">Missing Details</h2>}>
             <Head title="Missing Details" />
-            <div className="mx-auto max-w-[100rem] px-3 pb-6 pt-2 sm:px-6 lg:px-8"><AssetRowsNotice rows={assetRows} /></div>
+            <div className="mx-auto max-w-[100rem] space-y-4 px-3 pb-6 pt-2 sm:px-6 lg:px-8">
+                {!assetRows.loading ? <MissingDetails {...props} assets={assetRows.rows} />
+                    : assetRows.failed ? <AssetRowsNotice rows={assetRows} />
+                        : <LoadingDetails rows={assetRows} canAssign={props.canAssign} />}
+            </div>
         </SidebarLayout>
     );
 }
 
-function MissingDetails({ auth, assets = [], users = [], departments = [], suppliers = [], assetOptions = {}, needsApproval = false, canAssign = false, waiting = [] }) {
+/** The outline of the page below: same cards, columns and row heights, so it does not jump when the assets are in. */
+function LoadingDetails({ rows, canAssign }) {
+    const percent = (rows.received / rows.total) * 100;
+    const block = 'rounded bg-gray-200';
+    return (
+        <>
+            <section className="rounded-lg border border-gray-200 bg-white p-4 shadow">
+                <div className="flex items-baseline justify-between gap-3 tabular-nums">
+                    <p role="status" className="min-h-[2.5rem] text-sm text-gray-600 sm:min-h-0">Loading {rows.received.toLocaleString()} of {rows.total.toLocaleString()} assets</p>
+                    <p className="text-2xl font-bold text-gray-900">{Math.floor(percent)}%</p>
+                </div>
+                <ProgressBar value={percent} label="Loading assets" className="mt-2 h-3 rounded-full" />
+            </section>
+            <div aria-hidden="true" className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+                <div className="hidden rounded-lg border border-gray-200 bg-white p-2 shadow lg:block">
+                    {FIELDS.filter(({ key }) => canAssign || key !== 'accountability').map(({ key, label }) => (
+                        <div key={key} className="px-3 py-2 text-sm text-gray-500"><span className="mb-1 block">{label}</span><Bar value={0} /></div>
+                    ))}
+                </div>
+                <div className="text-sm lg:hidden"><span className={`${block} inline-block h-3 w-24`} /><div className={`${block} mt-1 h-[44px] sm:h-[38px]`} /></div>
+                <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow">
+                    <div className="p-4">
+                        <div className={`${block} my-1 h-5 w-36`} />
+                        <div className={`${block} mt-2 h-3 w-64 max-w-full`} />
+                        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                            {['Show', 'Branch', 'Room', 'Search'].map(name => <div key={name} className="text-sm font-semibold text-gray-500">{name}<div className={`${block} mt-1 h-[44px] sm:h-[38px]`} /></div>)}
+                        </div>
+                    </div>
+                    {Array.from({ length: 8 }, (_, index) => (
+                        <div key={index} className="flex min-h-[4rem] items-center gap-3 border-t border-gray-200 px-4 py-3">
+                            <div className={`${block} h-4 w-4 shrink-0`} />
+                            <div className="min-w-0 flex-1 space-y-2"><div className={`${block} h-4 w-1/2`} /><div className={`${block} h-3 w-1/3`} /></div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </>
+    );
+}
+
+function MissingDetails({ assets = [], users = [], departments = [], suppliers = [], assetOptions = {}, needsApproval = false, canAssign = false, waiting = [] }) {
     const [byId, setById] = useState(() => new Map(assets.map(row => [row.id, row])));
     const [current, setCurrent] = useState(canAssign ? 'accountability' : 'unit_value');
     const [groupBy, setGroupBy] = useState(canAssign ? 'area' : 'name');
@@ -499,161 +543,159 @@ function MissingDetails({ auth, assets = [], users = [], departments = [], suppl
     const childGrid = 'grid gap-3 border-t border-gray-200 bg-gray-50 py-3 pl-12 pr-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,17rem)_7.5rem] xl:items-center';
 
     return (
-        <SidebarLayout activeModule="Assets" sidebarLinks={getAssetLinks(auth)} header={<h2 className="text-xl font-semibold leading-tight text-gray-800">Missing Details</h2>}>
-            <Head title="Missing Details" />
-            {Object.entries(options).map(([key, list]) => FIELD[key].type === 'text' && <datalist key={key} id={`options-${key}`}>{list.map(option => <option key={option} value={option} />)}</datalist>)}
-            <div className="mx-auto max-w-[100rem] space-y-4 px-3 pb-6 pt-2 sm:px-6 lg:px-8">
-                <section className="rounded-lg border border-gray-200 bg-white p-4 shadow">
-                    <div className="flex items-baseline justify-between gap-3">
-                        <p className="text-sm text-gray-600">{complete.toLocaleString()} of {count(rows.length, 'asset')} complete, {count(left, 'detail')} left{none > 0 && `, ${none.toLocaleString()} marked none or not known (gray)`}</p>
-                        <p className="text-2xl font-bold text-gray-900">{percent}%</p>
-                    </div>
-                    <div role="progressbar" aria-label="Details completed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="mt-2">
-                        <Bar className="h-3" value={total ? ((total - left - none) / total) * 100 : 100} none={total ? (none / total) * 100 : 0} />
-                    </div>
-                    {needsApproval && <p className="mt-3 text-sm text-gray-700">Your entries need approval. Fill in as many as you like, then send them together.</p>}
-                </section>
-
-                {suggestions.map(({ person, list }) => (
-                    <SharedSuggestion
-                        key={person.id}
-                        person={person}
-                        rows={list}
-                        busy={busy > 0}
-                        problem={problems[`person:${person.id}`]}
-                        onShare={(chosen, team) => submit(`person:${person.id}`, [{ ids: chosen.map(row => row.id), field: 'accountability', type: 'shared', department: person.department, leader_id: person.id, from: person.id, ...team }], `Shared by ${person.department}`)}
-                        onKeep={kept => submit(`person:${person.id}`, [{ ids: kept.map(row => row.id), field: 'keep_individual', from: person.id }], `${person.name} stays individual`)}
-                    />
-                ))}
-
-                <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
-                    <nav aria-label="Columns with missing details" className="hidden rounded-lg border border-gray-200 bg-white p-2 shadow lg:block">
-                        {ordered.map(({ key, label }) => (
-                            <button key={key} type="button" aria-pressed={current === key} onClick={() => choose(key)} className={`block w-full rounded-md px-3 py-2 text-left text-sm ${current === key ? 'bg-indigo-50 font-bold text-indigo-800' : 'text-gray-700 hover:bg-gray-50'}`}>
-                                <span className="mb-1 flex justify-between gap-2"><span>{label}</span><span className={missing[key] ? '' : 'text-emerald-700'}>{missing[key] ? missing[key].toLocaleString() : 'Done'}</span></span>
-                                <Bar value={rows.length ? (1 - missing[key] / rows.length) * 100 : 100} />
-                            </button>
-                        ))}
-                    </nav>
-                    <label className="block text-sm font-semibold text-gray-700 lg:hidden">Column to fill
-                        <select value={current} onChange={event => choose(event.target.value)} className={`${control} mt-1`}>
-                            {ordered.map(({ key, label }) => <option key={key} value={key}>{label} ({missing[key] || 'done'})</option>)}
-                        </select>
-                    </label>
-
-                    <section className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow">
-                        <div className="p-4">
-                            <h3 ref={heading} tabIndex={-1} className="text-lg font-bold text-gray-900 focus:outline-none">{field.label}</h3>
-                            <p className="text-sm text-gray-600">{missing[current] ? `${count(missing[current], 'asset')} missing this.${current === 'accountability' || needsApproval ? '' : ' Entries save as you go.'}` : 'Every asset has this detail.'}</p>
-                            {current === 'accountability' && <p className="text-sm text-gray-600"><b>Individual</b> means one person. <b>Shared</b> means the whole department, with the leader&apos;s name shown. Use × to remove people; the next assets of that team start with the same people removed.</p>}
-                            <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                                <label className="text-sm font-semibold text-gray-700">Show
-                                    <select value={groupBy} onChange={event => setGroupBy(event.target.value)} className={`${control} mt-1 font-normal`}>
-                                        <option value="name">Same items together</option>
-                                        <option value="area">Same room together</option>
-                                        <option value="one">One by one</option>
-                                    </select>
-                                </label>
-                                <label className="text-sm font-semibold text-gray-700">Branch
-                                    <select value={branch} onChange={event => { setBranch(event.target.value); setArea(''); }} className={`${control} mt-1 font-normal`}>
-                                        <option value="">All branches</option>
-                                        {branches.map(name => <option key={name}>{name}</option>)}
-                                    </select>
-                                </label>
-                                <label className="text-sm font-semibold text-gray-700">Room
-                                    <select value={area} onChange={event => setArea(event.target.value)} className={`${control} mt-1 font-normal`}>
-                                        <option value="">All rooms</option>
-                                        {places.map(name => <option key={name}>{name}</option>)}
-                                    </select>
-                                </label>
-                                <form role="search" onSubmit={event => { event.preventDefault(); setTerm(search.trim()); }}>
-                                    <label className="text-sm font-semibold text-gray-700">Search
-                                        <input type="search" value={search} onChange={event => { setSearch(event.target.value); if (!event.target.value) setTerm(''); }} onBlur={() => setTerm(search.trim())} placeholder="Name or tag, then Enter" className={`${control} mt-1 font-normal`} />
-                                    </label>
-                                </form>
-                            </div>
-                        </div>
-
-                        {shown.length === 0 && <p className="border-t border-gray-200 p-6 text-sm text-gray-600">{missing[current] ? 'No missing details match these filters.' : 'Nothing is missing here. Choose another column.'}</p>}
-
-                        {shown.length > 0 && (
-                            <>
-                                <div className="flex flex-wrap items-start gap-3 border-t border-gray-200 bg-gray-50 px-4 py-3">
-                                    <label className="flex min-h-[44px] items-center gap-2 text-sm font-semibold text-gray-700 sm:min-h-[38px]">
-                                        <input type="checkbox" checked={shown.every(ids => ticked.includes(ids[0]))} onChange={event => setTicked(event.target.checked ? shown.map(ids => ids[0]) : [])} className="rounded border-gray-300" /> Tick this page
-                                    </label>
-                                    {tickedIds.length > 0 && (
-                                        <div className="flex min-w-[14rem] flex-1 flex-wrap items-start gap-3">
-                                            {current === 'accountability' && <div className="w-full max-w-md"><AccountabilityInput key={`${bulkKey}-${tickedIds.join()}`} rows={tickedIds.map(id => byId.get(id))} users={users} departments={departments} label="ticked assets" saveLabel={`Fill ${count(tickedIds.length, 'asset')}`} onSave={choice => { saveHolder('bulk', tickedIds, choice); afterBulk(); }} /></div>}
-                                            {current !== 'accountability' && !field.onePerAsset && <BulkDetail key={bulkKey} field={field} options={options[current] || []} total={tickedIds.length} onSave={value => { saveDetail('bulk', tickedIds, current, value); afterBulk(); }} />}
-                                            {field.none && <button type="button" onClick={() => { saveDetail('bulk', tickedIds, current, null, true); afterBulk(); }} className={button}>Mark {count(tickedIds.length, 'asset')}: {field.none}</button>}
-                                        </div>
-                                    )}
-                                    {problems.bulk && <p role="alert" className="w-full text-sm font-semibold text-red-700">{problems.bulk}</p>}
-                                </div>
-                                {shown.map(ids => {
-                                    const first = byId.get(ids[0]);
-                                    const one = ids.length === 1;
-                                    const name = !one && groupBy === 'area' ? first.area || 'No room' : first.name;
-                                    const parts = uniq(ids.map(id => (groupBy === 'area' ? byId.get(id).name : byId.get(id).area || 'No room')));
-                                    const isOpen = opened.includes(ids[0]);
-                                    const others = one ? fields.filter(({ key }) => key !== current && (isMissing(first, key) || first.none.includes(key) || mine.current.has(`${first.id}:${key}`))) : [];
-                                    return (
-                                        <div key={ids[0]}>
-                                            <div className={rowGrid}>
-                                                <input type="checkbox" aria-label={`Tick ${name}${one ? ` ${first.tag}` : ''}`} checked={ticked.includes(ids[0])} onChange={() => setTicked(ticked.includes(ids[0]) ? ticked.filter(id => id !== ids[0]) : [...ticked, ids[0]])} className="mt-1 rounded border-gray-300 xl:mt-0" />
-                                                <div className="min-w-0">
-                                                    <p className="font-bold text-gray-900">{name}</p>
-                                                    <p className="break-words text-sm text-gray-600">{one ? `${first.tag}, ${first.area || 'No room'}` : `${count(ids.length, 'asset')}: ${parts.slice(0, 4).join(', ')}${parts.length > 4 ? ' and more' : ''}`}</p>
-                                                    {hintFor(ids)}
-                                                    <button type="button" aria-expanded={isOpen} onClick={() => setOpened(isOpen ? opened.filter(id => id !== ids[0]) : [...opened, ids[0]])} className={linkButton}>{one ? (isOpen ? 'Hide other details' : 'Fill its other details') : (isOpen ? 'Hide assets' : 'Show each asset')}</button>
-                                                </div>
-                                                {entryFor(`row:${ids[0]}`, ids, current, one ? `${first.name} ${first.tag}` : name)}
-                                            </div>
-                                            {isOpen && one && others.map(({ key, label }) => (
-                                                <div key={key} className={childGrid}><p className="text-sm font-semibold text-gray-800">{label}</p>{entryFor(`${first.id}:${key}`, ids, key, `${first.name} ${first.tag}`)}</div>
-                                            ))}
-                                            {isOpen && one && others.length === 0 && <p className="border-t border-gray-200 bg-gray-50 px-12 py-3 text-sm text-gray-600">No other details are missing.</p>}
-                                            {isOpen && !one && ids.map(id => byId.get(id)).map(row => (
-                                                <div key={row.id} className={childGrid}>
-                                                    <div><p className="text-sm font-semibold text-gray-800">{row.name}</p><p className="text-sm text-gray-600">{row.tag}, {row.area || 'No room'}</p></div>
-                                                    {entryFor(`one:${row.id}`, [row.id], current, `${row.name} ${row.tag}`)}
-                                                </div>
-                                            ))}
-                                        </div>
-                                    );
-                                })}
-                                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-4 py-3">
-                                    <p className="text-sm text-gray-600">{(page - 1) * size + 1} to {Math.min(page * size, groups.length)} of {groups.length.toLocaleString()} {groupBy === 'one' ? 'assets' : 'groups'}</p>
-                                    <div className="flex flex-wrap items-center gap-3">
-                                        <label className="flex items-center gap-2 text-sm text-gray-600">Rows <select value={size} onChange={event => setSize(Number(event.target.value))} className="rounded-md border-gray-300 text-sm">{[10, 25, 50].map(option => <option key={option}>{option}</option>)}</select></label>
-                                        <PaginationControls currentPage={page} totalPages={pages} onChange={next => { setPage(next); heading.current?.focus(); }} />
-                                    </div>
-                                </div>
-                            </>
-                        )}
-                    </section>
+        <>
+            <section className="rounded-lg border border-gray-200 bg-white p-4 shadow">
+                <div className="flex items-baseline justify-between gap-3">
+                    <p className="text-sm text-gray-600">{complete.toLocaleString()} of {count(rows.length, 'asset')} complete, {count(left, 'detail')} left{none > 0 && `, ${none.toLocaleString()} marked none or not known (gray)`}</p>
+                    <p className="text-2xl font-bold text-gray-900">{percent}%</p>
                 </div>
+                <div role="progressbar" aria-label="Details completed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="mt-2">
+                    <Bar className="h-3" value={total ? ((total - left - none) / total) * 100 : 100} none={total ? (none / total) * 100 : 0} />
+                </div>
+                {needsApproval && <p className="mt-3 text-sm text-gray-700">Your entries need approval. Fill in as many as you like, then send them together.</p>}
+            </section>
 
-                {(busy > 0 || notice || drafts.length > 0) && (
-                    <div className="sticky bottom-4 z-30 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-900 px-4 py-3 text-sm text-white shadow-lg">
-                        <p role="status">{drafts.length > 0 ? `${count(drafts.reduce((sum, entry) => sum + entry.ids.length, 0), 'detail')} ready. Nothing changes until approved.` : busy > 0 ? 'Saving…' : notice.text}</p>
-                        {drafts.length > 0 && (
-                            <span className="flex flex-wrap gap-2">
-                                <button type="button" disabled={sending} onClick={() => setDrafts(drafts.slice(0, -1))} className="min-h-[38px] rounded-md border border-gray-500 px-3 font-semibold">Remove last</button>
-                                <button type="button" disabled={sending} onClick={send} className="min-h-[38px] rounded-md bg-white px-3 font-semibold text-gray-900 disabled:opacity-60">{sending ? 'Sending…' : 'Send for approval'}</button>
-                            </span>
-                        )}
-                        {!drafts.length && busy === 0 && notice && (
-                            <span className="flex gap-2">
-                                {notice.undo && <button type="button" onClick={() => submit('undo', notice.undo, 'Undo')} className="min-h-[38px] rounded-md bg-white px-3 font-semibold text-gray-900">Undo</button>}
-                                <button type="button" onClick={() => setNotice(null)} className="min-h-[38px] rounded-md border border-gray-500 px-3 font-semibold">Close</button>
-                            </span>
-                        )}
-                        {(problems.send || problems.undo) && <p role="alert" className="w-full font-semibold text-red-300">{problems.send || problems.undo}</p>}
+            {suggestions.map(({ person, list }) => (
+                <SharedSuggestion
+                    key={person.id}
+                    person={person}
+                    rows={list}
+                    busy={busy > 0}
+                    problem={problems[`person:${person.id}`]}
+                    onShare={(chosen, team) => submit(`person:${person.id}`, [{ ids: chosen.map(row => row.id), field: 'accountability', type: 'shared', department: person.department, leader_id: person.id, from: person.id, ...team }], `Shared by ${person.department}`)}
+                    onKeep={kept => submit(`person:${person.id}`, [{ ids: kept.map(row => row.id), field: 'keep_individual', from: person.id }], `${person.name} stays individual`)}
+                />
+            ))}
+
+            <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+                <nav aria-label="Columns with missing details" className="hidden rounded-lg border border-gray-200 bg-white p-2 shadow lg:block">
+                    {ordered.map(({ key, label }) => (
+                        <button key={key} type="button" aria-pressed={current === key} onClick={() => choose(key)} className={`block w-full rounded-md px-3 py-2 text-left text-sm ${current === key ? 'bg-indigo-50 font-bold text-indigo-800' : 'text-gray-700 hover:bg-gray-50'}`}>
+                            <span className="mb-1 flex justify-between gap-2"><span>{label}</span><span className={missing[key] ? '' : 'text-emerald-700'}>{missing[key] ? missing[key].toLocaleString() : 'Done'}</span></span>
+                            <Bar value={rows.length ? (1 - missing[key] / rows.length) * 100 : 100} />
+                        </button>
+                    ))}
+                </nav>
+                <label className="block text-sm font-semibold text-gray-700 lg:hidden">Column to fill
+                    <select value={current} onChange={event => choose(event.target.value)} className={`${control} mt-1`}>
+                        {ordered.map(({ key, label }) => <option key={key} value={key}>{label} ({missing[key] || 'done'})</option>)}
+                    </select>
+                </label>
+
+                <section className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow">
+                    <div className="p-4">
+                        <h3 ref={heading} tabIndex={-1} className="text-lg font-bold text-gray-900 focus:outline-none">{field.label}</h3>
+                        <p className="text-sm text-gray-600">{missing[current] ? `${count(missing[current], 'asset')} missing this.${current === 'accountability' || needsApproval ? '' : ' Entries save as you go.'}` : 'Every asset has this detail.'}</p>
+                        {current === 'accountability' && <p className="text-sm text-gray-600"><b>Individual</b> means one person. <b>Shared</b> means the whole department, with the leader&apos;s name shown. Use × to remove people; the next assets of that team start with the same people removed.</p>}
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                            <label className="text-sm font-semibold text-gray-700">Show
+                                <select value={groupBy} onChange={event => setGroupBy(event.target.value)} className={`${control} mt-1 font-normal`}>
+                                    <option value="name">Same items together</option>
+                                    <option value="area">Same room together</option>
+                                    <option value="one">One by one</option>
+                                </select>
+                            </label>
+                            <label className="text-sm font-semibold text-gray-700">Branch
+                                <select value={branch} onChange={event => { setBranch(event.target.value); setArea(''); }} className={`${control} mt-1 font-normal`}>
+                                    <option value="">All branches</option>
+                                    {branches.map(name => <option key={name}>{name}</option>)}
+                                </select>
+                            </label>
+                            <label className="text-sm font-semibold text-gray-700">Room
+                                <select value={area} onChange={event => setArea(event.target.value)} className={`${control} mt-1 font-normal`}>
+                                    <option value="">All rooms</option>
+                                    {places.map(name => <option key={name}>{name}</option>)}
+                                </select>
+                            </label>
+                            <form role="search" onSubmit={event => { event.preventDefault(); setTerm(search.trim()); }}>
+                                <label className="text-sm font-semibold text-gray-700">Search
+                                    <input type="search" value={search} onChange={event => { setSearch(event.target.value); if (!event.target.value) setTerm(''); }} onBlur={() => setTerm(search.trim())} placeholder="Name or tag, then Enter" className={`${control} mt-1 font-normal`} />
+                                </label>
+                            </form>
+                        </div>
                     </div>
-                )}
+
+                    {shown.length === 0 && <p className="border-t border-gray-200 p-6 text-sm text-gray-600">{missing[current] ? 'No missing details match these filters.' : 'Nothing is missing here. Choose another column.'}</p>}
+
+                    {shown.length > 0 && (
+                        <>
+                            <div className="flex flex-wrap items-start gap-3 border-t border-gray-200 bg-gray-50 px-4 py-3">
+                                <label className="flex min-h-[44px] items-center gap-2 text-sm font-semibold text-gray-700 sm:min-h-[38px]">
+                                    <input type="checkbox" checked={shown.every(ids => ticked.includes(ids[0]))} onChange={event => setTicked(event.target.checked ? shown.map(ids => ids[0]) : [])} className="rounded border-gray-300" /> Tick this page
+                                </label>
+                                {tickedIds.length > 0 && (
+                                    <div className="flex min-w-[14rem] flex-1 flex-wrap items-start gap-3">
+                                        {current === 'accountability' && <div className="w-full max-w-md"><AccountabilityInput key={`${bulkKey}-${tickedIds.join()}`} rows={tickedIds.map(id => byId.get(id))} users={users} departments={departments} label="ticked assets" saveLabel={`Fill ${count(tickedIds.length, 'asset')}`} onSave={choice => { saveHolder('bulk', tickedIds, choice); afterBulk(); }} /></div>}
+                                        {current !== 'accountability' && !field.onePerAsset && <BulkDetail key={bulkKey} field={field} options={options[current] || []} total={tickedIds.length} onSave={value => { saveDetail('bulk', tickedIds, current, value); afterBulk(); }} />}
+                                        {field.none && <button type="button" onClick={() => { saveDetail('bulk', tickedIds, current, null, true); afterBulk(); }} className={button}>Mark {count(tickedIds.length, 'asset')}: {field.none}</button>}
+                                    </div>
+                                )}
+                                {problems.bulk && <p role="alert" className="w-full text-sm font-semibold text-red-700">{problems.bulk}</p>}
+                            </div>
+                            {shown.map(ids => {
+                                const first = byId.get(ids[0]);
+                                const one = ids.length === 1;
+                                const name = !one && groupBy === 'area' ? first.area || 'No room' : first.name;
+                                const parts = uniq(ids.map(id => (groupBy === 'area' ? byId.get(id).name : byId.get(id).area || 'No room')));
+                                const isOpen = opened.includes(ids[0]);
+                                const others = one ? fields.filter(({ key }) => key !== current && (isMissing(first, key) || first.none.includes(key) || mine.current.has(`${first.id}:${key}`))) : [];
+                                return (
+                                    <div key={ids[0]}>
+                                        <div className={rowGrid}>
+                                            <input type="checkbox" aria-label={`Tick ${name}${one ? ` ${first.tag}` : ''}`} checked={ticked.includes(ids[0])} onChange={() => setTicked(ticked.includes(ids[0]) ? ticked.filter(id => id !== ids[0]) : [...ticked, ids[0]])} className="mt-1 rounded border-gray-300 xl:mt-0" />
+                                            <div className="min-w-0">
+                                                <p className="font-bold text-gray-900">{name}</p>
+                                                <p className="break-words text-sm text-gray-600">{one ? `${first.tag}, ${first.area || 'No room'}` : `${count(ids.length, 'asset')}: ${parts.slice(0, 4).join(', ')}${parts.length > 4 ? ' and more' : ''}`}</p>
+                                                {hintFor(ids)}
+                                                <button type="button" aria-expanded={isOpen} onClick={() => setOpened(isOpen ? opened.filter(id => id !== ids[0]) : [...opened, ids[0]])} className={linkButton}>{one ? (isOpen ? 'Hide other details' : 'Fill its other details') : (isOpen ? 'Hide assets' : 'Show each asset')}</button>
+                                            </div>
+                                            {entryFor(`row:${ids[0]}`, ids, current, one ? `${first.name} ${first.tag}` : name)}
+                                        </div>
+                                        {isOpen && one && others.map(({ key, label }) => (
+                                            <div key={key} className={childGrid}><p className="text-sm font-semibold text-gray-800">{label}</p>{entryFor(`${first.id}:${key}`, ids, key, `${first.name} ${first.tag}`)}</div>
+                                        ))}
+                                        {isOpen && one && others.length === 0 && <p className="border-t border-gray-200 bg-gray-50 px-12 py-3 text-sm text-gray-600">No other details are missing.</p>}
+                                        {isOpen && !one && ids.map(id => byId.get(id)).map(row => (
+                                            <div key={row.id} className={childGrid}>
+                                                <div><p className="text-sm font-semibold text-gray-800">{row.name}</p><p className="text-sm text-gray-600">{row.tag}, {row.area || 'No room'}</p></div>
+                                                {entryFor(`one:${row.id}`, [row.id], current, `${row.name} ${row.tag}`)}
+                                            </div>
+                                        ))}
+                                    </div>
+                                );
+                            })}
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-4 py-3">
+                                <p className="text-sm text-gray-600">{(page - 1) * size + 1} to {Math.min(page * size, groups.length)} of {groups.length.toLocaleString()} {groupBy === 'one' ? 'assets' : 'groups'}</p>
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <label className="flex items-center gap-2 text-sm text-gray-600">Rows <select value={size} onChange={event => setSize(Number(event.target.value))} className="rounded-md border-gray-300 text-sm">{[10, 25, 50].map(option => <option key={option}>{option}</option>)}</select></label>
+                                    <PaginationControls currentPage={page} totalPages={pages} onChange={next => { setPage(next); heading.current?.focus(); }} />
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </section>
             </div>
-        </SidebarLayout>
+
+            {(busy > 0 || notice || drafts.length > 0) && (
+                <div className="sticky bottom-4 z-30 mx-auto flex max-w-xl flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-900 px-4 py-3 text-sm text-white shadow-lg">
+                    <p role="status">{drafts.length > 0 ? `${count(drafts.reduce((sum, entry) => sum + entry.ids.length, 0), 'detail')} ready. Nothing changes until approved.` : busy > 0 ? 'Saving…' : notice.text}</p>
+                    {drafts.length > 0 && (
+                        <span className="flex flex-wrap gap-2">
+                            <button type="button" disabled={sending} onClick={() => setDrafts(drafts.slice(0, -1))} className="min-h-[38px] rounded-md border border-gray-500 px-3 font-semibold">Remove last</button>
+                            <button type="button" disabled={sending} onClick={send} className="min-h-[38px] rounded-md bg-white px-3 font-semibold text-gray-900 disabled:opacity-60">{sending ? 'Sending…' : 'Send for approval'}</button>
+                        </span>
+                    )}
+                    {!drafts.length && busy === 0 && notice && (
+                        <span className="flex gap-2">
+                            {notice.undo && <button type="button" onClick={() => submit('undo', notice.undo, 'Undo')} className="min-h-[38px] rounded-md bg-white px-3 font-semibold text-gray-900">Undo</button>}
+                            <button type="button" onClick={() => setNotice(null)} className="min-h-[38px] rounded-md border border-gray-500 px-3 font-semibold">Close</button>
+                        </span>
+                    )}
+                    {(problems.send || problems.undo) && <p role="alert" className="w-full font-semibold text-red-300">{problems.send || problems.undo}</p>}
+                </div>
+            )}
+            {/* Last, so the page spacing does not count them. */}
+            {Object.entries(options).map(([key, list]) => FIELD[key].type === 'text' && <datalist key={key} id={`options-${key}`}>{list.map(option => <option key={option} value={option} />)}</datalist>)}
+        </>
     );
 }

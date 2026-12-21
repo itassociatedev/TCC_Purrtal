@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import ProgressBar from '@/Components/Assets/ProgressBar';
 
 const PART = 2000; // App\Support\AssetPageRows::PART
 
@@ -43,21 +44,23 @@ export default function useAssetRows(page, first, ids) {
         return () => stop.abort();
     }, [first, ids, attempt]);
 
-    return { ...state, loading: !state.complete, total: ids.length, retry: () => setAttempt(number => number + 1) };
+    return { ...state, loading: !state.complete, inParts: first.length < ids.length, total: ids.length, retry: () => setAttempt(number => number + 1) };
 }
 
+/** Stays in place after loading, with the same height, so the list below it does not jump. */
 export function AssetRowsNotice({ rows, className = 'mb-4' }) {
-    if (!rows.loading && !rows.failed) return null;
+    if (!rows.inParts && !rows.failed) return null;
+    const busy = rows.loading && !rows.failed;
     return (
-        <div role="status" className={`rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-semibold text-indigo-900 ${className}`}>
-            {rows.failed ? (
-                <>The asset list could not be fully loaded, so it may be out of date or incomplete. <button type="button" onClick={rows.retry} className="underline">Try again</button></>
-            ) : (
-                <>
-                    Loading assets: {rows.received.toLocaleString()} of {rows.total.toLocaleString()}. Totals and searches are complete when this is done.
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full bg-indigo-600" style={{ width: `${(rows.received / rows.total) * 100}%` }} /></div>
-                </>
-            )}
+        <div className={`relative overflow-hidden rounded-lg border px-4 py-2 text-sm ${rows.failed ? 'border-amber-200 bg-amber-50 text-amber-900' : busy ? 'border-indigo-200 bg-indigo-50 text-indigo-900' : 'border-transparent text-gray-500'} ${className}`}>
+            <p role="status" className="flex min-h-[2.5rem] items-center tabular-nums sm:min-h-0">
+                {rows.failed ? (
+                    <span>The asset list could not be fully loaded, so it may be out of date or incomplete. <button type="button" onClick={rows.retry} className="font-semibold underline">Try again</button></span>
+                ) : busy
+                    ? `Loading ${rows.received.toLocaleString()} of ${rows.total.toLocaleString()} assets. The list is not complete yet.`
+                    : `All ${rows.total.toLocaleString()} assets are loaded.`}
+            </p>
+            {busy && <ProgressBar value={(rows.received / rows.total) * 100} label="Loading assets" className="absolute inset-x-0 bottom-0 h-1" />}
         </div>
     );
 }

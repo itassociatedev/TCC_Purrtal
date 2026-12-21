@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { router } from '@inertiajs/react';
+import ProgressBar from '@/Components/Assets/ProgressBar';
 import { forgetTask, trackedTasks } from '@/Utils/assetTasks';
 
 const titles = { import: 'Importing', approval: 'Approving', export: 'Downloading' };
@@ -49,27 +50,25 @@ export default function TaskProgress() {
 
     return (
         <section aria-label="Imports and downloads" className="pointer-events-auto overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-800 shadow-xl">
-            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center justify-between bg-gray-100 px-4 py-2 text-left font-bold">
+            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center justify-between bg-gray-100 px-4 py-3 text-left font-bold">
                 <span>{busy ? `${busy} in progress` : 'Finished'}</span>
                 <span aria-hidden="true">{open ? '▾' : '▴'}</span>
             </button>
             {open && <ul className="max-h-72 divide-y divide-gray-100 overflow-auto">
                 {shown.map(id => {
                     const task = tasks[id];
-                    const percent = task.total ? Math.round((task.done / task.total) * 100) : null;
+                    const percent = task.total ? Math.min(100, (task.done / task.total) * 100) : null;
                     const stuck = task.state === 'queued' && Date.now() - task.since > 30000;
                     return (
                         <li key={id} className="space-y-1 px-4 py-3">
                             <div className="flex items-start justify-between gap-2">
                                 <p className="min-w-0 truncate font-semibold" title={task.label}>{finished(task) ? '' : `${titles[task.type]}: `}{task.label}</p>
-                                {(finished(task) || stuck) && <button type="button" aria-label={`Dismiss ${task.label}`} onClick={() => forgetTask(id)} className="text-gray-400 hover:text-gray-700">✕</button>}
+                                {(finished(task) || stuck) && <button type="button" aria-label={`Dismiss ${task.label}`} onClick={() => forgetTask(id)} className="-my-3 -mr-4 flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700">✕</button>}
                             </div>
                             {!finished(task) && <>
-                                <div role="progressbar" aria-label={task.label} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent ?? undefined} className="h-2 overflow-hidden rounded bg-gray-200">
-                                    <div className={`h-full bg-indigo-600 ${percent === null ? 'w-full animate-pulse' : ''}`} style={percent === null ? undefined : { width: `${percent}%` }} />
-                                </div>
-                                <p className="text-xs text-gray-500">
-                                    {stuck ? 'Still waiting. The background worker may not be running.' : task.state === 'queued' ? 'Waiting to start…' : percent === null ? (task.type === 'export' ? 'Preparing the file…' : 'Reading the file…') : `${task.done.toLocaleString()} of ${task.total.toLocaleString()} assets (${percent}%)`}
+                                {!stuck && <ProgressBar value={percent} label={task.label} />}
+                                <p className="flex justify-between gap-2 text-xs tabular-nums text-gray-500">
+                                    {stuck ? 'Still waiting. The background worker may not be running.' : task.state === 'queued' ? 'Waiting to start…' : percent === null ? (task.type === 'export' ? 'Preparing the file…' : 'Reading the file…') : <><span>{task.done.toLocaleString()} of {task.total.toLocaleString()} assets</span><span className="font-semibold">{Math.floor(percent)}%</span></>}
                                 </p>
                             </>}
                             {finished(task) && <p role="status" className={`text-xs ${task.state === 'failed' ? 'text-red-600' : 'text-gray-600'}`}>{task.message}</p>}
