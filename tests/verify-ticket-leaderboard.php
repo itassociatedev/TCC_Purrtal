@@ -26,7 +26,7 @@ try {
     $ticket->status = 'in_progress';
     $ticket->sla_policy = config('ticket-sla');
     $ticket->priority = 'critical';
-    $ticket->sla_state = ['elapsed' => 1000000, 'running_since' => now()->utc()->toIso8601String(), 'acknowledged_at' => null, 'resolved_at' => null, 'paused_at' => null, 'reopen_count' => 1];
+    $ticket->sla_state = ['elapsed' => 1000000, 'running_since' => now()->utc()->toIso8601String(), 'acknowledged_at' => null, 'resolved_at' => null, 'reopen_count' => 1];
     $ticket->save();
     $result = $service->summary(true); $rows = collect($result['members'])->keyBy('id');
     $check($rows[$members[0]->id]['resolved'] === $baseline[$members[0]->id]['resolved'], 'Reopened ticket loses completed credit until resolved again');

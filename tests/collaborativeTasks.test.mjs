@@ -11,7 +11,7 @@ const parent = { id: 1, title: 'Prepare product masterlist', template: 'collabor
 const coordinator = { role: 'Employee', employee: parent.assignee };
 const value = { title: 'Export source data', description: 'Lorem ipsum.', assignee: 'John Doe 2', branch: 'Alabang', due: '2026-10-28', dependsOn: [] };
 test('EVP, Corporate Services, OM and TL can create collaborations, while employees cannot', () => {
-    for (const role of config.roles) assert.equal(canCreateCollaborative(role.baseRole), ['EVP', 'Operations Manager', 'Team Leader'].includes(role.baseRole));
+    for (const role of config.roles) assert.equal(canCreateCollaborative(role.baseRole), ['EVP', 'Operations Manager', 'Team Leader', 'Corporate Services', 'Chief Vet'].includes(role.baseRole));
     const directory = assignmentDirectory(config);
     const owner = directory.find(person => person.role === 'EVP');
     const leader = directory.find(person => person.baseRole === 'Team Leader');
@@ -72,14 +72,14 @@ test('monitoring tasks delegate another level and the final task waits for every
 test('EVP owns the final deliverable while TL receives a separately titled monitoring task and multiple children', () => {
     const directory = assignmentDirectory(config);
     const evp = directory.find(person => person.role === 'EVP');
-    const tl = directory.find(person => person.employeeType === 'Supervisor' && person.department === 'Inventory');
+    const tl = directory.find(person => person.baseRole === 'Team Leader' && person.department === 'Vet Tech');
     const draft = { ...parent, title: 'Product Masterlist', description: 'Finalize the product masterlist and make sure everything is correct.', assignee: tl.name };
     const [main, monitor] = createCollaborativeMain(draft, [], config, { role: 'EVP', actor: evp.name }, { assignee: tl.name, title: 'Monitor Inventory Progress', description: 'Monitor Inventory progress and track whether each task is completed.' });
     assert.equal(main.assignee, evp.name);
     assert.equal(monitor.assignee, tl.name);
     assert.equal(monitor.title, 'Monitor Inventory Progress');
     assert.equal(monitor.parentId, main.id);
-    const ctx = { role: 'Employee', employee: tl.name, actor: tl.name, employeeType: 'Supervisor', department: 'Inventory' };
+    const ctx = { role: tl.baseRole, employee: tl.name, actor: tl.name, department: tl.department };
     const inventory = createChildTask(monitor, [main, monitor], config, ctx, { ...value, title: 'Compare old and new product lists', description: 'Compare both product lists and check formatting.' });
     const accountant = directory.find(person => person.department === 'Accounting' && person.baseRole === 'Employee');
     const accounting = createChildTask(monitor, [main, monitor, inventory], config, ctx, { ...value, assignee: accountant.name, title: 'Export products and find prices', description: 'Export the product list and find the product prices.' });
@@ -90,13 +90,13 @@ test('EVP owns the final deliverable while TL receives a separately titled monit
     assert.equal(tasksForPreview(all, ctx).length, 3);
     assert.equal(dependencyBlockers(main, all).length, 3);
 });
-test('requested cleanup removes only the two incorrect roots and their linked descendants', () => {
+test('legacy cleanup preserves all stored tasks and descendants', () => {
     const wrong = { ...parent, title: 'Product masterlist' };
     const another = { ...parent, id: 2, title: 'Prepare the clinic product masterlist' };
     const retained = { ...parent, id: 3, title: 'Other collaboration' };
     const standalone = { ...parent, id: 4, title: 'Product masterlist', template: 'standard' };
     const cleaned = removeIncorrectCollaborations([wrong, another, retained, standalone, { id: 5, parentId: wrong.id, title: 'Wrong child' }]);
-    assert.deepEqual(cleaned.map(task => task.id), [3, 4]);
+    assert.deepEqual(cleaned.map(task => task.id), [1, 2, 3, 4, 5]);
     assert.equal(removeIncorrectCollaborations(cleaned), cleaned);
 });
 test('child deadlines may match but cannot be later than the parent deadline', () => {

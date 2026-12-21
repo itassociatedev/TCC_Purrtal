@@ -56,7 +56,7 @@ final class MyAccountability
 
         $requests = $assetIds === []
             ? collect()
-            : AssetStaffRequest::where('user_id', $userId)->whereIn('asset_id', $assetIds)->latest()->get()->groupBy('asset_id');
+            : AssetStaffRequest::with('ticket')->where('user_id', $userId)->whereIn('asset_id', $assetIds)->latest()->get()->groupBy('asset_id');
 
         $this->assets = $assets->each(function (Asset $asset) use ($userId, $coHolders, $history, $requests) {
             /** @var AssetAssignment $row */
@@ -88,6 +88,7 @@ final class MyAccountability
                     'status' => $request->status,
                     'created_at' => $request->created_at?->toIso8601String(),
                     'resolution_note' => $request->resolution_note,
+                    'ticket' => $request->ticket?->only(['id', 'ticket_code']),
                 ])->values()->all(),
                 'has_open_issue' => $assetRequests->contains(fn ($request) => $request->kind === 'issue' && in_array($request->status, ['open', 'in_progress'], true)),
                 'has_open_return' => $assetRequests->contains(fn ($request) => $request->kind === 'return' && in_array($request->status, ['open', 'in_progress'], true)),

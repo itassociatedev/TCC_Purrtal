@@ -26,7 +26,9 @@ export default function Overview({ auth, announcements, contents }) {
 
     const contentList = contents || [];
 
-    const cardsPerPage = 3;
+    // One row per slide: as many cards as the grid below has columns (md: 2, lg: 3).
+    const fittingCards = () => (window.innerWidth >= 1024 ? 3 : window.innerWidth >= 768 ? 2 : 1);
+    const [cardsPerPage, setCardsPerPage] = useState(fittingCards);
     const chunkedAnnouncements = [];
     for (let i = 0; i < announcementList.length; i += cardsPerPage) {
         chunkedAnnouncements.push(announcementList.slice(i, i + cardsPerPage));
@@ -38,6 +40,18 @@ export default function Overview({ auth, announcements, contents }) {
     const carouselRef = useRef(null);
     const [activeSlide, setActiveSlide] = useState(0);
     const [isAutoplayPaused, setIsAutoplayPaused] = useState(false);
+
+    useEffect(() => {
+        const onResize = () => setCardsPerPage(fittingCards());
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, []);
+
+    // The slides are different after a resize, so start again from the first one.
+    useEffect(() => {
+        setActiveSlide(0);
+        carouselRef.current?.scrollTo({ left: 0, behavior: 'instant' });
+    }, [cardsPerPage]);
 
     const getCarouselMetrics = () => {
         if (!carouselRef.current) return null;
@@ -287,7 +301,7 @@ export default function Overview({ auth, announcements, contents }) {
                                             data-carousel-page="true"
                                             className="w-full shrink-0 snap-start border-0 bg-transparent shadow-none"
                                         >
-                                            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                                            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
                                                 {pageItems.map((item) => {
                                                     const priorityName = item.priority_level?.name || 'Notice';
                                                     const badgeColor = item.priority_level?.color || '#4F46E5';
@@ -298,7 +312,7 @@ export default function Overview({ auth, announcements, contents }) {
                                                         <div
                                                             key={item.id}
                                                             onClick={() => openAnnouncementModal(item)}
-                                                            className="announcement-card relative flex h-[500px] cursor-pointer flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-md transition-all hover:-translate-y-1 hover:shadow-lg"
+                                                            className="announcement-card relative flex h-full cursor-pointer flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-md transition-all hover:-translate-y-1 hover:shadow-lg"
                                                             style={{
                                                                 '--badge-solid-bg': solidBadgeStyle.backgroundColor,
                                                                 '--badge-solid-text': solidBadgeStyle.color,
@@ -425,7 +439,7 @@ export default function Overview({ auth, announcements, contents }) {
                                                 })}
                                                 {pageItems.length < cardsPerPage &&
                                                     Array.from({ length: cardsPerPage - pageItems.length }).map((_, idx) => (
-                                                        <div key={`placeholder-${pageIndex}-${idx}`} className="hidden h-[430px] rounded-lg border border-transparent bg-transparent lg:block" aria-hidden="true" />
+                                                        <div key={`placeholder-${pageIndex}-${idx}`} className="hidden rounded-lg border border-transparent bg-transparent lg:block" aria-hidden="true" />
                                                     ))}
                                             </div>
                                         </div>

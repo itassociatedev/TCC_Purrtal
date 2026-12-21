@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {addRoleSampleTasks} from '../resources/js/Pages/Tasks/sampleRoleTasks.mjs';
+import {addRoleSampleTasks} from './Fixtures/sampleRoleTasks.mjs';
 import {defaultSettings} from '../resources/js/Pages/Tasks/taskSettings.mjs';
 import {assignmentDirectory} from '../resources/js/Pages/Tasks/assignmentDirectory.mjs';
 test('each person across every role receives a distinct department-appropriate practice task',()=>{

@@ -294,7 +294,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                                             ) : (
                                                 <tr key={item.id} className="text-sm text-gray-700">
                                                     <td className="whitespace-nowrap px-4 py-2">
-                                                        <span className="font-bold text-gray-900">{label}</span>
+                                                        <span className="cell-text font-bold text-gray-900">{label}</span>
                                                         {protectedOption(item) && <p className="mt-0.5 text-xs font-semibold text-amber-700">Required by asset workflows</p>}
                                                     </td>
                                                     {activeSection === 'area' && (

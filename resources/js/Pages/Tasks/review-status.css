@@ -52,5 +52,5 @@ html[data-clinic-motion=on] .tm-review-arrow--progress .tm-review-arrow-symbol {
     0%, 100% { transform: translateX(-2px); }
     50% { transform: translateX(3px); }
 }
-html[data-clinic-theme=dark] .tm-review-arrow--idle { --review-bg: #343e4d; --review-text: #d0d8e4; }
-html[data-clinic-theme=dark] .tm-review-arrow--progress { --review-bg: #2d4058; --review-text: #c4dcf7; }
+html[data-clinic-theme=dark] .tm-review-arrow--idle { --review-bg: var(--g-343e4d,#343e4d); --review-text: var(--g-d0d8e4,#d0d8e4); }
+html[data-clinic-theme=dark] .tm-review-arrow--progress { --review-bg: var(--g-2d4058,#2d4058); --review-text: #c4dcf7; }

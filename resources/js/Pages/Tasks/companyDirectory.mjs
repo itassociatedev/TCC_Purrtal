@@ -1,4 +1,4 @@
-import rosterReference from './companyRosterReference.json';
+import rosterReference from './companyRosterReference.json' with {type:'json'};
 const excludedPerson = person => /^(cris araya|sheryl segovia|sherry segovia)$/.test(normalized(person.name));
 const normalized = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const departmentRules = [

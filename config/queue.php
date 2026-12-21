@@ -35,6 +35,17 @@ return [
             'driver' => 'sync',
         ],
 
+        // Asset imports and downloads run for minutes; the normal 90 second retry would run one twice.
+        // Worker: php artisan queue:work assets --timeout=1700 --memory=1024
+        'assets' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => 'assets',
+            'retry_after' => 1800,
+            'after_commit' => false,
+        ],
+
         'database' => [
             'driver' => 'database',
             'connection' => env('DB_QUEUE_CONNECTION'),

@@ -30,7 +30,7 @@ it('renders the empty state and acknowledgment without assigned assets', functio
     $pdf = app(AccountabilityPdfService::class)->render(accountabilityPdfUser(), collect(), collect());
 
     expect($pdf)->toStartWith('%PDF-1.4')
-        ->toContain('Personal Accountability')
+        ->toContain('Individual Accountability')
         ->toContain('Shared Accountability')
         ->toContain('Acknowledgment')
         ->toContain('Employee Signature:')
@@ -59,7 +59,7 @@ it('includes every asset and creates continuation pages for large lists', functi
 
     expect($pdf)->toContain('GH-00001')
         ->toContain('GH-00045')
-        ->toContain('Personal Accountability')
+        ->toContain('Individual Accountability')
         ->toContain('Shared Accountability')
         ->and(substr_count($pdf, '/Type /Page '))->toBeGreaterThanOrEqual(2);
 });
@@ -75,12 +75,20 @@ it('wraps long remarks and escapes PDF delimiters', function () {
     expect($pdf)->toContain('parentheses')
         ->toContain('LONG-END')
         ->toContain('Shared asset')
-        ->toContain('Personal Accountability')
+        ->toContain('Individual Accountability')
         ->toContain('Shared Accountability')
         ->toContain('Employee Signature:')
         ->toContain('IT Dept. Representative:');
 
-    expect(strpos($pdf, 'Personal Accountability'))->toBeLessThan(strpos($pdf, 'GH-00001'));
+    expect(strpos($pdf, 'Individual Accountability'))->toBeLessThan(strpos($pdf, 'GH-00001'));
     expect(strpos($pdf, 'GH-00001'))->toBeLessThan(strpos($pdf, 'Shared Accountability'));
     expect(strpos($pdf, 'Shared Accountability'))->toBeLessThan(strpos($pdf, 'GH-00002'));
+});
+
+it('prints the main branch, not the first branch in the list', function () {
+    $user = accountabilityPdfUser();
+    $user->branch = (object) ['name' => 'Alabang'];
+
+    expect(app(AccountabilityPdfService::class)->render($user, collect(), collect()))
+        ->toContain('(Alabang)')->not->toContain('Greenhills');
 });

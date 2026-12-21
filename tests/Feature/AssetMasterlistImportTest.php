@@ -123,4 +123,23 @@ class AssetMasterlistImportTest extends TestCase
 
         $this->assertSame(['A-1', 'T-1'], [$archived->sticker_code, $archived->t_number]);
     }
+
+    public function test_importing_our_own_export_keeps_a_shared_asset_with_its_whole_team(): void
+    {
+        $leader = User::factory()->create(['name' => 'Leader Cruz', ...AssetTestPositions::team('Cashier', 'Makati', 'Cashier Team Leader')]);
+        $member = User::factory()->create(['name' => 'Member Reyes', ...AssetTestPositions::team('Cashier', 'Makati', 'Cashier')]);
+        $asset = Asset::create(['name' => 'Drawer', 'asset_tag' => 'MKT-00001', 'branch' => 'Makati', 'department' => 'Cashier', 'sticker_code' => 'A-1', 'condition' => 'Good', 'qty' => 1]);
+        app(AssetAccountabilityService::class)->assignTeam($asset, $leader->id, AccountabilityContext::fromRequest(request(), 'create'));
+
+        $path = tempnam(sys_get_temp_dir(), 'out');
+        (new Xlsx(app(\App\Services\AssetMasterlistWorkbook::class)->build(Asset::with(['user', 'supplier', 'accountableUsers', 'photoSubmissions'])->get())))->save($path);
+        Storage::fake('local');
+        $this->actingAs(User::factory()->create(['position_id' => AssetTestPositions::idFor('Admin')]))
+            ->post(route('admin.assets.import-workbook'), ['file' => new UploadedFile($path, 'export.xlsx', null, null, true)])
+            ->assertSessionHasNoErrors();
+
+        $asset = Asset::sole();
+        $this->assertSame(['shared', $leader->id, 'A-1'], [$asset->accountability_type, (int) $asset->user_id, $asset->sticker_code]);
+        $this->assertEqualsCanonicalizing([$leader->id, $member->id], $asset->accountableUsers->pluck('id')->all());
+    }
 }

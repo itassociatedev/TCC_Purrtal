@@ -2,11 +2,15 @@ import { Head } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 import downloadSound from '@/Assets/sound_garage-cat-meow-7-fx-306186.mp3';
 import SidebarLayout from '@/Layouts/SidebarLayout';
+import SortTh, { useSort } from '@/Components/SortTh';
+import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { getAssetLinks } from '@/Config/navigation';
 import PaginationControls from '@/Components/PaginationControls';
 
-export default function AssetStickers({ auth, assets = [] }) {
+export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
+    const assetRows = useAssetRows('stickers', firstAssets, assetIds);
+    const assets = assetRows.rows;
     const assetLinks = getAssetLinks(auth);
     const [search, setSearch] = useState('');
     const [branchFilter, setBranchFilter] = useState('');
@@ -30,14 +34,16 @@ export default function AssetStickers({ auth, assets = [] }) {
         });
     }, [assets, search, branchFilter]);
 
+    const [sortedAssets, sorting] = useSort(filteredAssets, {}, () => setCurrentPage(1));
+
     // Match the Asset List: show ten rows normally, and keep filtered matches together.
     const isFiltering = search.trim().length > 0 || branchFilter !== '';
     const pageSize = isFiltering ? Math.max(10, filteredAssets.length) : 10;
     const totalPages = Math.max(1, Math.ceil(filteredAssets.length / pageSize));
     const paginatedAssets = useMemo(() => {
         const start = (currentPage - 1) * pageSize;
-        return filteredAssets.slice(start, start + pageSize);
-    }, [filteredAssets, currentPage, pageSize]);
+        return sortedAssets.slice(start, start + pageSize);
+    }, [sortedAssets, currentPage, pageSize]);
     const visibleIds = paginatedAssets.map(asset => asset.id);
     const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedAssets.includes(id));
     // The header checkbox covers only the rows on this page; Select All covers every match on all pages.
@@ -86,6 +92,7 @@ export default function AssetStickers({ auth, assets = [] }) {
             <Head title="Print Asset Stickers" />
             <div className="pt-2 pb-6 sm:pb-10">
                 <div className="max-w-[100rem] mx-auto sm:px-6 lg:px-8">
+                    <AssetRowsNotice rows={assetRows} />
                     <div className="bg-white rounded-lg shadow border border-gray-200 w-full flex flex-col mb-6 overflow-hidden">
                         <div className="p-4 border-b border-gray-200 flex flex-col lg:flex-row lg:items-end gap-4">
                             <div className="flex-1">
@@ -100,7 +107,7 @@ export default function AssetStickers({ auth, assets = [] }) {
                                 </select>
                             </div>
                             <div className="flex flex-wrap items-center gap-3">
-                                <button type="button" onClick={toggleAllMatching} disabled={allMatchingIds.length === 0} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">
+                                <button type="button" onClick={toggleAllMatching} disabled={assetRows.loading || allMatchingIds.length === 0} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">
                                     {allMatchingSelected ? 'Deselect All' : 'Select All'}
                                 </button>
                                 <SecondaryButton type="button" onClick={downloadStickers} disabled={selectedAssets.length === 0} className="!border-indigo-600 !bg-indigo-600 !text-white hover:!bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
@@ -116,23 +123,23 @@ export default function AssetStickers({ auth, assets = [] }) {
                                         <th className="px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200">
                                             <input type="checkbox" aria-label="Select the rows on this page" title="Select the rows shown on this page" checked={allVisibleSelected} ref={el => { if (el) el.indeterminate = someVisibleSelected; }} onChange={toggleVisibleAssets} disabled={visibleIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" />
                                         </th>
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</th>
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag / Number</th>
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</th>
-                                        <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</th>
+                                        <SortTh col="name" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</SortTh>
+                                        <SortTh col="asset_tag" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag / Number</SortTh>
+                                        <SortTh col="branch" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</SortTh>
+                                        <SortTh col="department" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</SortTh>
                                     </tr>
                                 </thead>
                                 <tbody className="bg-white divide-y divide-gray-200">
                                     {paginatedAssets.map(asset => (
                                         <tr key={asset.id} className={`hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${selectedAssets.includes(asset.id) ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
                                             <td className="px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={() => toggleAsset(asset.id)} aria-label={`Select ${asset.name || 'asset'}`} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" /></td>
-                                            <td className="px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700">{asset.name || 'Unnamed Asset'}</td>
+                                            <td className="px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700"><div className="cell-text">{asset.name || 'Unnamed Asset'}</div></td>
                                             <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset.asset_tag || 'No Asset Tag'}</td>
                                             <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-600">{asset.branch || 'Unassigned'}</td>
                                             <td className="px-4 py-4 whitespace-nowrap">{asset.department || '-'}</td>
                                         </tr>
                                     ))}
-                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-12 text-center text-sm text-gray-500">No assets match your search or branch.</td></tr>}
+                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-12 text-center text-sm text-gray-500">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets match your search or branch.'}</td></tr>}
                                 </tbody>
                             </table>
                         </div>

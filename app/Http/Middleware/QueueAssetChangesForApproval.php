@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\Admin\AssetMissingDetailsController;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Services\AssetArchiver;
@@ -34,6 +35,8 @@ class QueueAssetChangesForApproval
         'admin.assets.archived.restore' => AssetAccess::RESTORE,
         // IT confirms an asset an employee returned (Staff Requests); releases the holder like unassign.
         'admin.assets.confirm-return' => AssetAccess::ASSIGN,
+        // Entries that change who is accountable also need ASSIGN (see authorizeScope).
+        AssetMissingDetailsController::FILL_ACTION => AssetAccess::EDIT,
     ];
 
     public function handle(Request $request, \Closure $next): Response
@@ -143,6 +146,12 @@ class QueueAssetChangesForApproval
                 if ($request->filled('branch')) {
                     $this->assertBranch($user, $request->input('branch'));
                 }
+                break;
+
+            case AssetMissingDetailsController::FILL_ACTION:
+                $entries = AssetMissingDetailsController::validated($request);
+                abort_if(AssetMissingDetailsController::changesAccountability($entries) && !AssetAccess::allows($user, AssetAccess::ASSIGN), 403, 'You cannot change who is accountable for an asset.');
+                AssetAccess::assertVisibleIds($user, collect($entries)->flatMap(fn ($entry) => $entry['ids']));
                 break;
 
             case 'admin.assets.archived.restore':

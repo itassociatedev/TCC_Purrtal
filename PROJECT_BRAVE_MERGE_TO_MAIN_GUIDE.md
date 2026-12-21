@@ -6,6 +6,8 @@ steps in order and stop at any failed check.
 > **Branches changed on 2026-12-07:** work now comes together on `project-brave-merge` (not `project-brave-nico`),
 > so the path is `project-brave-<name>` -> `project-brave-merge` -> `project-brave` -> `main`. Commit counts below are
 > from 2026-11-25; re-check them before following this plan. See `TEAM_GIT_WORKFLOW.md`.
+> **The "7 migrations" below is also old:** on 2026-12-19 `project-brave-miel` has 59 that `main` lacks. Everyone who merges must run
+> `php artisan migrate` on their own database; see section 0a of `AGENT_CONTEXT_project_brave.md`.
 
 Last updated: 2026-11-25. Branch state checked against local refs (`origin/main` last fetched earlier; run
 `git fetch origin` first, everything below must be re-checked after the fetch).

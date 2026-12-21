@@ -33,6 +33,45 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $shared = null;
+        $load = function () use ($request, &$shared) {
+            return $shared ??= $this->userProps($request);
+        };
+
+        // Closures: read only when a page is sent, not for the 10-second notification check, files or redirects.
+        return [
+            ...parent::share($request),
+            'auth' => fn () => $load()['auth'],
+            'flash' => [
+                // Identify the notification event, not just its wording. Repeated saves
+                // get fresh IDs; partial reloads retaining old props cannot replay it.
+                'id' => function () use ($request) {
+                    if (!$request->session()->has('success') && !$request->session()->has('error')) return null;
+                    $id = $request->session()->get('ui_flash_event_id');
+                    if (!$id) {
+                        $id = (string) \Illuminate\Support\Str::uuid();
+                        $request->session()->now('ui_flash_event_id', $id);
+                    }
+                    return $id;
+                },
+                // Validation responses also need event identity when partial reloads retain errors.
+                'validation_id' => fn() => $request->session()->has('errors')
+                    ? (string) \Illuminate\Support\Str::uuid() : null,
+                'success' => fn() => $request->session()->get('success'),
+                'error' => fn() => $request->session()->get('error'),
+            ],
+            'system' => [
+                'serverDate' => fn() => \Carbon\Carbon::now()->toDateString(),
+                'serverNow' => fn() => \Carbon\Carbon::now()->toIso8601String(),
+                'timezone' => config('app.timezone'),
+            ],
+            'devAccountSwitcher' => fn () => $load()['devAccountSwitcher'],
+        ];
+    }
+
+    /** @return array{auth: array<string, mixed>, devAccountSwitcher: array<string, mixed>} */
+    private function userProps(Request $request): array
+    {
         $user = $request->user();
 
         $hasDepartmentAssets = false;
@@ -73,8 +112,6 @@ class HandleInertiaRequests extends Middleware
             && ($user->email === $devSwitcherEmail || $request->session()->has('dev_switcher_original_user_id'));
 
         return [
-            'taskPreviewEnabled' => app()->environment(['local', 'testing']) && config('task_module.preview_enabled') && strtolower(trim($user?->role?->name ?? '')) === 'admin',
-            ...parent::share($request),
             'auth' => [
                 'user' => $user ? [
                     'id' => $user->id,
@@ -131,29 +168,6 @@ class HandleInertiaRequests extends Middleware
                 'has_assets_schema' => $assetsSchemaReady,
             ],
 
-            'flash' => [
-                // Identify the notification event, not just its wording. Repeated saves
-                // get fresh IDs; partial reloads retaining old props cannot replay it.
-                'id' => function () use ($request) {
-                    if (!$request->session()->has('success') && !$request->session()->has('error')) return null;
-                    $id = $request->session()->get('ui_flash_event_id');
-                    if (!$id) {
-                        $id = (string) \Illuminate\Support\Str::uuid();
-                        $request->session()->now('ui_flash_event_id', $id);
-                    }
-                    return $id;
-                },
-                // Validation responses also need event identity when partial reloads retain errors.
-                'validation_id' => fn() => $request->session()->has('errors')
-                    ? (string) \Illuminate\Support\Str::uuid() : null,
-                'success' => fn() => $request->session()->get('success'),
-                'error' => fn() => $request->session()->get('error'),
-            ],
-            'system' => [
-                'serverDate' => fn() => \Carbon\Carbon::now()->toDateString(),
-                'serverNow' => fn() => \Carbon\Carbon::now()->toIso8601String(),
-                'timezone' => config('app.timezone'),
-            ],
             'devAccountSwitcher' => [
                 'enabled' => $devSwitcherEnabled,
                 'isImpersonating' => $devSwitcherEnabled && $request->session()->has('dev_switcher_original_user_id'),

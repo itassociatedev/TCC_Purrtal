@@ -1,0 +1,523 @@
+{
+  "source": "Antonelli FAQ Feature.xlsx",
+  "answer_note": "Workbook supplies questions only. Answers are implementation drafts editable by the IT Supervisor.",
+  "faqs": [
+    {
+      "category": "Hardware",
+      "question": "What should I do if my computer won’t turn on?",
+      "answer": "Check the power cable, power strip and computer power button. Confirm the monitor has power separately. If there is no response, contact IT. Do not open the computer or power supply.",
+      "affected_asset": "Computer",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I do if my computer won’t turn on?",
+      "published": true,
+      "source_cell": "B3"
+    },
+    {
+      "category": "Hardware",
+      "question": "What should I check if my monitor says “No Signal”?",
+      "answer": "Check the monitor input matches the connected cable. Reconnect the external display cable at both ends and confirm the computer is on. If the message remains, report the monitor and computer location.",
+      "affected_asset": "Monitor",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I check if my monitor says “No Signal”?",
+      "published": true,
+      "source_cell": "B4"
+    },
+    {
+      "category": "Hardware",
+      "question": "Why is the printer jamming or printing blank pages?",
+      "answer": "Cancel duplicate print jobs. Follow the printer display instructions for user-accessible paper jams; do not force paper or touch hot parts. For blank pages, check the displayed ink or toner warning. Report persistent faults to IT.",
+      "affected_asset": "Printer",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why is the printer jamming or printing blank pages?",
+      "published": true,
+      "source_cell": "B5"
+    },
+    {
+      "category": "Hardware",
+      "question": "Why is my laptop plugged in but not charging?",
+      "answer": "Check the charger connections and outlet. Do not use damaged cables or a swollen battery. Stop using affected equipment and contact IT if damage, unusual heat or swelling is present.",
+      "affected_asset": "Laptop charger",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why is my laptop plugged in but not charging?",
+      "published": true,
+      "source_cell": "B6"
+    },
+    {
+      "category": "Hardware",
+      "question": "Why isn’t my keyboard or mouse responding?",
+      "answer": "Reconnect the cable or USB receiver. Check wireless batteries and the power switch. Try another available USB port. Report any continued failure.",
+      "affected_asset": "Keyboard or mouse",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why isn’t my keyboard or mouse responding?",
+      "published": true,
+      "source_cell": "B7"
+    },
+    {
+      "category": "Hardware",
+      "question": "Why is my USB not recognized when I plug it in to a computer",
+      "answer": "Reconnect the approved USB device and try another available port. Do not format the drive if it contains needed files. Do not connect unknown USB devices. Report the error to IT.",
+      "affected_asset": "USB drive",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why is my USB not recognized when I plug it in to a computer",
+      "published": true,
+      "source_cell": "B8"
+    },
+    {
+      "category": "Hardware",
+      "question": "Why isn’t the computer detecting my headset or microphone?",
+      "answer": "Check the cable or receiver, mute switch and selected audio input/output in the app and device settings. Confirm microphone permission is enabled for the work app. Report the device name and affected app if it still fails.",
+      "affected_asset": "Headset or microphone",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why isn’t the computer detecting my headset or microphone?",
+      "published": true,
+      "source_cell": "B9"
+    },
+    {
+      "category": "Hardware",
+      "question": "What should I do if a lab machine won’t start or displays an error code?",
+      "answer": "Record the exact equipment name and error code. Follow its approved operating procedure and notify the responsible clinical staff and IT. Do not open, reset or repair laboratory equipment without authorization.",
+      "affected_asset": "Laboratory equipment",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I do if a lab machine won’t start or displays an error code?",
+      "published": true,
+      "source_cell": "B10"
+    },
+    {
+      "category": "Hardware",
+      "question": "Why does my computer keep shutting down or restarting on its own?",
+      "answer": "Save your work if possible and note any error or overheating. Ensure external vents are clear. Stop using the device if there is smoke or a burning smell and follow clinic safety procedures. Report repeated restarts to IT.",
+      "affected_asset": "Computer",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why does my computer keep shutting down or restarting on its own?",
+      "published": true,
+      "source_cell": "B11"
+    },
+    {
+      "category": "Hardware",
+      "question": "What should I check if my computer is slow even with only a few apps open?",
+      "answer": "Save your work and close unneeded apps. Check whether the problem affects one app or the whole computer. Restart only when safe and outside active clinical work. Do not install cleaning tools; report persistent slowness to IT.",
+      "affected_asset": "Computer",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I check if my computer is slow even with only a few apps open?",
+      "published": true,
+      "source_cell": "B12"
+    },
+    {
+      "category": "Software",
+      "question": "What should I do if an app won’t open?",
+      "answer": "Record the app name and error. Close and reopen it if safe, or restart the device when operationally safe. Do not repeatedly submit clinical records or reinstall the app without IT guidance.",
+      "affected_asset": "Work application",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I do if an app won’t open?",
+      "published": true,
+      "source_cell": "C3"
+    },
+    {
+      "category": "Software",
+      "question": "Why does TCC Purrtal show a blank page?",
+      "answer": "Check whether other work sites load. Refresh once, then try an approved browser or private window. Save any unsent work first. Report the page URL, time and screenshot if the page stays blank.",
+      "affected_asset": "TCC Purrtal",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why does TCC Purrtal show a blank page?",
+      "published": true,
+      "source_cell": "C4"
+    },
+    {
+      "category": "Software",
+      "question": "Why does the app freeze when I save a record?",
+      "answer": "Wait briefly and check whether the record was saved before trying again to avoid duplicates. Capture the error and time. Do not repeatedly press Save. Contact IT with the application and affected workflow.",
+      "affected_asset": "Work application",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why does the app freeze when I save a record?",
+      "published": true,
+      "source_cell": "C5"
+    },
+    {
+      "category": "Software",
+      "question": "Why can’t I attach a file to a task or ticket?",
+      "answer": "Ticket creation accepts HTTP/HTTPS supporting-file links rather than direct image uploads. Put files in an approved location and paste links that IT can access. For task attachments, note any size or format validation shown by the task form. Report the error if the supported input fails.",
+      "affected_asset": "Task or ticket supporting files",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why can’t I attach a file to a task or ticket?",
+      "published": true,
+      "source_cell": "C6"
+    },
+    {
+      "category": "Software",
+      "question": "Why can’t I open a report I downloaded from the portal?",
+      "answer": "Confirm the download finished and check its extension. Open it in the approved matching application. Do not rename the extension or enable macros to bypass warnings. Report the file type and error.",
+      "affected_asset": "Downloaded report",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why can’t I open a report I downloaded from the portal?",
+      "published": true,
+      "source_cell": "C7"
+    },
+    {
+      "category": "Software",
+      "question": "How do I update a work app that says a newer version is required?",
+      "answer": "Record the app and version message, then request IT assistance. Use only the approved update procedure; do not download installers from unknown sites or use another employee administrator account.",
+      "affected_asset": "Work application",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I update a work app that says a newer version is required?",
+      "published": true,
+      "source_cell": "C8"
+    },
+    {
+      "category": "Software",
+      "question": "Why am I not receiving notifications from TCC Purrtal?",
+      "answer": "Check the correct notification section: ticket notices appear in IT notifications. Refresh the page and confirm the related task or ticket is yours or assigned to you. Browser or device notification settings may also affect alerts. Report a missing expected notice with the record ID and time.",
+      "affected_asset": "TCC Purrtal notifications",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why am I not receiving notifications from TCC Purrtal?",
+      "published": true,
+      "source_cell": "C9"
+    },
+    {
+      "category": "Software",
+      "question": "Why didn’t a completed lab result appear in the system?",
+      "answer": "Check the correct patient, test and date and whether the instrument shows completion. Notify the responsible clinical staff and IT with the instrument, test reference and time using approved channels. Do not rerun tests or change clinical data solely to fix display issues.",
+      "affected_asset": "Laboratory result integration",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why didn’t a completed lab result appear in the system?",
+      "published": true,
+      "source_cell": "C10"
+    },
+    {
+      "category": "Software",
+      "question": "How do I request installation of an approved work app?",
+      "answer": "Create a request with the app name, official vendor link, device and business purpose. Include any license or authorization information available. Wait for IT approval and installation guidance.",
+      "affected_asset": "Work application installation",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I request installation of an approved work app?",
+      "published": true,
+      "source_cell": "C11"
+    },
+    {
+      "category": "Software",
+      "question": "Why does the portal keep showing an error even after I fill in all required fields?",
+      "answer": "Read the validation message near each field and check selected options and required values. Save a copy of your description before refreshing. If the error persists, send IT the page URL, exact message and steps; exclude passwords and sensitive information.",
+      "affected_asset": "TCC Purrtal",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why does the portal keep showing an error even after I fill in all required fields?",
+      "published": true,
+      "source_cell": "C12"
+    },
+    {
+      "category": "Network",
+      "question": "What should I do if the branch Wi-Fi isn’t showing up?",
+      "answer": "Confirm Wi-Fi is enabled and airplane mode is off. Check the approved network name and whether nearby colleagues can see it. Do not reset shared access points; report the branch and affected area.",
+      "affected_asset": "Branch Wi-Fi",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I do if the branch Wi-Fi isn’t showing up?",
+      "published": true,
+      "source_cell": "D3"
+    },
+    {
+      "category": "Network",
+      "question": "Why does my device say “Connected” but have no internet?",
+      "answer": "Check whether several approved websites fail and whether colleagues are affected. Confirm the approved clinic network is selected. Do not change DNS, proxy or router settings; report the time and scope to IT.",
+      "affected_asset": "Internet connection",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why does my device say “Connected” but have no internet?",
+      "published": true,
+      "source_cell": "D4"
+    },
+    {
+      "category": "Network",
+      "question": "Why does my Wi-Fi keep disconnecting?",
+      "answer": "Note where and when disconnections happen and whether other staff are affected. Reconnect to the approved network if safe. Do not reset shared equipment; report the device and area to IT.",
+      "affected_asset": "Branch Wi-Fi",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why does my Wi-Fi keep disconnecting?",
+      "published": true,
+      "source_cell": "D5"
+    },
+    {
+      "category": "Network",
+      "question": "What should I check if the internet is slow on several devices?",
+      "answer": "Check whether the issue affects multiple sites and devices. Note the branch, start time and affected services. Report a widespread issue promptly through the available IT contact channel and create a ticket when possible.",
+      "affected_asset": "Branch internet",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I check if the internet is slow on several devices?",
+      "published": true,
+      "source_cell": "D6"
+    },
+    {
+      "category": "Network",
+      "question": "Why can’t I reach the shared printer from my computer?",
+      "answer": "Check the printer is powered on and your computer is on the clinic network. Note any printer display error and whether colleagues can print. Do not reset printer network settings; report the printer location to IT.",
+      "affected_asset": "Shared printer connection",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why can’t I reach the shared printer from my computer?",
+      "published": true,
+      "source_cell": "D7"
+    },
+    {
+      "category": "Network",
+      "question": "Why won’t the lab machine connect to the branch Wi-Fi?",
+      "answer": "Record the equipment, displayed network error and time. Follow the approved equipment procedure and contact IT and responsible clinical staff. Do not change network settings or connect clinical equipment to an unapproved network.",
+      "affected_asset": "Laboratory equipment network",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why won’t the lab machine connect to the branch Wi-Fi?",
+      "published": true,
+      "source_cell": "D8"
+    },
+    {
+      "category": "Network",
+      "question": "Why is there no connection when I plug in the network cable?",
+      "answer": "Check the external cable is firmly connected to the device and approved wall port. Note any connection lights. Do not move shared network cables or alter switch ports without IT guidance.",
+      "affected_asset": "Network cable",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why is there no connection when I plug in the network cable?",
+      "published": true,
+      "source_cell": "D9"
+    },
+    {
+      "category": "Network",
+      "question": "Why does a work website open on mobile data but not on branch Wi-Fi?",
+      "answer": "Record the website address and exact error, and check whether colleagues have the same issue. Report the difference to IT. Do not bypass security filtering or transfer confidential work data using personal connections.",
+      "affected_asset": "Work website connectivity",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why does a work website open on mobile data but not on branch Wi-Fi?",
+      "published": true,
+      "source_cell": "D10"
+    },
+    {
+      "category": "Network",
+      "question": "Why can’t I open a shared folder when I’m away from the office?",
+      "answer": "Shared folders may require approved remote access. Confirm with IT whether your account and device are authorized. Do not expose folders to the internet or use unapproved remote-access tools.",
+      "affected_asset": "Shared folder remote access",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why can’t I open a shared folder when I’m away from the office?",
+      "published": true,
+      "source_cell": "D11"
+    },
+    {
+      "category": "Network",
+      "question": "How do I connect an approved work device to the branch Wi-Fi?",
+      "answer": "Ask IT for the approved device connection procedure and correct network. Provide device ownership, purpose and branch. Do not share network credentials or connect unauthorized devices.",
+      "affected_asset": "Branch Wi-Fi onboarding",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I connect an approved work device to the branch Wi-Fi?",
+      "published": true,
+      "source_cell": "D12"
+    },
+    {
+      "category": "Account & Access",
+      "question": "How do I reset a forgotten password?",
+      "answer": "Use the approved password-reset option on the relevant service if available. If it fails, contact IT with your work email and service name. Never share passwords, reset links or verification codes.",
+      "affected_asset": "Account password",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I reset a forgotten password?",
+      "published": true,
+      "source_cell": "E3"
+    },
+    {
+      "category": "Account & Access",
+      "question": "How do I unlock my account after too many login attempts?",
+      "answer": "Stop repeated login attempts. Record the service and lockout message, then use its approved recovery procedure or contact IT. Do not attempt another employee account.",
+      "affected_asset": "Account lockout",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I unlock my account after too many login attempts?",
+      "published": true,
+      "source_cell": "E4"
+    },
+    {
+      "category": "Account & Access",
+      "question": "What should I do if my password reset email hasn’t arrived?",
+      "answer": "Confirm the email address is correct and check spam or junk folders. Avoid repeated reset requests. Contact IT if the message still does not arrive; never forward reset links to others.",
+      "affected_asset": "Password reset email",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I do if my password reset email hasn’t arrived?",
+      "published": true,
+      "source_cell": "E5"
+    },
+    {
+      "category": "Account & Access",
+      "question": "What should I do if I can’t receive my sign-in verification code?",
+      "answer": "Check the verification destination shown by the service and spam folders if it uses email. Avoid repeated requests and never share a code. Contact IT through an established channel if access is blocked.",
+      "affected_asset": "Sign-in verification",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I do if I can’t receive my sign-in verification code?",
+      "published": true,
+      "source_cell": "E6"
+    },
+    {
+      "category": "Account & Access",
+      "question": "How do I request access to a module I need for work?",
+      "answer": "Create an access request with the module, business purpose and work responsibilities. Include the relevant supervisor authorization where required. IT will check the applicable access process; requesting access does not grant it automatically.",
+      "affected_asset": "Module access",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I request access to a module I need for work?",
+      "published": true,
+      "source_cell": "E7"
+    },
+    {
+      "category": "Account & Access",
+      "question": "Why can I view a record but can’t edit or approve it?",
+      "answer": "Viewing, editing and approval can have different permissions based on your position and assignment. Record the module and action needed and ask IT to verify access. Do not use another person account to complete the action.",
+      "affected_asset": "Record permissions",
+      "ticket_description": "Concern remains after reviewing the FAQ: Why can I view a record but can’t edit or approve it?",
+      "published": true,
+      "source_cell": "E8"
+    },
+    {
+      "category": "Account & Access",
+      "question": "How do I request access to Kreloses, HubSpot, or another work platform?",
+      "answer": "Request access with the platform name, work email, required functions and business purpose. Follow the applicable supervisor approval and licensing process. Do not create unapproved shared accounts.",
+      "affected_asset": "Work platform account",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I request access to Kreloses, HubSpot, or another work platform?",
+      "published": true,
+      "source_cell": "E9"
+    },
+    {
+      "category": "Account & Access",
+      "question": "Who should request an account for a new employee?",
+      "answer": "The responsible supervisor or authorized onboarding contact should coordinate with IT using the existing onboarding process. Provide the employee work details, start date and required systems. Do not send initial passwords in a ticket.",
+      "affected_asset": "New employee access",
+      "ticket_description": "Concern remains after reviewing the FAQ: Who should request an account for a new employee?",
+      "published": true,
+      "source_cell": "E10"
+    },
+    {
+      "category": "Account & Access",
+      "question": "How do I get my permissions updated after changing roles or branches?",
+      "answer": "Ask the responsible supervisor or authorized personnel to confirm the changed position or branch. Request an IT access review with the effective date and systems affected. Access is subject to the applicable authorization process.",
+      "affected_asset": "Role or branch access change",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I get my permissions updated after changing roles or branches?",
+      "published": true,
+      "source_cell": "E11"
+    },
+    {
+      "category": "Account & Access",
+      "question": "How do I request removal of system access for someone who has left the company?",
+      "answer": "Notify IT through the authorized offboarding process with the employee identity, effective date and affected services. Urgent access concerns should be reported immediately through an established channel. Never delete accounts or files yourself without authorization.",
+      "affected_asset": "Offboarding access",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I request removal of system access for someone who has left the company?",
+      "published": true,
+      "source_cell": "E12"
+    },
+    {
+      "category": "Other",
+      "question": "How do I submit an IT support ticket?",
+      "answer": "Open IT Ticketing Module and choose Create Ticket. Confirm your employee details, select Branch Affected, category and priority, then describe the affected service and operational impact. Submit the form and keep the ticket ID.",
+      "affected_asset": "IT ticketing",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I submit an IT support ticket?",
+      "published": true,
+      "source_cell": "F3"
+    },
+    {
+      "category": "Other",
+      "question": "What details should I include in my ticket?",
+      "answer": "Include a clear subject, affected equipment or service, branch, issue details and operational impact. Add accessible screenshot or supporting-file links if useful. Never include passwords or unnecessary patient information.",
+      "affected_asset": "IT ticketing",
+      "ticket_description": "Concern remains after reviewing the FAQ: What details should I include in my ticket?",
+      "published": true,
+      "source_cell": "F4"
+    },
+    {
+      "category": "Other",
+      "question": "How do I check the status of my ticket?",
+      "answer": "Open All My Tickets and use the search or filters to find your ticket. Select View to see its details, current status and history.",
+      "affected_asset": "IT ticketing",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I check the status of my ticket?",
+      "published": true,
+      "source_cell": "F5"
+    },
+    {
+      "category": "Other",
+      "question": "How do I add a screenshot or more details to an existing ticket?",
+      "answer": "Open the ticket and use its reply option to provide more details or an approved screenshot link. If you cannot find an available reply action, contact IT and quote the ticket ID. Do not create duplicate tickets only to add evidence.",
+      "affected_asset": "IT ticketing follow-up",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I add a screenshot or more details to an existing ticket?",
+      "published": true,
+      "source_cell": "F6"
+    },
+    {
+      "category": "Other",
+      "question": "How do I report an outage that affects the entire branch?",
+      "answer": "Contact IT promptly through the established email or messaging channel when a branch-wide outage prevents ticket creation. Include the branch, affected services and start time. IT can create a ticket on your behalf; follow operational contingency procedures.",
+      "affected_asset": "Branch outage",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I report an outage that affects the entire branch?",
+      "published": true,
+      "source_cell": "F7"
+    },
+    {
+      "category": "Other",
+      "question": "What should I do if an issue returns after my ticket is closed?",
+      "answer": "Find the original ticket and contact IT with its ID, the returning symptoms and the time. IT staff can reopen a closed ticket when appropriate. Create a new ticket if IT requests one or the issue is different.",
+      "affected_asset": "Recurring issue",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I do if an issue returns after my ticket is closed?",
+      "published": true,
+      "source_cell": "F8"
+    },
+    {
+      "category": "Other",
+      "question": "How do I request a replacement or temporary loaner device?",
+      "answer": "Create a request naming the equipment, location, fault, work impact and when it is needed. Mention whether a temporary device would help. Availability and approval must be confirmed by the responsible staff.",
+      "affected_asset": "Replacement or loaner equipment",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I request a replacement or temporary loaner device?",
+      "published": true,
+      "source_cell": "F9"
+    },
+    {
+      "category": "Other",
+      "question": "How do I report a suspicious email or link?",
+      "answer": "Do not click, open attachments, reply or enter credentials. Report it promptly through an established IT channel. If you already clicked or entered credentials, tell IT immediately and follow its instructions. Provide the sender and time without forwarding dangerous content broadly.",
+      "affected_asset": "Suspicious email or link",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I report a suspicious email or link?",
+      "published": true,
+      "source_cell": "F10"
+    },
+    {
+      "category": "Other",
+      "question": "What should I do if a company device is lost or stolen?",
+      "answer": "Notify IT and the responsible supervisor immediately through an established channel. Provide the device identity, last known location and time, and whether it may contain work data. Do not wait for a routine ticket response or attempt recovery yourself.",
+      "affected_asset": "Lost or stolen company device",
+      "ticket_description": "Concern remains after reviewing the FAQ: What should I do if a company device is lost or stolen?",
+      "published": true,
+      "source_cell": "F11"
+    },
+    {
+      "category": "Other",
+      "question": "How do I schedule IT help for an equipment move or setup?",
+      "answer": "Create a request with the current and new locations, equipment, preferred schedule and operational constraints. Wait for IT confirmation before moving shared or clinical equipment or disconnecting network cables.",
+      "affected_asset": "Equipment move or setup",
+      "ticket_description": "Concern remains after reviewing the FAQ: How do I schedule IT help for an equipment move or setup?",
+      "published": true,
+      "source_cell": "F12"
+    }
+  ],
+  "superseded_starters": [
+    {
+      "category": "Hardware",
+      "question": "Why will my computer not turn on?",
+      "answer": "Check the power cable and power strip. Check the computer power button separately from the monitor. If there is still no power, contact IT. Do not open the computer or power supply."
+    },
+    {
+      "category": "Hardware",
+      "question": "Why is my monitor blank?",
+      "answer": "Check the monitor power light, selected input and display cable connections. If it stays blank, report the equipment location to IT."
+    },
+    {
+      "category": "Hardware",
+      "question": "Why is my keyboard or mouse not responding?",
+      "answer": "Reconnect the cable or USB receiver. Check wireless batteries and the power switch. Try another available USB port. Report persistent issues to IT."
+    },
+    {
+      "category": "Hardware",
+      "question": "Why is my laptop not charging?",
+      "answer": "Check charger connections and the power outlet. Stop using damaged cables. If the battery is swollen, stop using the laptop and contact IT."
+    },
+    {
+      "category": "Hardware",
+      "question": "What should I do if my computer gets very hot?",
+      "answer": "Keep external vents clear and use a hard surface. Save your work. Shut down and contact IT if overheating continues. For smoke or a burning smell, stop using the equipment and follow clinic safety procedures."
+    },
+    {
+      "category": "Hardware",
+      "question": "How do I handle a printer paper jam?",
+      "answer": "Cancel the print job and follow the printer display instructions. Only open user-accessible covers. Do not force paper or touch hot internal parts. Contact IT if the jam remains."
+    },
+    {
+      "category": "Software",
+      "question": "What should I do if an application freezes?",
+      "answer": "Save other work if possible. Reopen the application if safe; unsaved changes may be lost. Record any error message. Avoid restarting during an active clinical procedure and contact IT."
+    },
+    {
+      "category": "Software",
+      "question": "Why can I not open a document?",
+      "answer": "Check the file extension, folder access and correct application. Do not enable macros or bypass security warnings. Report the error and an approved file link to IT."
+    },
+    {
+      "category": "Network",
+      "question": "What should I do if Wi-Fi is not working?",
+      "answer": "Check Wi-Fi is enabled and airplane mode is off. Select the approved clinic network. Check whether nearby staff are affected. Do not reset shared network equipment; report the affected area to IT."
+    },
+    {
+      "category": "Network",
+      "question": "Why can I not access a shared folder?",
+      "answer": "Check the clinic network connection and folder path. Report the path and error to IT. Never use another employee account or password."
+    },
+    {
+      "category": "Account & Access",
+      "question": "What should I do if I forgot my password?",
+      "answer": "Use the approved password-reset option where available. If it fails, contact IT with your account email and service name. Never include passwords or verification codes in a ticket."
+    },
+    {
+      "category": "Account & Access",
+      "question": "Why does my account say access denied?",
+      "answer": "Confirm you are using your own account and the correct service. Report the page and error to IT. Permission changes follow the normal authorization process."
+    },
+    {
+      "category": "Other",
+      "question": "How do I request help for another IT concern?",
+      "answer": "Create a ticket with the affected equipment or service, location and operational impact. Include an accessible screenshot link if useful. Do not share passwords or sensitive clinical information."
+    }
+  ]
+}

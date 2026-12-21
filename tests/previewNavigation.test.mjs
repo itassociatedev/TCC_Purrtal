@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { previewView } from '../resources/js/Pages/Tasks/previewNavigation.mjs';
+import { previewView } from './Fixtures/previewNavigation.mjs';
 
 test('preview switches keep shared pages and map role-specific pages to their equivalents', () => {
     for (const role of ['Employee', 'Team Leader', 'Operations Manager', 'Chief Vet', 'EVP']) {

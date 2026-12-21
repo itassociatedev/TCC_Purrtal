@@ -264,6 +264,22 @@ class AssetStaffRequestTest extends TestCase
         $this->assertNotNull($asset->fresh()->user_id);
     }
 
+    public function test_an_old_return_request_does_not_release_a_newer_assignment(): void
+    {
+        $ana = User::factory()->create();
+        $asset = $this->personal($ana);
+        $request = $this->returnRequest($ana, $asset);
+        $service = app(AssetAccountabilityService::class);
+        $ctx = new AccountabilityContext(null, 'test');
+        $service->assign($asset, 'individual', [User::factory()->create()->id], null, $ctx);
+        $service->assign($asset->fresh(), 'individual', [$ana->id], $ana->id, $ctx);
+
+        $this->actingAs($this->itUser('IT Supervisor'))->post(route('admin.assets.confirm-return', $request), ['condition_on_return' => 'Good'])
+            ->assertSessionHasErrors('request');
+        $this->assertSame($ana->id, $asset->fresh()->user_id);
+        $this->assertSame('open', $request->fresh()->status);
+    }
+
     public function test_asset_approvals_page_shows_the_staff_requests_tab_and_open_count(): void
     {
         $employee = User::factory()->create();

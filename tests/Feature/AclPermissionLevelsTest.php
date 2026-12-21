@@ -4,11 +4,6 @@ use App\Models\AdminACL;
 use App\Models\Role;
 use App\Models\User;
 
-beforeEach(function () {
-    // Ensure the database is fresh for each run.
-    $this->artisan('migrate:fresh');
-});
-
 test('full permission grants access, edit, and delete rights for a module', function () {
     $role = Role::create(['name' => 'Full Role']);
     $user = User::factory()->create(['role_id' => $role->id]);
@@ -107,15 +102,16 @@ test('role without any ACL entries is treated as no access for normal roles', fu
     expect($user->canAccessModule('documents'))->toBeFalse();
 });
 
-test('admin protected route returns 401 for guests and 403 for users without access', function () {
-    $this->get('/admin/access-control')
-        ->assertStatus(401);
+test('admin protected route sends guests to login and users without access to the dashboard', function () {
+    $this->get('/admin/access-control')->assertRedirect(route('login'));
+    $this->getJson('/admin/access-control')->assertStatus(401);
 
     $role = Role::create(['name' => 'No Access User']);
     $user = User::factory()->create(['role_id' => $role->id]);
 
-    $response = $this->actingAs($user)->get('/admin/access-control');
-    $response->assertStatus(403);
+    $this->actingAs($user)->get('/admin/access-control')
+        ->assertRedirect(route('dashboard'))
+        ->assertSessionHas('error', config('admin-acl.unauthorized_message'));
 });
 
 test('users with access_control permission can still reach the admin module landing page', function () {

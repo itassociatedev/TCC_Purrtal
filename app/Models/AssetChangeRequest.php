@@ -12,6 +12,7 @@ class AssetChangeRequest extends Model
         'target_id',
         'summary',
         'payload',
+        'comparison',
         'files',
         'status',
         'reviewed_by',
@@ -23,6 +24,7 @@ class AssetChangeRequest extends Model
 
     protected $casts = [
         'payload' => 'array',
+        'comparison' => 'array',
         'files' => 'array',
         'reviewed_at' => 'datetime',
     ];

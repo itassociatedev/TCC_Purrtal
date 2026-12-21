@@ -26,6 +26,13 @@ class UsersImport implements ToModel, WithHeadingRow, \Maatwebsite\Excel\Concern
         $department = Department::where('name', trim($row['department']))->first();
         $position = Position::where('name', trim($row['position']))->first();
 
+        // Positions decide asset access, so an import cannot change the importer's own. Compared by name
+        // because departments can share a position name. Throwing undoes the whole import.
+        $actor = auth()->user();
+        if ($actor && strcasecmp($actor->email, trim($row['email'])) === 0 && $actor->position?->name !== $position?->name) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['position' => 'Nothing was imported: the file changes your own position. Ask another administrator.']);
+        }
+
         // 2. Create the User (Defaulting password to 'password123' so they can log in initially)
         $user = User::updateOrCreate(
             ['email' => trim($row['email'])], // Update if email exists, otherwise create

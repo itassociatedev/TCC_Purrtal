@@ -1,15 +1,30 @@
 # TCC Purrtal
 
+## Latest verification
+
+See [16 December module audit and fixes](MODULE_AUDIT_2026-12-16.md) for corrected reviewer access, migration compatibility, updated regression fixtures, the complete file list and final results: 227 JavaScript tests, 92 backend tests and the production build passed. Changes remain local.
+
+## Task Module documentation
+
+Current Task rubric: maximum 10 raw points (Time 2 + Priority 7 + Returns 1), with all earned points credited to the final completer. Low can earn up to 3. See the scoring reference for the confirmed rules and versioned recalculation.
+
+- [Leaderboard scoring](../docs/task-module-scoring.md): approved rubric, settings, evidence, handovers, audit trail, permissions and validation.
+- [Task workflow](../docs/task-module-flowcharts.md): task lifecycle and review permissions.
+
 ## Ticketing system documentation
+
+- [FAQ editing and approvals](FAQ_APPROVALS.md): IT staff edit requests, supervisor approval/publishing/deletion, optional troubleshooting checklists, schema, concurrency and tests.
+
+24 November update: per-priority leaderboard points and descriptions; awards freeze the priority/score at resolution, with audited historical backfill and separate resolution counts. See the ticketing guide and code map.
 
 Current implementation reference, audited 19 November 2026:
 
 - [Ticketing guide](TICKETING.md): screens, permissions, lifecycle, fields, filters, XLSX, schema and operations.
-- [SLA reference](SLA_IMPLEMENTATION.md): targets, timing, hour-based priority settings, milestone preservation, legacy pause resumption, alerts and compliance.
+- [SLA reference](SLA_IMPLEMENTATION.md): targets, timing, hour-based priority settings, milestone preservation, supported lifecycle transitions, alerts and compliance.
 - [Frontend/backend code map](TICKETING_CODE_MAP.md): source files, entry points, migrations and tests.
 - [Change history](TICKETING_CHANGELOG.md): implemented changes and superseded behavior.
 
-Latest documented behavior: supervisor-managed priorities use support hours; additional priorities populate ticket controls automatically, use default styling, and can be removed by supervisors: unused priorities are deleted, used ones archived and restorable. Historical references and at least one active priority are preserved. SLA pausing is unavailable to every role.
+Latest documented behavior: supervisor-managed priorities use support hours; additional priorities populate ticket controls automatically, use default styling, and can be removed by supervisors: unused priorities are deleted, used ones archived and restorable. Historical references and at least one active priority are preserved. SLA pause/resume is unavailable to every role; legacy resumption, paused display fields and pause-reason configuration were removed on 16 December 2026.
 
 Ticket access now follows positions: IT Team Leader gets the supervisor workflow, other IT positions get the member workflow, and other/missing positions get the employee workflow. The Executive Vice President position retains leaderboard viewing regardless of portal role. The obsolete IT-specific database roles were removed and test accounts use employee plus their IT position.
 

@@ -36,7 +36,7 @@ const blankAsset = branch => ({
     model_no: '', serial_no: '', color: '', remarks: '', image: null, units: [],
 });
 
-export default function AssetRegisterForm({ assets = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [] }) {
+export default function AssetRegisterForm({ assets = [], departments = [], branches = [], assetOptions = {}, users = [] }) {
     const safeUsers = getArray(users);
     let safeBranches = getArray(branches);
     if (safeBranches.length === 0) safeBranches = ['Makati', 'Greenhills', 'Alabang'];
@@ -236,12 +236,10 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                         </div>
                         <AssetsAddAccountabilityFields
                             users={safeUsers}
-                            leaderUserIds={leaderUserIds}
                             branch={data.branch}
                             department={data.department}
                             accountabilityType={data.accountability_type}
                             userId={data.user_id}
-                            userIds={data.user_ids}
                             teamLeaderId={data.team_leader_id}
                             errors={errors}
                             onChange={changes => setData(current => ({ ...current, ...changes }))}

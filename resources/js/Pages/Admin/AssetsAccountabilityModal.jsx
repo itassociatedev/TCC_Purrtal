@@ -4,43 +4,23 @@ import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import SharedTeamField from '@/Components/Assets/SharedTeamField';
 
 const valueOf = value => (value && typeof value === 'object' ? value.name : value) || '';
-const normalize = value => String(value ?? '').trim().toLowerCase();
-const leaderPriority = user => {
-    const position = normalize(valueOf(user?.position));
-    if (/team leader|\btl\b/.test(position)) return 0;
-    if (/supervisor/.test(position)) return 1;
-    if (/manager|\bhead\b/.test(position)) return 2;
-    return 3;
-};
-const preferredLeader = users => [...users].sort((a, b) => leaderPriority(a) - leaderPriority(b))[0];
-
 const userBranches = user => [
     valueOf(user?.branch),
     user?.branch_name,
     ...(Array.isArray(user?.branches) ? user.branches.map(valueOf) : []),
-].map(normalize).filter(Boolean);
+].filter(Boolean);
 
-const matchesTeam = (user, branch, department) => {
-    const branchName = normalize(branch);
-    const departmentName = normalize(department);
-    const userDepartment = normalize(valueOf(user?.department));
-
-    return (!departmentName || userDepartment === departmentName)
-        && (!branchName || userBranches(user).includes(branchName));
-};
-
-const membersForTeam = (users, branch, department) => users.filter(user => matchesTeam(user, branch, department));
-
-export default function AssetsAccountabilityModal({ show, onClose, asset, users = [], leaderUserIds = [], branches = [], departments = [], areasByBranch = {}, onSubmit }) {
+export default function AssetsAccountabilityModal({ show, onClose, asset, users = [], branches = [], departments = [], areasByBranch = {}, onSubmit }) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [search, setSearch] = useState('');
     const [showUserList, setShowUserList] = useState(true);
     const [branch, setBranch] = useState(valueOf(asset?.branch));
     const [department, setDepartment] = useState(valueOf(asset?.department));
     const [area, setArea] = useState(valueOf(asset?.area));
-    const form = useForm({ type: 'individual', user_ids: [], team_leader_id: null });
+    const form = useForm({ type: 'individual', user_ids: [], team_leader_id: null, excluded_user_ids: null });
     const [droppedHolders, setDroppedHolders] = useState([]);
 
     useEffect(() => {
@@ -49,30 +29,21 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
         const nextBranch = valueOf(asset?.branch);
         const nextDepartment = valueOf(asset?.department);
         const isShared = asset?.accountability_type === 'shared';
-        const currentHolders = asset?.accountableUsers?.length
-            ? asset.accountableUsers
+        const currentHolders = asset?.accountable_users?.length
+            ? asset.accountable_users
             : (asset?.user_id ? [{ id: asset.user_id, name: asset?.user?.name || asset?.assigned_personnel }] : []);
         // Disabled employees aren't in `users`: they drop out of the form, and saving removes them.
         const pickableIds = new Set(users.map(user => Number(user.id)));
         const existingIds = currentHolders.map(user => Number(user.id)).filter(id => pickableIds.has(id));
-        const hasTeamScope = Boolean(normalize(nextBranch) || normalize(nextDepartment));
-        const scopedUsers = hasTeamScope
-            ? membersForTeam(users, nextBranch, nextDepartment)
-            : users.filter(user => existingIds.includes(Number(user.id)));
-        const scopedIds = scopedUsers.map(user => Number(user.id));
-        const userIds = isShared
-            ? [...new Set([...scopedIds, ...existingIds.filter(id => scopedIds.includes(id))])]
-            : existingIds;
-        const leaderIds = new Set(leaderUserIds.map(Number));
-        const orgLeader = preferredLeader(scopedUsers.filter(user => leaderIds.has(Number(user.id))));
-        const existingLeader = asset?.accountableUsers?.find(user => user.pivot?.is_team_leader);
-        const leaderId = isShared
-            ? (existingLeader && leaderIds.has(Number(existingLeader.id)) && userIds.includes(Number(existingLeader.id))
-                ? Number(existingLeader.id)
-                : Number(orgLeader?.id || '') || null)
-            : (userIds.includes(Number(existingLeader?.id)) ? Number(existingLeader.id) : (Number(userIds[0] || '') || null));
+        const leader = asset?.accountable_users?.find(user => user.pivot?.is_team_leader);
 
-        form.setData({ type: isShared ? 'shared' : 'individual', user_ids: userIds, team_leader_id: leaderId });
+        form.clearErrors();
+        form.setData({
+            type: isShared ? 'shared' : 'individual',
+            user_ids: isShared ? [] : existingIds.slice(0, 1),
+            team_leader_id: isShared ? (leader?.id || null) : (existingIds[0] || null),
+            excluded_user_ids: null,
+        });
         setDroppedHolders(currentHolders.filter(user => !pickableIds.has(Number(user.id))).map(user => user.name || `Employee #${user.id}`));
         setBranch(nextBranch);
         setDepartment(nextDepartment);
@@ -81,72 +52,30 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
         setShowUserList(true);
     }, [show, asset?.id]);
 
+    // An old error must not stay next to a choice that fixes it.
+    useEffect(() => form.clearErrors(), [branch, department, form.data.type]);
+
     const selectedUsers = useMemo(
         () => (form.data.user_ids || []).map(id => users.find(user => Number(user.id) === Number(id))).filter(Boolean),
         [form.data.user_ids, users],
     );
-
-    const leaderCandidates = useMemo(() => {
-        const scopedUsers = selectedUsers.filter(user => matchesTeam(user, branch, department));
-        const selectedLeaders = scopedUsers.filter(user => leaderUserIds.map(Number).includes(Number(user.id)));
-        const candidates = selectedLeaders.length ? selectedLeaders : scopedUsers;
-        return [...candidates].sort((a, b) => leaderPriority(a) - leaderPriority(b));
-    }, [branch, department, leaderUserIds, selectedUsers]);
 
     const filteredUsers = useMemo(() => users.filter(user => {
         const text = `${user?.name || ''} ${valueOf(user?.position)} ${valueOf(user?.department)} ${userBranches(user).join(' ')}`;
         return text.toLowerCase().includes(search.toLowerCase());
     }), [users, search]);
 
-    const replaceWithScopedTeam = (nextBranch = branch, nextDepartment = department) => {
-        const hasTeamScope = Boolean(normalize(nextBranch) || normalize(nextDepartment));
-        if (!hasTeamScope) {
-            const selected = (form.data.user_ids || []).map(Number);
-            form.setData({
-                ...form.data,
-                type: 'shared',
-                team_leader_id: selected.includes(Number(form.data.team_leader_id)) ? form.data.team_leader_id : null,
-            });
-            return;
-        }
-
-        const team = membersForTeam(users, nextBranch, nextDepartment);
-        const leaderIds = new Set(leaderUserIds.map(Number));
-        const scopedLeader = preferredLeader(team.filter(user => leaderIds.has(Number(user.id))));
-        const ids = team.map(user => Number(user.id));
-
-        form.setData({
-            ...form.data,
-            type: 'shared',
-            user_ids: ids,
-            team_leader_id: Number(scopedLeader?.id || '') || null,
-        });
-    };
-
-    const toggleUser = userId => {
-        const id = Number(userId);
-        const currentIds = (form.data.user_ids || []).map(Number);
-        if (form.data.type === 'individual') {
-            const selected = currentIds.includes(id) ? [] : [id];
-            form.setData({ user_ids: selected, team_leader_id: selected[0] || null });
-            return;
-        }
-
-        const nextIds = currentIds.includes(id)
-            ? currentIds.filter(value => value !== id)
-            : [...currentIds, id];
-        form.setData({
-            user_ids: nextIds,
-            team_leader_id: Number(form.data.team_leader_id) === id && !nextIds.includes(id)
-                ? null
-                : form.data.team_leader_id,
-        });
+    const chooseUser = userId => {
+        const id = (form.data.user_ids || []).map(Number).includes(Number(userId)) ? null : Number(userId);
+        form.setData(current => ({ ...current, user_ids: id ? [id] : [], team_leader_id: id }));
     };
 
     const handleSubmit = event => {
         event.preventDefault();
         setIsSubmitting(true);
-        form.transform(data => ({ ...data, branch, department, area })).post(route('admin.assets.accountability', asset.id), {
+        // transform() returns nothing, so post() cannot be chained onto it.
+        form.transform(data => ({ ...data, branch, department, area, updated_at: asset.updated_at }));
+        form.post(route('admin.assets.accountability', asset.id), {
             preserveScroll: true,
             onSuccess: () => {
                 setIsSubmitting(false);
@@ -161,18 +90,13 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
     const changeBranch = value => {
         setBranch(value);
         if (area && !(areasByBranch[value] || []).includes(area)) setArea('');
-        if (form.data.type === 'shared') replaceWithScopedTeam(value, department);
-    };
-    const changeDepartment = value => {
-        setDepartment(value);
-        if (form.data.type === 'shared') replaceWithScopedTeam(branch, value);
     };
     const unassign = () => {
         setIsSubmitting(true);
-        router.post(route('admin.assets.accountability', asset.id), { type: 'individual', user_ids: [], team_leader_id: null, branch, department, area }, {
+        router.post(route('admin.assets.accountability', asset.id), { type: 'individual', user_ids: [], team_leader_id: null, branch, department, area, updated_at: asset.updated_at }, {
             preserveScroll: true,
             onSuccess: () => { setIsSubmitting(false); onSubmit?.(); onClose(); },
-            onError: () => setIsSubmitting(false),
+            onError: failed => { form.setError(failed); setIsSubmitting(false); },
         });
     };
 
@@ -203,10 +127,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                     <input
                                         type="radio"
                                         checked={form.data.type === 'individual'}
-                                        onChange={() => {
-                                            const selected = Number(form.data.team_leader_id || form.data.user_ids?.[0] || '') || null;
-                                            form.setData({ type: 'individual', user_ids: selected ? [selected] : [], team_leader_id: selected });
-                                        }}
+                                        onChange={() => form.setData(current => ({ ...current, type: 'individual', user_ids: [], team_leader_id: null }))}
                                     />
                                     Individual (one employee)
                                 </label>
@@ -214,9 +135,9 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                     <input
                                         type="radio"
                                         checked={form.data.type === 'shared'}
-                                        onChange={() => replaceWithScopedTeam()}
+                                        onChange={() => form.setData(current => ({ ...current, type: 'shared', user_ids: [] }))}
                                     />
-                                    Shared (multiple employees)
+                                    Shared (whole department)
                                 </label>
                             </div>
                         </div>
@@ -231,7 +152,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-gray-600">Department</label>
-                                <select className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" value={department} onChange={event => changeDepartment(event.target.value)}>
+                                <select className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" value={department} onChange={event => setDepartment(event.target.value)}>
                                     <option value="">Select Department</option>
                                     {[...new Set([...departments, ...(department ? [department] : [])])].map(item => <option key={item} value={item}>{item}</option>)}
                                 </select>
@@ -243,31 +164,23 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                     {areaChoices.map(item => <option key={item} value={item}>{item}</option>)}
                                 </select>
                             </div>
-                            {form.data.type === 'shared' && <p className="text-xs text-gray-500 sm:col-span-3">For a shared asset, changing the branch or department replaces the selected team with matching employees.</p>}
                         </div>
 
-                        <div>
-                            <label className="mb-2 block text-sm font-medium text-gray-700">Team Leader</label>
-                            {form.data.type === 'individual' ? (
-                                <p className="text-xs text-gray-500">The selected individual assignee is the accountable employee.</p>
-                            ) : (
-                                <select
-                                    value={form.data.team_leader_id || ''}
-                                    onChange={event => form.setData('team_leader_id', event.target.value || null)}
-                                    className="w-full rounded-md border-gray-300"
-                                >
-                                    <option value="">Select team leader</option>
-                                    {leaderCandidates.map(user => (
-                                        <option key={user.id} value={user.id}>{user.name} - {valueOf(user.position) || 'No Position'}</option>
-                                    ))}
-                                </select>
-                            )}
-                            {form.errors.team_leader_id && <p className="mt-1 text-xs text-red-600">{form.errors.team_leader_id}</p>}
-                        </div>
-
+                        {form.data.type === 'shared' ? (
+                            <SharedTeamField
+                                branch={branch}
+                                department={department}
+                                leaderId={form.data.team_leader_id}
+                                onLeaderChange={id => form.setData('team_leader_id', id)}
+                                assetId={asset?.id}
+                                excludedIds={form.data.excluded_user_ids}
+                                onExcludedChange={ids => form.setData('excluded_user_ids', ids)}
+                                error={form.errors.user_ids || form.errors.team_leader_id}
+                            />
+                        ) : (
                         <div>
                             <div className="mb-2 flex items-center justify-between">
-                                <label className="block text-sm font-medium text-gray-700">Accountable Employees</label>
+                                <label className="block text-sm font-medium text-gray-700">Accountable Employee</label>
                                 <div className="flex gap-2">
                                     <button type="button" className="text-xs text-indigo-700 underline" onClick={() => setShowUserList(value => !value)}>
                                         {showUserList ? 'Hide list' : 'Show list'}
@@ -275,7 +188,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                     <button
                                         type="button"
                                         className="text-xs text-red-700 underline"
-                                        onClick={() => form.setData({ user_ids: [], team_leader_id: null })}
+                                        onClick={() => form.setData(current => ({ ...current, user_ids: [], team_leader_id: null }))}
                                     >
                                         Clear selected
                                     </button>
@@ -284,7 +197,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                             <div className="mb-2 flex flex-wrap gap-2">
                                 {selectedUsers.length ? selectedUsers.map(user => (
                                     <span key={user.id} className="rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">
-                                        {user.name}{Number(user.id) === Number(form.data.team_leader_id) ? ' • leader' : ''}
+                                        {user.name}
                                     </span>
                                 )) : <span className="text-xs text-gray-500">No employee selected.</span>}
                             </div>
@@ -309,7 +222,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                                 <input
                                                     type="checkbox"
                                                     checked={(form.data.user_ids || []).map(Number).includes(Number(user.id))}
-                                                    onChange={() => toggleUser(user.id)}
+                                                    onChange={() => chooseUser(user.id)}
                                                     className="mr-3"
                                                 />
                                                 <span className="text-sm">
@@ -321,11 +234,13 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                     </div>
                                 </>
                             )}
-                            {form.errors.user_ids && <p className="mt-1 text-xs text-red-600">{form.errors.user_ids}</p>}
+                            {form.errors.user_ids && <p role="alert" className="mt-1 text-xs text-red-600">{form.errors.user_ids}</p>}
                         </div>
+                        )}
                     </div>
 
-                    <div className="mt-6 flex justify-end gap-3">
+                    {form.errors.asset && <p role="alert" className="mt-4 text-sm text-red-600">{form.errors.asset}</p>}
+                    <div className="mt-6 flex flex-wrap justify-end gap-3">
                         <SecondaryButton type="button" onClick={unassign} disabled={isSubmitting || form.processing} className="mr-auto !text-amber-700">Unassign</SecondaryButton>
                         <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
                         <PrimaryButton disabled={isSubmitting || form.processing}>

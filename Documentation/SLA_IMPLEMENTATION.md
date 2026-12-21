@@ -38,7 +38,7 @@ Supervisor removal permanently deletes an unused priority or archives one refere
 
 `Ticket::sla_policy` is the saved per-ticket policy (selected target may be refreshed on an explicit priority change); `sla_state` is action/timing state; `sla_received_at` uses [UtcDateTime](../app/Casts/UtcDateTime.php), explicitly storing/reading UTC even though the application timezone is Manila. The schema columns remain nullable for legacy tickets.
 
-Important state keys include elapsed support seconds, running_since, acknowledged_at/by, response_result, resolved_at/by, resolution_result, resolution_documentation, paused_at/reason, restored_at, workaround/recovery_plan, workaround_accepted_at/by, confirmed_at, reopen_count, last_update_at, alerts and response/resolution-ever-breached flags. Activity JSON stores event-specific documentation and actors separately.
+Important state keys include elapsed support seconds, running_since, acknowledged_at/by, response_result, resolved_at/by, resolution_result, resolution_documentation, restored_at, workaround/recovery_plan, workaround_accepted_at/by, confirmed_at, reopen_count, last_update_at, alerts and response/resolution-ever-breached flags. Activity JSON stores event-specific documentation and actors separately.
 
 | Event | Timing behavior |
 | --- | --- |
@@ -48,14 +48,13 @@ Important state keys include elapsed support seconds, running_since, acknowledge
 | Completed response | Keeps target in force at acknowledgment, so later downgrading cannot erase a late response |
 | Completed resolution | Uses saved resolution_result target and elapsed time. A later priority change cannot turn an on-time completion into a breach, or erase a late completion. Historical breach flags remain. |
 | Pause | Unavailable to all roles; rejected by HTTP validation and TicketSla::apply |
-| Resume legacy pause | Only previously paused tickets can resume; retains elapsed seconds and starts a new running interval |
 | Restore service temporarily | Records restoration/workaround; does not by itself satisfy resolution target or close the ticket |
 | Leader accepts Critical workaround | After acknowledgment, details + plan required; stops resolution accumulation and satisfies resolution milestone while work/status remains open |
 | Resolve ticket | After acknowledgment, Issue found + Fix applied and verification required. Stops work, records resolver/documentation; status becomes resolved |
 | Close ticket | Leader-only, resolved prerequisite, documentation + closure explanation; records closed_at, no automatic closure |
 | Reopen resolved/closed/accepted workaround | Reason required; resumes original remaining resolution allowance, excludes stopped interval; clears resolved/accepted-workaround/confirmation state and completed resolution result, clears closed_at when reopening Closed |
 
-New user-initiated pauses are disabled, including vendor/requester waiting. Historical paused state/reasons and activities are retained, and existing paused tickets may resume with an explanation. Automatic stopping on resolution or review hold remains separate and unchanged. A delay/update does not extend the target or pause the clock. Changing priority does not erase recorded breaches.
+SLA pause/resume is unavailable, including for vendor/requester waiting. The legacy resume action, paused display/state fields, pause-reason configuration and pause/resume activity interpretation have been removed. Automatic stopping on resolution, accepted critical workaround, or review hold remains separate and unchanged. A delay/update does not extend the target or pause the clock. Changing priority does not erase recorded breaches.
 
 A more urgent priority can make an already-used allowance immediately overdue. A less urgent priority can increase current remaining time, while prior breaches remain in history/reporting. For example, 2 hours consumed then Critical→High leaves 6 hours; High→Critical leaves 2 hours.
 
@@ -78,7 +77,7 @@ Legacy tickets with null policy remain excluded from tracking; the service suppo
 Notifications use [TicketNotification.php](../app/Notifications/TicketNotification.php), database channel only, with ticket_id, message and action_url to `/tickets/all?selected_ticket=<ID>`. Ticket alerts are isolated in the IT notifications bell; regular notification counts and bulk actions exclude them. Email/Viber values describe how an incident was reported; they are not automatic outbound notification integrations.
 
 - Creation notifies configured IT members/leaders; assignment notifies new owner.
-- Acknowledgment, priority review, legacy pause resumption, restoration, progress, delays, resolution and reopening communicate through the existing website system.
+- Acknowledgment, priority review, restoration, progress, delays, resolution and reopening communicate through the existing website system.
 - Changing priority to Critical/High records escalation and notifies staff recipients.
 - The 20%-remaining alert, response/resolution breaches and required-progress reminders go to the owner and configured leaders. If a first check is already overdue, wording states overdue rather than pretending 20% remains.
 - Alert markers deduplicate per priority/reopen cycle. Progress actions reset the progress-reminder marker.
@@ -122,7 +121,7 @@ Feedback is optional, requester-only, and available only after closure. Self-rat
 ## Verification and operational limits
 
 - `tests/Unit/SupportClockTest.php`: deterministic support-window/deadline boundaries.
-- `tests/verify-ticket-sla.php`: configured-database integration, rollback and fake notifications; includes newest-priority allowance for active, paused and completed work, preserved response/completion audit, reopening, workaround acceptance, warning deduplication and breach history.
+- `tests/verify-ticket-sla.php`: configured-database integration, rollback and fake notifications; covers running support time during vendor waits and preserved completed milestones, preserved response/completion audit, reopening, workaround acceptance, warning deduplication and breach history.
 - `tests/verify-ticket-feedback.php` and `tests/ticket-rating-dialog.test.mjs`: queue ownership, skip/idempotency, half-star storage/validation and UI states.
 - Other controller, dashboard, import/export, schema, department and frontend tests are catalogued in [TICKETING_CODE_MAP.md](TICKETING_CODE_MAP.md).
 
@@ -147,7 +146,7 @@ TicketSlaSettings.jsx and TicketPriorityController now accept response_hours, re
 
 ### 2026-11-13 - Remove SLA pause permission for all roles
 
-Removed the Pause resolution timer action and pause-reason form from Tickets/Index.jsx. TicketController rejects pause actions and pause_reason payloads; TicketSla::apply independently rejects pause for every role and no longer implements pausing. Existing paused tickets retain Resume resolution timer so their clocks can continue without backdating historical waiting time. Automatic resolution completion and review-hold/revision behavior are unchanged. No ticket data or elapsed time was rewritten. Tests: tests/verify-ticket-no-pause.php covers server rejection for supervisor/member/employee, unchanged state/history and legacy resume. Recent ticket feature changes are committed to taskmodule-ticketing-merge; local launcher/process files are excluded.
+Removed the Pause resolution timer action and pause-reason form from Tickets/Index.jsx. TicketController rejects pause actions and pause_reason payloads; TicketSla::apply independently rejects pause for every role and no longer implements pausing. Historical behavior at this date: existing paused tickets retained Resume resolution timer. This compatibility feature was subsequently removed on 16 December 2026 after the last paused local ticket was deleted. Automatic resolution completion and review-hold/revision behavior are unchanged. No ticket data or elapsed time was rewritten. Tests: tests/verify-ticket-no-pause.php covers server rejection for supervisor/member/employee, unchanged state/history and legacy resume. Recent ticket feature changes are committed to taskmodule-ticketing-merge; local launcher/process files are excluded.
 
 
 ### 2026-11-19 - Automatic unique urgency ordering
@@ -159,3 +158,8 @@ Migration 2026_11_19_000002_make_ticket_priority_order_unique.php normalizes exi
 ## Position-based authorization and alert recipients (20 November 2026)
 
 TicketAccess now derives the workflow solely from the HR position: IT Team Leader is supervisor; other IT-prefixed positions are members; other/missing positions are employees. Lifecycle and scheduler notification routing calls the same classifier, so actual IT staff using admin/employee portal roles are recognized consistently. Active-recipient filters remain in place. Timing calculations, targets, historical milestone results and stored ticket identities are unchanged by this migration. Supervisor-only administration, closure and Critical workaround acceptance remain restricted to the supervisor position. EVP's separate read-only leaderboard capability does not grant these actions.
+
+
+## 24 November 2026 - Time Completion leaderboard points
+
+SLA & priorities now exposes Priority points (0-7) and Time Completion points (on-time cap 0-3). Defaults 7/4/2/0 plus time 3/2/1/0 produce at most 10 ticket points. The support clock establishes the resolution deadline, retaining recorded revision holds and resolution/reopen gaps; the late brackets use elapsed calendar hours after that deadline, including nights. Missing deadline evidence earns zero completion points. The resulting components and deadline are frozen at permanent resolution; this scoring layer does not alter SLA targets, compliance, response timing or the existing resolution milestone behavior. See TICKETING.md and TicketResolutionScore.php.

@@ -187,7 +187,7 @@ class AssetAccountabilityFormPdfService
         $rows = [
             'Name:' => $this->clean($user->name ?? null),
             'Department:' => $this->clean($user->department?->name ?? (is_string($user->department ?? null) ? $user->department : null)),
-            'Branch:' => $this->clean($user->branches?->first()?->name ?? null),
+            'Branch:' => $this->clean($user->branch?->name ?? $user->branches?->first()?->name ?? null),
             'Date issued:' => $this->dateIssued(),
         ];
         foreach ($rows as $label => $value) {

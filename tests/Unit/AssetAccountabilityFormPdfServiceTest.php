@@ -23,3 +23,10 @@ it('starts each employee on a new page and numbers pages across the whole pdf', 
         ->and($pdf)->toContain("of $pages)")
         ->and(substr_count($pdf, '(Accountability Statement)'))->toBe(2);
 });
+
+it('prints the main branch, not the first branch in the list', function () {
+    $user = (object) ['name' => 'Ana', 'department' => null, 'branch' => (object) ['name' => 'Alabang'], 'branches' => collect([(object) ['name' => 'Greenhills']])];
+    $pdf = app(AssetAccountabilityFormPdfService::class)->render([['user' => $user, 'personal' => [formAsset(1)], 'shared' => []]], []);
+
+    expect($pdf)->toContain('(Alabang)')->not->toContain('Greenhills');
+});

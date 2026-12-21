@@ -10,7 +10,10 @@ use App\Models\AssetDropdownOption;
 use App\Models\AssetPhotoSubmission;
 use App\Models\Branch;
 use App\Services\AssetBranchLocationService;
+use App\Services\AssetChangeApprovalService;
 use App\Support\AssetAccess;
+use App\Support\AssetAudit;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -58,14 +61,13 @@ class AssetSettingsController extends Controller
         $branchName = $location['branch_name'] ?? null;
         $this->ensureOptionIsUnique($data['type'], $value, $branchId, $branchName);
 
-        AssetDropdownOption::create([
-            'type' => $data['type'],
-            'value' => $value,
-            'branch_id' => $branchId,
-            'branch_name' => $branchName,
-        ]);
-
-        return back()->with('success', 'Dropdown option added.');
+        return $this->change('options.store', null, "Add {$data['type']}: {$value}".($branchName ? " ({$branchName})" : ''), 'Dropdown option added.',
+            fn () => AssetDropdownOption::create([
+                'type' => $data['type'],
+                'value' => $value,
+                'branch_id' => $branchId,
+                'branch_name' => $branchName,
+            ]));
     }
 
     public function updateOption(Request $request, AssetDropdownOption $option)
@@ -84,14 +86,12 @@ class AssetSettingsController extends Controller
         }
         $this->ensureOptionIsUnique($option->type, $value, $option->branch_id, $option->branch_name, $option->id);
 
-        DB::transaction(function () use ($option, $value) {
+        return $this->change('options.update', $option->id, "Rename {$option->type}: {$option->value} to {$value}", 'Dropdown option updated.', function () use ($option, $value) {
             if ($value !== $option->value) {
                 $this->renameAssetValue($option, $value);
                 $option->update(['value' => $value]);
             }
         });
-
-        return back()->with('success', 'Dropdown option updated.');
     }
 
     public function destroyOption(AssetDropdownOption $option)
@@ -104,9 +104,8 @@ class AssetSettingsController extends Controller
             throw ValidationException::withMessages(['option' => 'The Good condition is required as the system default and cannot be removed.']);
         }
 
-        $option->delete();
-
-        return back()->with('success', 'Dropdown option removed. Existing asset records are unchanged.');
+        return $this->change('options.destroy', $option->id, "Remove {$option->type}: {$option->value}".($option->branch_name ? " ({$option->branch_name})" : ''),
+            'Dropdown option removed. Existing asset records are unchanged.', fn () => $option->delete());
     }
 
     public function storeLocation(Request $request)
@@ -117,9 +116,8 @@ class AssetSettingsController extends Controller
         $data['code'] = mb_strtoupper($data['code']);
         $this->ensureLocationIsUnique($data['name'], $data['code']);
 
-        AssetBranchLocation::create($data);
-
-        return back()->with('success', 'Asset sub-location added.');
+        return $this->change('locations.store', null, "Add sub-location: {$data['name']} ({$data['code']}) under ".Branch::whereKey($data['branch_id'])->value('name'),
+            'Asset sub-location added.', fn () => AssetBranchLocation::create($data));
     }
 
     public function updateLocation(Request $request, AssetBranchLocation $location)
@@ -137,15 +135,15 @@ class AssetSettingsController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($location, $data) {
+        $what = "Edit sub-location: {$location->name} ({$location->code}) to {$data['name']} ({$data['code']}) under ".Branch::whereKey($data['branch_id'])->value('name');
+
+        return $this->change('locations.update', $location->id, $what, 'Asset sub-location updated.', function () use ($location, $data) {
             if ($data['name'] !== $location->name) {
                 $this->renameLocationReferences($location, $data['name']);
             }
 
             $location->update($data);
         });
-
-        return back()->with('success', 'Asset sub-location updated.');
     }
 
     public function destroyLocation(AssetBranchLocation $location)
@@ -157,14 +155,12 @@ class AssetSettingsController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($location) {
+        return $this->change('locations.destroy', $location->id, "Remove sub-location: {$location->name} ({$location->code})", 'Asset sub-location removed.', function () use ($location) {
             AssetDropdownOption::where('type', 'area')
                 ->where('branch_name', $location->name)
                 ->delete();
             $location->delete();
         });
-
-        return back()->with('success', 'Asset sub-location removed.');
     }
 
     public function updateBranchPrefix(Request $request, Branch $branch)
@@ -178,14 +174,40 @@ class AssetSettingsController extends Controller
 
         $code = mb_strtoupper(trim($data['code']));
         $this->ensureBranchPrefixIsUnique($branch, $code);
-        $branch->update(['code' => $code]);
 
-        return back()->with('success', "The {$branch->name} tag prefix is now {$code}. New asset tags will use this prefix; existing tags stay unchanged.");
+        return $this->change('branch-prefixes.update', $branch->id, "Change tag prefix: {$branch->name} from ".($branch->code ?: 'none')." to {$code}",
+            "The {$branch->name} tag prefix is now {$code}. New asset tags will use this prefix; existing tags stay unchanged.",
+            fn () => $branch->update(['code' => $code]));
+    }
+
+    /**
+     * Run a checked change, or send it to Asset Approvals when the user is not the IT Supervisor. The approval
+     * calls the same action again, so every check is repeated on the day it is approved. Both ways are logged.
+     */
+    private function change(string $action, ?int $targetId, string $what, string $done, \Closure $apply): RedirectResponse
+    {
+        if (! $this->isApprovedRequest() && ! AssetAccess::canApprove(Auth::user())) {
+            $request = app(AssetChangeApprovalService::class)->submit(request(), 'admin.assets.settings.'.$action, $targetId, $what);
+            AssetAudit::log('Request', "Submitted asset settings request #{$request->id} for approval: {$what}.");
+
+            return back()->with('success', 'Your request was sent to the IT Supervisor / EVP for approval. Nothing changes until it is approved.');
+        }
+
+        DB::transaction($apply);
+        AssetAudit::log('Asset Settings', $what.'.');
+
+        return back()->with('success', $done);
+    }
+
+    /** An approved request being applied. Set only by AssetChangeApprovalService. */
+    private function isApprovedRequest(): bool
+    {
+        return (bool) request()->attributes->get('asset_change_approval_bypass');
     }
 
     private function authorizeSettings(): void
     {
-        abort_unless(AssetAccess::canManageAssetSettings(Auth::user()), 403);
+        abort_unless($this->isApprovedRequest() || AssetAccess::canManageAssetSettings(Auth::user()), 403);
     }
 
     private function validateLocation(Request $request): array

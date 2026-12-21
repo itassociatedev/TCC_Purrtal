@@ -18,10 +18,10 @@
 .tm-rounds-task-summary .tm-detail-badges { margin-top: 10px; }
 .tm-rounds .tm-modal-actions { padding: 12px 0; display: flex; flex-wrap: wrap; gap: 8px; }
 html[data-clinic-theme=dark] .tm-rounds .tm-issue-images,
-html[data-clinic-theme=dark] .tm-rounds-nav button:hover { background: #293649; }
+html[data-clinic-theme=dark] .tm-rounds-nav button:hover { background: var(--g-293649,#293649); }
 html[data-clinic-theme=dark] .tm-rounds-task-summary,
 html[data-clinic-theme=dark] .tm-rounds-nav button,
-html[data-clinic-theme=dark] .tm-rounds .tm-rounds-system { border-color: #455268; }
+html[data-clinic-theme=dark] .tm-rounds .tm-rounds-system { border-color: var(--g-455268,#455268); }
 @media(max-width: 540px) {
  .tm-rounds > form > .tm-form-grid { grid-template-columns: 1fr 1fr; }
  .tm-rounds .tm-rounds-system { display: grid; }

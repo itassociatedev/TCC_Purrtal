@@ -1,5 +1,8 @@
 # Merge handover for Nico: `project-brave-miel` into `project-brave-nico`
 
+> **Outdated since 19 Dec 2026.** The branch states below no longer apply. Read section 0a of
+> `AGENT_CONTEXT_project_brave.md` instead.
+
 Updated 16 Dec 2026. This guide describes the remote branch state checked before the merge.
 
 ## 1. Branch state

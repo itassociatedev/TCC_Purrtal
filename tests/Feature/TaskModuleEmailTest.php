@@ -25,6 +25,8 @@ class TaskModuleEmailTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Keep historical fixture deadlines stable as the real calendar advances.
+        $this->travelTo(\Carbon\Carbon::parse('2026-10-25 08:00:00', 'Asia/Manila'));
         config(['task_module.server_enabled'=>true,'task_module.email_mode'=>'log','task_module.queue_connection'=>'database']);
         foreach (['roles','positions','departments','branches'] as $name) Schema::create($name, function (Blueprint $table) { $table->id();$table->string('name');$table->timestamps(); });
         Schema::create('users',function (Blueprint $table) {
@@ -35,6 +37,7 @@ class TaskModuleEmailTest extends TestCase
         Schema::create('branch_user',function (Blueprint $table) {$table->unsignedBigInteger('user_id');$table->unsignedBigInteger('branch_id');});
         (require database_path('migrations/2026_10_25_000001_create_task_module_records.php'))->up();
         (require database_path('migrations/2026_11_15_000001_create_task_id_settings.php'))->up();
+        (require database_path('migrations/2026_03_31_130958_create_system_logs_table.php'))->up();
         $role=DB::table('roles')->insertGetId(['name'=>'Employee']);
         $department=DB::table('departments')->insertGetId(['name'=>'IT']);
         $branch=DB::table('branches')->insertGetId(['name'=>'Makati']);
@@ -69,7 +72,7 @@ class TaskModuleEmailTest extends TestCase
 
     public function test_recurring_schedule_uses_its_original_owner_after_temporary_recipient_becomes_inactive(): void
     {
-        $this->travelTo(\Carbon\Carbon::parse('2026-10-31 12:00:00','Asia/Manila'));
+        $this->travelTo(\Carbon\Carbon::parse('2026-10-30 12:00:00','Asia/Manila'));
         try {
             [$task]=$this->writer->saveMany($this->lead,[[...$this->draft(9983),'frequency'=>'daily','startDate'=>'2026-10-30']]);
             $record=TaskModuleRecord::where('client_key','task:9983')->firstOrFail();
@@ -79,6 +82,7 @@ class TaskModuleEmailTest extends TestCase
             $payload['assignee']=$this->manager->name;
             $record->update(['payload'=>$payload,'assignee_id'=>$this->manager->id]);
             $this->manager->update(['status'=>'Inactive']);
+            $this->travelTo(\Carbon\Carbon::parse('2026-10-31 12:00:00','Asia/Manila'));
             app(\App\Services\TaskModuleRecurrence::class)->generate();
             $next=TaskModuleRecord::where('client_key','repeat:9983:2026-10-31')->firstOrFail();
             $this->assertSame($this->employee->id,$next->assignee_id);
@@ -90,14 +94,15 @@ class TaskModuleEmailTest extends TestCase
     {
         return ['id'=>$id,'title'=>'Check branch equipment','description'=>'Check systems and record findings.','template'=>'standard','assignee'=>$this->employee->name,'department'=>'IT','branch'=>'Makati','priority'=>'Medium','due'=>'2026-10-30','kind'=>'Assigned task','status'=>'Not Started','submission'=>''];
     }
-    public function test_creation_approval_submission_and_decision_are_persisted_and_generate_local_mail_notifications(): void
+    public function test_direct_assignment_submission_and_decision_are_persisted_and_generate_local_mail_notifications(): void
     {
+        // Assigned work starts immediately; only self-created requests need initial approval.
         [$created]=$this->writer->saveMany($this->lead,[$this->draft()]);
-        $this->assertSame('Pending Approval',$created['status']);
-        $this->assertDatabaseCount('task_module_records',1);
-        Notification::assertSentTo($this->manager,TaskModuleEmail::class,fn($mail)=>$mail->mode==='log'&&$mail->queue==='task-mail');
-        [$approved]=$this->writer->saveMany($this->manager,[[...$created,'status'=>'Not Started']]);
-        [$submitted]=$this->writer->saveMany($this->employee,[[...$approved,'status'=>'Pending Review','submission'=>'https://example.invalid/output']]);
+        $this->assertSame('Not Started',$created['status']);
+        Notification::assertSentTo($this->employee,TaskModuleEmail::class,fn($mail)=>$mail->mode==='log'&&$mail->queue==='task-mail');
+        Notification::assertNotSentTo($this->manager,TaskModuleEmail::class);
+        [$started]=$this->writer->saveMany($this->employee,[[...$created,'status'=>'In Progress']]);
+        [$submitted]=$this->writer->saveMany($this->employee,[[...$started,'status'=>'Pending Review','submission'=>'https://example.invalid/output']]);
         Notification::assertSentTo($this->lead,TaskModuleEmail::class,fn($mail)=>$mail->event==='Submitted for review');
         [$completed]=$this->writer->saveMany($this->lead,[[...$submitted,'status'=>'Completed']]);
         $this->assertSame('Completed',$completed['status']);
@@ -106,22 +111,26 @@ class TaskModuleEmailTest extends TestCase
     }
     public function test_stale_updates_and_unapproved_submissions_cannot_send_duplicate_mail(): void
     {
-        [$created]=$this->writer->saveMany($this->lead,[$this->draft()]);
+        [$created]=$this->writer->saveMany($this->manager,[[...$this->draft(),'kind'=>'Self-created request']]);
+        $this->assertSame('Pending Approval',$created['status']);
         try {$this->writer->saveMany($this->employee,[[...$created,'status'=>'Pending Review','submission'=>'Bypass']]);$this->fail('Approval bypass accepted.');}catch(HttpException $error){$this->assertSame(403,$error->getStatusCode());}
-        [$approved]=$this->writer->saveMany($this->manager,[[...$created,'status'=>'Not Started']]);
+        $evp=User::where('name','Test EVP')->firstOrFail();
+        [$approved]=$this->writer->saveMany($evp,[[...$created,'status'=>'Not Started']]);
         try {$this->writer->saveMany($this->manager,[[...$created,'status'=>'Not Started']]);$this->fail('Stale version accepted.');}catch(HttpException $error){$this->assertSame(409,$error->getStatusCode());}
         $this->assertDatabaseCount('task_module_events',2);
     }
     public function test_only_current_actor_may_submit_and_samples_never_generate_mail(): void
     {
-        try {$this->writer->saveMany($this->employee,[$this->draft()]);$this->fail('Employee created a standard task.');}catch(HttpException $error){$this->assertSame(403,$error->getStatusCode());}
+        try {$this->writer->saveMany($this->employee,[[...$this->draft(),'assignee'=>$this->lead->name]]);$this->fail('Employee created a standard task.');}catch(HttpException $error){$this->assertSame(403,$error->getStatusCode());}
         try {$this->writer->saveMany($this->lead,[[...$this->draft(),'title'=>'[Sample] Test']]);$this->fail('Sample persisted.');}catch(HttpException $error){$this->assertSame(422,$error->getStatusCode());}
         Notification::assertNothingSent();$this->assertDatabaseCount('task_module_records',0);
     }
     public function test_denial_requires_feedback_and_emails_the_assignee(): void
     {
-        [$created]=$this->writer->saveMany($this->lead,[$this->draft()]);
-        [$denied]=$this->writer->saveMany($this->manager,[[...$created,'status'=>'Denied','remarks'=>'Not needed at this time.']]);
+        [$created]=$this->writer->saveMany($this->manager,[[...$this->draft(),'kind'=>'Self-created request']]);
+        $evp=User::where('name','Test EVP')->firstOrFail();
+        try {$this->writer->saveMany($evp,[[...$created,'status'=>'Denied','remarks'=>'']]);$this->fail('Denial without feedback accepted.');}catch(HttpException $error){$this->assertSame(422,$error->getStatusCode());}
+        [$denied]=$this->writer->saveMany($evp,[[...$created,'status'=>'Denied','remarks'=>'Not needed at this time.']]);
         $this->assertSame('Denied',$denied['status']);
         Notification::assertSentTo($this->employee,TaskModuleEmail::class,fn($mail)=>$mail->event==='Task denied');
     }
@@ -147,6 +156,19 @@ class TaskModuleEmailTest extends TestCase
         $this->assertSame(1,$access->visible($this->employee)->count());
         $this->assertSame(1,$access->visible($this->manager)->count());
     }
+    public function test_evp_can_access_designated_reviews_without_access_to_unrelated_employee_tasks(): void
+    {
+        [$private]=$this->writer->saveMany($this->lead,[$this->draft(9970)]);
+        [$review]=$this->writer->saveMany($this->manager,[$this->draft(9971)]);
+        $evp=User::where('name','Test EVP')->firstOrFail();
+        $access=app(TaskModuleAccess::class);
+        $this->assertSame(['task:9971'],$access->visible($evp)->pluck('client_key')->all());
+        $this->assertSame($evp->id,$review['_serverReviewerId']);
+        [$started]=$this->writer->saveMany($this->employee,[[...$review,'status'=>'In Progress','_serverReviewerId'=>$this->employee->id]]);
+        $this->assertSame($evp->id,$started['_serverReviewerId']);
+        $this->assertArrayNotHasKey('_serverReviewerId',TaskModuleRecord::where('client_key','task:9971')->firstOrFail()->payload);
+    }
+
     public function test_repeated_identical_version_does_not_create_another_event(): void
     {
         [$created]=$this->writer->saveMany($this->lead,[$this->draft()]);
@@ -156,8 +178,9 @@ class TaskModuleEmailTest extends TestCase
     }
     public function test_branch_opening_submission_waits_for_approval_and_has_one_shared_key(): void
     {
-        $report=[...$this->draft(),'id'=>8001,'title'=>'Opening Rounds','template'=>'it-opening-rounds','recurrence'=>'daily','sharedBranchReport'=>true,'assignee'=>'IT team','status'=>'Pending Review','submission'=>'Systems checked.','scheduledDate'=>'2026-10-25'];
-        [$submitted]=$this->writer->saveMany($this->employee,[$report]);
+        $report=[...$this->draft(),'id'=>8001,'title'=>'Opening Rounds','template'=>'it-opening-rounds','recurrence'=>'daily','sharedBranchReport'=>true,'assignee'=>'IT team','status'=>'In Progress','submission'=>'','scheduledDate'=>'2026-10-25'];
+        [$started]=$this->writer->saveMany($this->employee,[$report]);
+        [$submitted]=$this->writer->saveMany($this->employee,[[...$started,'status'=>'Pending Review','submission'=>'Systems checked.']]);
         $this->assertSame('Pending Review',$submitted['status']);
         [$approved]=$this->writer->saveMany($this->lead,[[...$submitted,'status'=>'Completed']]);
         $this->assertSame('Completed',$approved['status']);
@@ -171,27 +194,31 @@ class TaskModuleEmailTest extends TestCase
         $response=(new \App\Http\Controllers\TaskModuleController)->store($request,$this->writer);
         $document=$response->getData(true)['records'][0];
         $this->assertSame($this->lead->name,$document['requestedBy']);
-        $this->assertSame('Pending Approval',$document['status']);
+        $this->assertSame('Not Started',$document['status']);
     }
-    public function test_real_test_send_rejects_the_mailtrap_sandbox_without_sending(): void
+    public function test_developer_email_test_command_remains_removed(): void
     {
-        config(['task_module.test_email'=>'test-recipient@example.com','task_module.mailer'=>'smtp','mail.mailers.smtp'=>['transport'=>'smtp','host'=>'sandbox.smtp.mailtrap.io']]);
-        $this->artisan('tasks:email-test',['--send'=>true])->assertExitCode(1);
+        // Production cleanup intentionally removed interactive developer mail commands.
+        $commands=\Illuminate\Support\Facades\Artisan::all();
+        $this->assertArrayNotHasKey('tasks:email-test',$commands);
         Notification::assertNothingSent();
     }
-    public function test_explicit_test_send_targets_only_the_test_address_and_leaves_task_mode_in_log(): void
+    public function test_send_notification_uses_configured_mailer_and_excludes_inactive_recipients(): void
     {
-        config(['task_module.test_email'=>'test-recipient@example.com','task_module.mailer'=>'smtp','mail.mailers.smtp'=>['transport'=>'smtp','host'=>'smtp.example.com']]);
-        $this->artisan('tasks:email-test',['--send'=>true])->assertExitCode(0);
-        Notification::assertSentOnDemand(TaskModuleEmail::class,fn($notification,$channels,$notifiable)=>$notification->mode==='send'&&$notifiable->routes['mail']==='test-recipient@example.com');
-        Notification::assertCount(1);
+        config(['task_module.mailer'=>'smtp']);
+        $mail=new TaskModuleEmail($this->draft(),'Task created',$this->lead->name,'send');
+        $this->assertSame('smtp',$mail->toMail($this->employee)->mailer);
         $this->assertSame('log',config('task_module.email_mode'));
+        $this->employee->status='Inactive';
+        $this->assertFalse($mail->shouldSend($this->employee,'mail'));
+        Notification::assertNothingSent();
     }
 
     public function test_frontend_submission_timestamp_is_accepted_but_server_sets_audit_times(): void
     {
         [$created]=$this->writer->saveMany($this->manager,[$this->draft()]);
-        [$submitted]=$this->writer->saveMany($this->employee,[[...$created,'status'=>'Pending Review','submission'=>'Equipment checked.','submittedAt'=>'2001-01-01T00:00:00Z','submittedBy'=>'Forged']]);
+        [$started]=$this->writer->saveMany($this->employee,[[...$created,'status'=>'In Progress']]);
+        [$submitted]=$this->writer->saveMany($this->employee,[[...$started,'status'=>'Pending Review','submission'=>'Equipment checked.','submittedAt'=>'2001-01-01T00:00:00Z','submittedBy'=>'Forged']]);
         $this->assertNotSame('2001-01-01T00:00:00Z',$submitted['submittedAt']);
         $this->assertSame($this->employee->name,$submitted['submittedBy']);
         $evp=User::where('name','Test EVP')->first();
@@ -234,7 +261,7 @@ class TaskModuleEmailTest extends TestCase
         [$first]=$this->writer->saveMany($this->lead,[$child]);
         [$second]=$this->writer->saveMany($this->lead,[[...$child,'id'=>9922,'due'=>'2026-10-29','dependsOn'=>[$first['id']]]]);
         try{$this->writer->saveMany($this->employee,[[...$second,'status'=>'In Progress']]);$this->fail('Unfinished prerequisite bypassed.');}catch(HttpException $error){$this->assertSame(422,$error->getStatusCode());}
-        try{$this->writer->saveMany($this->lead,[[...$child,'id'=>9923,'due'=>$root['due']]]);$this->fail('Child deadline accepted.');}catch(HttpException $error){$this->assertSame(422,$error->getStatusCode());}
+        try{$this->writer->saveMany($this->lead,[[...$child,'id'=>9923,'due'=>'2026-10-31']]);$this->fail('Child deadline accepted.');}catch(HttpException $error){$this->assertSame(422,$error->getStatusCode());}
     }
     public function test_follow_up_can_be_sent_and_acknowledged_without_forging_sender(): void
     {
@@ -261,6 +288,8 @@ class TaskModuleEmailTest extends TestCase
     {
         [$root]=$this->writer->saveMany($this->manager,[[...$this->draft(9940),'template'=>'collaborative','assignee'=>$this->lead->name]]);
         [$child]=$this->writer->saveMany($this->lead,[[...$this->draft(9941),'parentId'=>$root['id'],'due'=>'2026-10-29']]);
+        [$child]=$this->writer->saveMany($this->employee,[[...$child,'status'=>'In Progress']]);
+        [$root]=$this->writer->saveMany($this->lead,[[...$root,'status'=>'In Progress']]);
         [$submission]=$this->writer->saveMany($this->employee,[[...$child,'status'=>'Pending Review','submission'=>'Work completed.']]);
         [$approved]=$this->writer->saveMany($this->lead,[[...$submission,'status'=>'Completed']]);
         [$revision]=$this->writer->saveMany($this->lead,[[...$approved,'status'=>'Revision Needed','remarks'=>'Please add evidence.']]);
@@ -282,7 +311,7 @@ class TaskModuleEmailTest extends TestCase
         };
         $created=$save($this->lead,$this->draft());
         $this->assertSame('Medium',$created['priority']);
-        $approved=$save($this->manager,[...$created,'status'=>'Not Started']);
+        $approved=$save($this->employee,[...$created,'status'=>'In Progress']);
         $submitted=$save($this->employee,[...$approved,'status'=>'Pending Review','submission'=>'Actual browser payload.','submittedAt'=>'2001-01-01']);
         $this->assertSame('Pending Review',$submitted['status']);
         $this->assertSame('Assigned task',$submitted['kind']);

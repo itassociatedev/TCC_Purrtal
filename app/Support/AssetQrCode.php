@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Asset;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -32,6 +33,30 @@ class AssetQrCode
         return strtoupper(trim($code));
     }
 
+    /**
+     * Link printed in a sticker QR code: <APP_URL>/a/<permanent code>. It survives edits, transfers,
+     * archive + restore and APP_KEY changes; only a change of APP_URL (the domain) needs a reprint.
+     * Built from APP_URL, not from the address the browser used: a sticker printed or a list exported while
+     * browsing http://localhost would send others to their own "localhost". APP_URL must be an address they
+     * can reach (this PC's Wi-Fi IP while testing, the real domain once deployed).
+     */
+    public static function url(Asset $asset, string $route = 'assets.qr'): string
+    {
+        if (blank($asset->qr_code)) {
+            // Safety net for rows created without model events (e.g. raw inserts).
+            $asset->qr_code = self::generate();
+            Asset::whereKey($asset->id)->whereNull('qr_code')->update(['qr_code' => $asset->qr_code]);
+            $asset->qr_code = Asset::whereKey($asset->id)->value('qr_code') ?? $asset->qr_code;
+        }
+
+        $appUrl = rtrim((string) config('app.url'), '/');
+
+        // Scheme, host and port all come from APP_URL (an https domain stays https even if printed over http).
+        return $appUrl === ''
+            ? route($route, ['code' => $asset->qr_code])
+            : $appUrl.route($route, ['code' => $asset->qr_code], false);
+    }
+
     private static function random(): string
     {
         $alphabet = self::ALPHABET;
@@ -50,7 +75,9 @@ class AssetQrCode
             return true;
         }
 
-        return Schema::hasColumn('archived_assets', 'qr_code')
+        static $archiveHasCodes = false; // asked once: an import makes thousands of codes
+
+        return ($archiveHasCodes = $archiveHasCodes ?: Schema::hasColumn('archived_assets', 'qr_code'))
             && DB::table('archived_assets')->where('qr_code', $code)->exists();
     }
 }

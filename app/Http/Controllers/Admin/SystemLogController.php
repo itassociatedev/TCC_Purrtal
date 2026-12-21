@@ -67,7 +67,8 @@ class SystemLogController extends Controller
         $query = SystemLog::with('user')->latest()->orderByDesc('id');
         if ($duty) return $query->where('module', 'like', 'Duty Meal%');
 
-        if (Schema::hasTable('task_module_events')) {
+        // shortcut: the union reads every log on each page; once task events exist, copy them into system_logs.
+        if (Schema::hasTable('task_module_events') && DB::table('task_module_events')->exists()) {
             $logs = DB::table('system_logs')->select(
                 'id', 'user_id', 'module', 'action', 'description', 'ip_address', 'status', 'created_at'
             );

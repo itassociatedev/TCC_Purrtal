@@ -24,13 +24,13 @@ class TicketSla
             'message' => $message, 'details' => $details, 'created_at' => now()]);
     }
 
-    public function notify(Ticket $ticket, string $message, bool $team = false): void
+    public function notify(Ticket $ticket, string $message, bool $team = false, bool $supervisorsOnly = false): void
     {
         // Preview exercises the same clocks and event history but never notifies live accounts.
         if ($ticket->is_preview) return;
         $recipients = $team
             ? User::with(['role','position','department'])->where('status','Active')
-                ->get()->filter(fn ($u) => TicketAccess::notificationRole($u) === 'leader' || $u->id === $ticket->assigned_to)
+                ->get()->filter(fn ($u) => TicketAccess::notificationRole($u) === 'leader' || (!$supervisorsOnly && $u->id === $ticket->assigned_to))
             : collect([$ticket->creator]);
         Notification::send($recipients->filter()->unique('id'), new TicketNotification($ticket->id, "Ticket #{$ticket->ticket_code}: {$message}"));
     }
@@ -41,7 +41,7 @@ class TicketSla
         $ticket->sla_policy = TicketPrioritySettings::policy();
         $ticket->sla_received_at = $received;
         $ticket->sla_state = ['elapsed' => 0, 'running_since' => CarbonImmutable::parse($received)->utc()->toIso8601String(),
-            'acknowledged_at' => null, 'resolved_at' => null, 'paused_at' => null, 'reopen_count' => 0,
+            'acknowledged_at' => null, 'resolved_at' => null, 'reopen_count' => 0,
             'last_update_at' => $this->stamp(), 'alerts' => []];
         $ticket->save();
         $this->activity($ticket, $actor, 'received', 'Ticket received; SLA support time starts at receipt.',
@@ -64,7 +64,7 @@ class TicketSla
         // A later downgrade must not turn a late acknowledgment into an on-time one.
         $responseElapsed = $state['response_result']['elapsed'] ?? $clock->seconds($ticket->sla_received_at, $state['acknowledged_at'] ?? $at);
         $responseTarget = $state['response_result']['target'] ?? ($target['response'] ?? null);
-        // Active/paused timers use the selected target; completed milestones retain
+        // Active timers use the selected target; completed milestones retain
         // their recorded allowance even when global settings or priority later change.
         $stopped = !empty($state['resolved_at']) || !empty($state['workaround_accepted_at']);
         $resolutionTarget = $stopped ? ($state['resolution_result']['target'] ?? ($target['resolution'] ?? null)) : ($target['resolution'] ?? null);
@@ -73,7 +73,7 @@ class TicketSla
         $responseRemaining = $responseTarget !== null ? $responseTarget - $responseElapsed : null;
         $stopped = !empty($state['resolved_at']) || !empty($state['workaround_accepted_at']);
         $resolutionStatus = !$target ? 'Not Set' : ($remaining < 0 ? 'Breached' : ($stopped ? 'Completed'
-            : (!empty($state['paused_at']) ? 'Paused' : ($remaining <= $target['resolution'] * $ticket->sla_policy['warning_remaining'] ? 'At risk' : 'On track'))));
+            : ($remaining <= $target['resolution'] * $ticket->sla_policy['warning_remaining'] ? 'At risk' : 'On track')));
         return [
             'enabled' => true, 'policy_version' => $ticket->sla_policy['version'],
             'label' => $target['label'] ?? 'Not Set', 'timezone' => $ticket->sla_policy['timezone'],
@@ -88,7 +88,6 @@ class TicketSla
             'response_complete' => !empty($state['acknowledged_at']), 'resolution_complete' => $stopped,
             'response_ever_breached' => (bool) ($state['response_ever_breached'] ?? false),
             'resolution_ever_breached' => (bool) ($state['resolution_ever_breached'] ?? false),
-            'paused' => !empty($state['paused_at']), 'pause_reason' => $state['pause_reason'] ?? null,
             'reopen_count' => $state['reopen_count'] ?? 0,
         ];
     }
@@ -115,8 +114,8 @@ class TicketSla
         if (!$ticket->sla_policy) return;
 
         $state = $ticket->sla_state;
-        foreach (['resolved_at', 'resolved_by', 'resolution_result', 'resolution_documentation',
-            'confirmed_at', 'workaround_accepted_at', 'paused_at', 'pause_reason'] as $key) {
+        foreach (['resolved_at', 'resolved_by', 'resolution_score', 'resolution_result', 'resolution_documentation',
+            'confirmed_at', 'workaround_accepted_at'] as $key) {
             unset($state[$key]);
         }
         $state['reopen_count'] = ($state['reopen_count'] ?? 0) + 1;
@@ -125,13 +124,14 @@ class TicketSla
     }
 
     // Called inside the controller's row-lock transaction. The elapsed accumulator
-    // survives reassignment, priority changes, pauses, and resolution/reopen cycles.
+    // survives reassignment, priority changes, review holds and resolution/reopen cycles.
     public function apply(Ticket $ticket, User $actor, string $role, array $data): void
     {
         $action = $data['action'] ?? 'save';
-        // Enforce the removed capability here too, including non-HTTP callers.
-        if ($action === 'pause') {
-            throw ValidationException::withMessages(['action' => 'Pausing the SLA timer is no longer available.']);
+        // Validate before any side effects, including service calls outside the HTTP controller.
+        // Only supported lifecycle actions may change timing or create activity/notifications.
+        if (!in_array($action, ['save', 'reopen', 'acknowledge', 'update', 'delay', 'restore', 'approve_workaround', 'close'], true)) {
+            throw ValidationException::withMessages(['action' => 'This ticket action is not supported.']);
         }
         $oldStatus = $ticket->status;
         $oldPriority = $ticket->priority;
@@ -192,15 +192,6 @@ class TicketSla
                 $this->activity($ticket, $actor, 'acknowledged', $assessment, ['next_steps' => $steps]);
                 $this->notify($ticket, "Acknowledged: {$assessment}. Next steps: {$steps}");
             }
-            if ($action === 'resume') {
-                if (empty($state['paused_at'])) throw ValidationException::withMessages(['action' => 'The ticket is not paused.']);
-                $note = $this->need($data, 'note');
-                $this->activity($ticket, $actor, 'resumed', $note, ['pause_started_at' => $state['paused_at'], 'resumed_at' => $this->stamp()]);
-                $state['paused_at'] = null;
-                $state['pause_reason'] = null;
-                $state['running_since'] = $this->stamp();
-                $this->notify($ticket, 'Resolution timer resumed: '.$note);
-            }
             if (in_array($action, ['restore', 'approve_workaround'])) {
                 $workaround = $this->need($data, 'workaround');
                 $plan = $action === 'approve_workaround' ? $this->need($data, 'recovery_plan') : trim($data['recovery_plan'] ?? '');
@@ -212,8 +203,6 @@ class TicketSla
                     $this->stop($state, $clock);
                     $state['workaround_accepted_at'] = $this->stamp();
                     $state['workaround_accepted_by'] = $actor->id;
-                    $state['paused_at'] = null;
-                    $state['pause_reason'] = null;
                 }
                 $state['restored_at'] = $this->stamp();
                 $state['workaround'] = $workaround;
@@ -233,10 +222,10 @@ class TicketSla
                 $this->stop($state, $clock);
                 $state['resolved_at'] = $this->stamp();
                 $state['resolved_by'] = $actor->id;
+                // Freeze priority and points at permanent resolution; later edits cannot rewrite the award.
+                $state['resolution_score'] = TicketResolutionScore::capture($ticket->priority,$actor->id,$state['resolved_at'],TicketResolutionScore::deadline($ticket,$ticket->priority,false,$state['resolved_at']));
                 $state['resolution_documentation'] = $documentation;
-                $state['paused_at'] = null;
-                $state['pause_reason'] = null;
-                $this->activity($ticket, $actor, 'resolved', $documentation['resolution_details'], $documentation);
+                $this->activity($ticket, $actor, 'resolved', $documentation['resolution_details'], $documentation + ['resolution_score'=>$state['resolution_score']]);
                 $this->notify($ticket, 'Resolved. Please verify service and reply with confirmation or any continuing issue.');
             }
             if ($closing) {
@@ -252,9 +241,7 @@ class TicketSla
                 $state['resolved_at'] = null;
                 $state['workaround_accepted_at'] = null;
                 $state['confirmed_at'] = null;
-                unset($state['resolution_result']);
-                $state['paused_at'] = null;
-                $state['pause_reason'] = null;
+                unset($state['resolution_result'], $state['resolution_score']);
                 $state['running_since'] = $this->stamp();
                 $this->notify($ticket, 'Reopened: '.$reason);
             }
@@ -296,6 +283,14 @@ class TicketSla
             $ticket->sla_state = $state;
         } elseif (!in_array($action, ['save', 'update', 'reopen'])) {
             throw ValidationException::withMessages(['action' => 'Existing tickets are excluded from SLA tracking.']);
+        }
+        // Older untracked tickets still earn resolution points; SLA tracking remains disabled for them.
+        if (!$clock && $desired==='resolved' && $oldStatus!=='resolved') {
+            $state=$ticket->sla_state ?? [];
+            $state['resolved_at']=$this->stamp();$state['resolved_by']=$actor->id;
+            $state['resolution_score']=TicketResolutionScore::capture($ticket->priority,$actor->id,$state['resolved_at'],TicketResolutionScore::deadline($ticket,$ticket->priority,false,$state['resolved_at']));
+            $ticket->sla_state=$state;
+            $this->activity($ticket,$actor,'resolved',$data['note'] ?? 'Ticket resolved.',['resolution_score'=>$state['resolution_score']]);
         }
         if ($desired !== $oldStatus) {
             $this->activity($ticket, $actor, 'status_changed', $data['note'] ?? 'Status updated.', ['from' => $oldStatus, 'to' => $desired]);

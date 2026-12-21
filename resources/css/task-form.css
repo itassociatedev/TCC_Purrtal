@@ -77,8 +77,8 @@
 
 .tm-collab-person-help { font-size: 12px; color: #66758b; margin: 6px 0 18px; }
 .tm-collab-coordinator-details { display: grid; gap: 14px; margin-top: 18px; padding-top: 16px; border-top: 1px solid #e5e7eb; }
-html[data-clinic-theme=dark] .tm-collab-person-help { color: #b9c7db; }
-html[data-clinic-theme=dark] .tm-collab-coordinator-details { border-color: #455268; }
+html[data-clinic-theme=dark] .tm-collab-person-help { color: var(--g-b9c7db,#b9c7db); }
+html[data-clinic-theme=dark] .tm-collab-coordinator-details { border-color: var(--g-455268,#455268); }
 
 .tm-collab-page { display: contents; }
 .tm-collab-page[hidden], .tm-task-create-form button[hidden] { display: none !important; }
@@ -89,8 +89,8 @@ html[data-clinic-theme=dark] .tm-collab-coordinator-details { border-color: #455
 
 .tm-self-approver { display: grid; gap: 4px; margin-top: 14px; padding: 12px; border: 1px solid #dce2eb; border-left: 3px solid #8799b5; border-radius: 6px; }
 .tm-self-approver small, .tm-self-approver span { font-size: 12px; color: #66758b; }
-html[data-clinic-theme=dark] .tm-self-approver { border-color: #455268; }
-html[data-clinic-theme=dark] .tm-self-approver small, html[data-clinic-theme=dark] .tm-self-approver span { color: #b9c7db; }
+html[data-clinic-theme=dark] .tm-self-approver { border-color: var(--g-455268,#455268); }
+html[data-clinic-theme=dark] .tm-self-approver small, html[data-clinic-theme=dark] .tm-self-approver span { color: var(--g-b9c7db,#b9c7db); }
 
 .tm-it-work-choice { margin-top: 16px; padding: 14px; border: 2px solid #8799b5; border-radius: 8px; background: #f2f5fa; }
 .tm-it-work-choice h4 { margin: 0 0 4px; font-size: 14px; }
@@ -99,9 +99,9 @@ html[data-clinic-theme=dark] .tm-self-approver small, html[data-clinic-theme=dar
 .tm-it-work-options button { display: grid; gap: 6px; padding: 12px; text-align: left; border: 1px solid #ccd5e2; border-radius: 7px; background: #fff; color: #25364e; white-space: normal; }
 .tm-it-work-options button span, .tm-it-work-options button small { font-size: 12px; font-weight: 400; }
 .tm-it-work-options button[aria-pressed=true] { border: 2px solid #25364e; background: #e5ecf5; }
-html[data-clinic-theme=dark] .tm-it-work-choice { background: #293649; }
-html[data-clinic-theme=dark] .tm-it-work-options button { background: #202b3a; color: #e0e9f5; border-color: #64758e; }
-html[data-clinic-theme=dark] .tm-it-work-options button[aria-pressed=true] { background: #394b64; border-color: #c4d4ec; }
+html[data-clinic-theme=dark] .tm-it-work-choice { background: var(--g-293649,#293649); }
+html[data-clinic-theme=dark] .tm-it-work-options button { background: var(--g-202b3a,#202b3a); color: #e0e9f5; border-color: var(--g-64758e,#64758e); }
+html[data-clinic-theme=dark] .tm-it-work-options button[aria-pressed=true] { background: var(--g-394b64,#394b64); border-color: #c4d4ec; }
 @media(max-width: 480px) { .tm-it-work-options { grid-template-columns: 1fr; } }
 
 /* Keep the details and schedule compact beside a taller person picker. */
