@@ -437,18 +437,18 @@ class AssetAccountabilityCreationTest extends TestCase
             'branch' => 'Makati',
             'condition' => 'Good',
             'asset_status' => 'New',
-            'accountability_type' => 'personal',
+            'accountability_type' => 'individual',
             'user_id' => $employee->id,
         ])->assertSessionHasNoErrors();
 
         $asset = Asset::where('name', 'Personal Asset')->firstOrFail();
-        $this->assertSame('personal', $asset->accountability_type);
+        $this->assertSame('individual', $asset->accountability_type);
         $this->assertSame($employee->id, $asset->user_id);
         $this->assertSame('Personal Employee', $asset->assigned_personnel);
         $this->assertDatabaseHas('asset_user', [
             'asset_id' => $asset->id,
             'user_id' => $employee->id,
-            'accountability_type' => 'personal',
+            'accountability_type' => 'individual',
             'is_team_leader' => false,
         ]);
     }

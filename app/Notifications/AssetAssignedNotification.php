@@ -21,7 +21,7 @@ class AssetAssignedNotification extends Notification
     {
         $type = $this->assignment->accountability_type === 'shared'
             ? ($this->assignment->is_team_leader ? 'shared (you are the team leader)' : 'shared')
-            : 'personal';
+            : 'individual';
 
         return [
             'module' => 'assets',

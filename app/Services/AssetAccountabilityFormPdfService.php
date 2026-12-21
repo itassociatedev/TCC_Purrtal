@@ -137,7 +137,7 @@ class AssetAccountabilityFormPdfService
 
         $this->firstPageHeader();
         $this->employeeInformation($user);
-        $this->assetSection('Personal Accountability', $personal);
+        $this->assetSection('Individual Accountability', $personal);
         $this->assetSection('Shared Accountability', $shared);
         $this->signoff();
         $this->closePage();

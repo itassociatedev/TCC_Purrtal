@@ -32,7 +32,7 @@ const blankAsset = branch => ({
     name: '', asset_tag: '', category: '', classification: '', department: '',
     branch, user_id: '', assigned_personnel: '', area: '', purchase_date: '', supplier_id: '', supplier_name: '',
     warranty_expiration: '', condition: 'Good', unit_value: 0, qty: 1, asset_status: 'New',
-    accountability_type: 'personal', user_ids: [], team_leader_id: '',
+    accountability_type: 'individual', user_ids: [], team_leader_id: '',
     model_no: '', serial_no: '', color: '', remarks: '', image: null, units: [],
 });
 

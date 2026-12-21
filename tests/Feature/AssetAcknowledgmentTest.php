@@ -45,7 +45,7 @@ class AssetAcknowledgmentTest extends TestCase
     private function assign(User $user, string $tag = 'MKT-00001', ?User $actor = null): AssetAssignment
     {
         $asset = Asset::create(['name' => 'Laptop '.$tag, 'asset_tag' => $tag, 'condition' => 'Good']);
-        app(AssetAccountabilityService::class)->assign($asset, 'personal', [$user->id], $user->id, new AccountabilityContext($actor, 'test'));
+        app(AssetAccountabilityService::class)->assign($asset, 'individual', [$user->id], $user->id, new AccountabilityContext($actor, 'test'));
 
         return AssetAssignment::open()->where('asset_id', $asset->id)->firstOrFail();
     }

@@ -65,7 +65,7 @@ export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) 
                             <div>
                                 <h4 className="text-[11px] font-black text-indigo-500 uppercase tracking-wider">Your accountability</h4>
                                 <p className="mt-1 text-sm text-gray-800">
-                                    {mine.type === 'shared' ? (mine.is_team_leader ? 'Shared — you are the team leader' : `Shared — leader: ${mine.leader_name || 'none yet'}`) : 'Personal'}
+                                    {mine.type === 'shared' ? (mine.is_team_leader ? 'Shared — you are the team leader' : `Shared — leader: ${mine.leader_name || 'none yet'}`) : 'Individual'}
                                     {' · '}assigned {formatDate(mine.assigned_at)}
                                 </p>
                             </div>

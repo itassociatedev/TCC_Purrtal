@@ -94,7 +94,7 @@ class AssetImportBatchController extends Controller
                         $currentUserId = $asset->user_id ? (int) $asset->user_id : null;
                         if ($beforeUserId !== $currentUserId) {
                             if ($beforeUserId) {
-                                $accountability->assign($asset, 'personal', [$beforeUserId], $beforeUserId, $ctx);
+                                $accountability->assign($asset, 'individual', [$beforeUserId], $beforeUserId, $ctx);
                             } else {
                                 $accountability->release($asset, 'import_reversed', $ctx);
                             }

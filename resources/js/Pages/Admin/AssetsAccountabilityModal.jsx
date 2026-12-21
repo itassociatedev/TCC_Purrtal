@@ -40,7 +40,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
     const [branch, setBranch] = useState(valueOf(asset?.branch));
     const [department, setDepartment] = useState(valueOf(asset?.department));
     const [area, setArea] = useState(valueOf(asset?.area));
-    const form = useForm({ type: 'personal', user_ids: [], team_leader_id: null });
+    const form = useForm({ type: 'individual', user_ids: [], team_leader_id: null });
     const [droppedHolders, setDroppedHolders] = useState([]);
 
     useEffect(() => {
@@ -72,7 +72,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                 : Number(orgLeader?.id || '') || null)
             : (userIds.includes(Number(existingLeader?.id)) ? Number(existingLeader.id) : (Number(userIds[0] || '') || null));
 
-        form.setData({ type: isShared ? 'shared' : 'personal', user_ids: userIds, team_leader_id: leaderId });
+        form.setData({ type: isShared ? 'shared' : 'individual', user_ids: userIds, team_leader_id: leaderId });
         setDroppedHolders(currentHolders.filter(user => !pickableIds.has(Number(user.id))).map(user => user.name || `Employee #${user.id}`));
         setBranch(nextBranch);
         setDepartment(nextDepartment);
@@ -126,7 +126,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
     const toggleUser = userId => {
         const id = Number(userId);
         const currentIds = (form.data.user_ids || []).map(Number);
-        if (form.data.type === 'personal') {
+        if (form.data.type === 'individual') {
             const selected = currentIds.includes(id) ? [] : [id];
             form.setData({ user_ids: selected, team_leader_id: selected[0] || null });
             return;
@@ -169,7 +169,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
     };
     const unassign = () => {
         setIsSubmitting(true);
-        router.post(route('admin.assets.accountability', asset.id), { type: 'personal', user_ids: [], team_leader_id: null, branch, department, area }, {
+        router.post(route('admin.assets.accountability', asset.id), { type: 'individual', user_ids: [], team_leader_id: null, branch, department, area }, {
             preserveScroll: true,
             onSuccess: () => { setIsSubmitting(false); onSubmit?.(); onClose(); },
             onError: () => setIsSubmitting(false),
@@ -202,13 +202,13 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                 <label className="flex items-center gap-2">
                                     <input
                                         type="radio"
-                                        checked={form.data.type === 'personal'}
+                                        checked={form.data.type === 'individual'}
                                         onChange={() => {
                                             const selected = Number(form.data.team_leader_id || form.data.user_ids?.[0] || '') || null;
-                                            form.setData({ type: 'personal', user_ids: selected ? [selected] : [], team_leader_id: selected });
+                                            form.setData({ type: 'individual', user_ids: selected ? [selected] : [], team_leader_id: selected });
                                         }}
                                     />
-                                    Personal (one employee)
+                                    Individual (one employee)
                                 </label>
                                 <label className="flex items-center gap-2">
                                     <input
@@ -248,8 +248,8 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
 
                         <div>
                             <label className="mb-2 block text-sm font-medium text-gray-700">Team Leader</label>
-                            {form.data.type === 'personal' ? (
-                                <p className="text-xs text-gray-500">The selected personal assignee is the accountable employee.</p>
+                            {form.data.type === 'individual' ? (
+                                <p className="text-xs text-gray-500">The selected individual assignee is the accountable employee.</p>
                             ) : (
                                 <select
                                     value={form.data.team_leader_id || ''}

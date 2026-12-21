@@ -26,7 +26,7 @@ class AssetOffboardingTest extends TestCase
     private function give(User $user, string $tag = 'MKT-00001', string $name = 'Laptop'): Asset
     {
         $asset = Asset::create(['name' => $name, 'asset_tag' => $tag]);
-        app(AssetAccountabilityService::class)->assign($asset, 'personal', [$user->id], $user->id, new AccountabilityContext(null, 'test'));
+        app(AssetAccountabilityService::class)->assign($asset, 'individual', [$user->id], $user->id, new AccountabilityContext(null, 'test'));
 
         return $asset;
     }
@@ -52,7 +52,7 @@ class AssetOffboardingTest extends TestCase
 
         $message = session('errors')->first('assets');
         $this->assertStringContainsString('Ana Cruz', $message);
-        $this->assertStringContainsString('MKT-00001 Laptop (personal)', $message);
+        $this->assertStringContainsString('MKT-00001 Laptop (individual)', $message);
         $this->assertStringContainsString('MKT-00009 Printer (shared, team leader)', $message);
         $this->assertSame('Active', $holder->fresh()->status);
     }
@@ -189,7 +189,7 @@ class AssetOffboardingTest extends TestCase
         // Giving a disabled employee a new asset: refused.
         $other = Asset::create(['name' => 'Mouse', 'asset_tag' => 'MKT-00010']);
         try {
-            $service->assign($other, 'personal', [$member->id], $member->id, new AccountabilityContext(null, 'test'));
+            $service->assign($other, 'individual', [$member->id], $member->id, new AccountabilityContext(null, 'test'));
             $this->fail('Expected a validation error.');
         } catch (ValidationException $exception) {
             $this->assertStringContainsString($member->name, $exception->errors()['user_ids'][0]);
@@ -205,7 +205,7 @@ class AssetOffboardingTest extends TestCase
         $holder->update(['status' => 'Disabled']);
 
         $this->actingAs($this->admin())->post(route('admin.assets.accountability', $asset), [
-            'type' => 'personal', 'user_ids' => [$successor->id],
+            'type' => 'individual', 'user_ids' => [$successor->id],
         ])->assertSessionHasNoErrors();
 
         $this->assertSame($successor->id, $asset->fresh()->user_id);

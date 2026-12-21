@@ -60,7 +60,7 @@ Verify: a forbidden page redirects to the dashboard; a forbidden action returns 
 - [ ] The Acknowledgment column/filter and "Mark Paper Acknowledged" button must **not** exist.
 
 ### 3.2 Transfer dialog (single asset)
-- [ ] Personal vs Shared; choose employees, team leader; searchable list; shared team auto-fills from branch/department.
+- [ ] Individual vs Shared; choose employees, team leader; searchable list; shared team auto-fills from branch/department.
 - [ ] Branch, Department, Area fields: changing Branch resets an Area that does not belong to it; saved values appear on the asset.
 - [ ] **Unassign** clears all holders.
 - [ ] A disabled employee who holds the asset shows the warning and is removed on save.
@@ -141,9 +141,9 @@ Every list below must show the same control, Previous / **Page [n] of N** / Next
 ## 4. My Assets (Profile page)
 
 Log in as a plain employee with assets assigned (assign one personal and one shared via the Transfer dialog as the Supervisor).
-- [ ] Summary tiles: **Personal, Shared, Open requests** (no "Pending acknowledgment" tile).
+- [ ] Summary tiles: **Individual, Shared, Open requests** (no "Pending acknowledgment" tile).
 - [ ] **No acknowledge banner, no Acknowledge button, no Acknowledged/Pending badge** anywhere, including the asset details modal and the holders list of a shared asset.
-- [ ] Tabs for Personal and Shared, search box, list paginated (Previous / Page / Next).
+- [ ] Tabs for Individual and Shared, search box, list paginated (Previous / Page / Next).
 - [ ] Open an asset: details modal with photo preview, "Your accountability" panel (type, leader, assigned date), holders of a shared asset.
 - [ ] **Report an issue** (type + description + optional photo) creates a staff request visible to IT; button disables while one is open.
 - [ ] **Request return** is offered for personal assets and for the shared-asset leader only; disabled while one is open.

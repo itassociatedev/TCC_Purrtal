@@ -20,7 +20,7 @@ class MyAssetController extends Controller
         return redirect()->route('profile.edit', $assetId > 0 ? ['asset' => $assetId] : ['assets' => 1]);
     }
 
-    /** Everyone can export the assets they are accountable for (personal and shared), whatever the branch. */
+    /** Everyone can export the assets they are accountable for (individual and shared), whatever the branch. */
     public function exportExcel()
     {
         // Same list as the My Assets page (the accountability ledger).
@@ -41,7 +41,7 @@ class MyAssetController extends Controller
         $mine = MyAccountability::for($user);
         $pdf = app(AccountabilityPdfService::class)->render(
             $user,
-            $mine->personal(),
+            $mine->individual(),
             $mine->shared(),
             $mine->openRows,
         );

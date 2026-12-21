@@ -236,7 +236,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         id: '', name: '', asset_tag: '', category: '', classification: '', department: '',
         branch: '', user_id: '', assigned_personnel: '', area: '', purchase_date: '', supplier_id: '', supplier_name: '',
         warranty_expiration: '', condition: 'Good', unit_value: 0, qty: 1, asset_status: 'New',
-        accountability_type: 'personal', user_ids: [], team_leader_id: '',
+        accountability_type: 'individual', user_ids: [], team_leader_id: '',
         model_no: '', serial_no: '', color: '', remarks: '', image: null
     });
     const categoryOptionsFor = selected => [...new Set([...configuredCategories, ...(selected ? [selected] : [])])].sort();
@@ -252,7 +252,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
 
     const bulkTransferForm = useForm({
-        ids: [], user_id: '', user_ids: [], team_leader_id: '', accountability_type: 'personal', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
+        ids: [], user_id: '', user_ids: [], team_leader_id: '', accountability_type: 'individual', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
     });
     const transferScopeRef = useRef(null);
     const selectedTransferUsers = useMemo(() => (data?.user_ids || []).map(id => safeUsers.find(user => Number(user.id) === Number(id))).filter(Boolean), [data?.user_ids, safeUsers]);
@@ -855,9 +855,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const openTransferModal = (asset) => {
         clearErrors();
         const existingIds = asset?.accountableUsers?.map(user => Number(user.id)) || (asset?.user_id ? [Number(asset.user_id)] : []);
-        const type = asset?.accountability_type === 'shared' ? 'shared' : 'personal';
+        const type = asset?.accountability_type === 'shared' ? 'shared' : 'individual';
         transferScopeRef.current = null;
-        setData({ ...asset, user_id: type === 'personal' ? (asset?.user_id || '') : '', user_ids: existingIds, team_leader_id: asset?.accountableUsers?.find(user => user.pivot?.is_team_leader)?.id || (type === 'personal' ? existingIds[0] || '' : ''), accountability_type: type, assigned_personnel: '', department: asset?.department || '', branch: getBranchValue(asset?.branch), area: asset?.area || '', asset_status: 'Assigned', supplier_id: asset?.supplier_id || '' });
+        setData({ ...asset, user_id: type === 'individual' ? (asset?.user_id || '') : '', user_ids: existingIds, team_leader_id: asset?.accountableUsers?.find(user => user.pivot?.is_team_leader)?.id || (type === 'individual' ? existingIds[0] || '' : ''), accountability_type: type, assigned_personnel: '', department: asset?.department || '', branch: getBranchValue(asset?.branch), area: asset?.area || '', asset_status: 'Assigned', supplier_id: asset?.supplier_id || '' });
         setUserSearchTerm('');
         setSharedEmployeeSearch('');
         setIsSharedEmployeeDropdownOpen(false);
@@ -874,7 +874,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
     const unassignTransferAsset = () => {
         if (!data.id) return;
-        router.post(route('admin.assets.accountability', data.id), { type: 'personal', user_ids: [], team_leader_id: null, branch: data.branch, department: data.department, area: data.area }, { preserveScroll: true, onSuccess: () => closeTransferModal() });
+        router.post(route('admin.assets.accountability', data.id), { type: 'individual', user_ids: [], team_leader_id: null, branch: data.branch, department: data.department, area: data.area }, { preserveScroll: true, onSuccess: () => closeTransferModal() });
     };
     
     const handleSubmit = (e) => { 
@@ -1853,7 +1853,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         ) : (viewingAsset?.user ? viewingAsset?.user?.name : (viewingAsset?.assigned_personnel || '-'))}
                                     </span>
                                 </div>
-                                <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Accountability:</span><span className="font-black text-gray-900 text-xs capitalize">{viewingAsset?.accountability_type || 'personal'}</span></div>
+                                <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Accountability:</span><span className="font-black text-gray-900 text-xs capitalize">{viewingAsset?.accountability_type === 'shared' ? 'Shared' : 'Individual'}</span></div>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Branch:</span> <span className="font-black text-gray-900 text-xs">{getBranchValue(viewingAsset?.branch) || 'N/A'}</span></div>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Department:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.department || 'N/A'}</span></div>
                                 <div className="flex justify-between pb-1"><span className="text-gray-500 font-bold text-xs">Area:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.area || 'N/A'}</span></div>
@@ -1946,7 +1946,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     <h2 className="text-xl font-black text-gray-900 mb-6 uppercase tracking-wider">Bulk Transfer Assets</h2>
                     <div className="space-y-4">
                         <div className="flex gap-5 text-sm font-bold">
-                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'personal'} onChange={() => bulkTransferForm.setData({ accountability_type: 'personal', user_ids: [], team_leader_id: '' })} /> Personal</label>
+                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'individual'} onChange={() => bulkTransferForm.setData({ accountability_type: 'individual', user_ids: [], team_leader_id: '' })} /> Individual</label>
                             <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'shared'} onChange={() => bulkTransferForm.setData('accountability_type', 'shared')} /> Shared</label>
                         </div>
                         {bulkTransferForm.data.accountability_type === 'shared' && <div className="border rounded-md p-3 max-h-48 overflow-y-auto">

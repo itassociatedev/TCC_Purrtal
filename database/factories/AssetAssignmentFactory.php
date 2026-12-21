@@ -19,7 +19,7 @@ class AssetAssignmentFactory extends Factory
             'asset_tag' => fn (array $a) => Asset::find($a['asset_id'])?->asset_tag ?? 'MKT-00000',
             'user_id' => User::factory(),
             'user_name' => fn (array $a) => User::find($a['user_id'])?->name ?? 'Unknown',
-            'accountability_type' => 'personal',
+            'accountability_type' => 'individual',
             'is_team_leader' => false,
             'assigned_at' => now(),
             'source' => 'edit',

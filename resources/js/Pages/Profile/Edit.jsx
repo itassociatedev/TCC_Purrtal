@@ -19,16 +19,16 @@ const formatDate = (value) => {
 export default function Edit({ mustVerifyEmail, status, accountability = {}, issueTypes }) {
 
     const dashboardLinks = getDashboardLinks();
-    const summary = accountability.summary || { personal: 0, shared: 0, pending: 0, open_requests: 0 };
-    const lists = { personal: accountability.personal || [], shared: accountability.shared || [] };
-    const hasAssets = lists.personal.length + lists.shared.length > 0;
-    const [tab, setTab] = useState('personal');
-    const [pages, setPages] = useState({ personal: 1, shared: 1 });
+    const summary = accountability.summary || { individual: 0, shared: 0, pending: 0, open_requests: 0 };
+    const lists = { individual: accountability.individual || [], shared: accountability.shared || [] };
+    const hasAssets = lists.individual.length + lists.shared.length > 0;
+    const [tab, setTab] = useState('individual');
+    const [pages, setPages] = useState({ individual: 1, shared: 1 });
     const [search, setSearch] = useState('');
     const sectionRef = useRef(null);
 
     // Kept by id, so the dialogs show fresh data after an action. The shown asset stays set while a dialog closes.
-    const allAssets = [...lists.personal, ...lists.shared];
+    const allAssets = [...lists.individual, ...lists.shared];
     const [details, setDetails] = useState({ open: false, id: null });
     const [action, setAction] = useState({ open: false, mode: 'issue', id: null });
     const assetById = (id) => allAssets.find(asset => asset.id === id) || null;
@@ -41,7 +41,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
         sectionRef.current?.scrollIntoView({ block: 'start' });
         const requested = assetById(Number(params.get('asset')));
         if (requested) {
-            setTab(requested.type === 'shared' ? 'shared' : 'personal');
+            setTab(requested.type === 'shared' ? 'shared' : 'individual');
             setDetails({ open: true, id: requested.id });
         }
     }, []);
@@ -91,7 +91,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                             </header>
 
                             <dl className="mt-6 grid grid-cols-3 gap-3">
-                                {[['Personal', summary.personal], ['Shared', summary.shared], ['Open requests', summary.open_requests]].map(([label, value]) => (
+                                {[['Individual', summary.individual], ['Shared', summary.shared], ['Open requests', summary.open_requests]].map(([label, value]) => (
                                     <div key={label} className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
                                         <dt className="text-[11px] font-black uppercase tracking-tighter text-gray-500">{label}</dt>
                                         <dd className="text-2xl font-black text-gray-900">{value}</dd>
@@ -100,7 +100,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                             </dl>
 
                             <div className="mt-6 flex gap-2 border-b border-gray-200" role="tablist" aria-label="Accountability type">
-                                {[['personal', 'Personal'], ['shared', 'Shared']].map(([key, label]) => (
+                                {[['individual', 'Individual'], ['shared', 'Shared']].map(([key, label]) => (
                                     <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => { setTab(key); setSearch(''); }} className={`px-4 py-2 text-xs font-black uppercase tracking-wider border-b-2 ${tab === key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
                                         {label} ({lists[key].length})
                                     </button>
@@ -108,7 +108,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                             </div>
 
                             {lists[tab].length > PER_PAGE && (
-                                <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPages({ personal: 1, shared: 1 }); }} placeholder="Search by name, tag or serial number" aria-label="Search my assets" className="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm sm:max-w-sm" />
+                                <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPages({ individual: 1, shared: 1 }); }} placeholder="Search by name, tag or serial number" aria-label="Search my assets" className="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm sm:max-w-sm" />
                             )}
 
                             <ul className="divide-y divide-gray-100">

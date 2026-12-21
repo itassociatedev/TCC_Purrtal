@@ -35,11 +35,11 @@ final class HeldAssets
         ])->values());
     }
 
-    /** "GH-00001 Aircon (shared, team leader); MKT-00002 Laptop (personal)" */
+    /** "GH-00001 Aircon (shared, team leader); MKT-00002 Laptop (individual)" */
     public static function describe(Collection $held): string
     {
         return $held->map(function (array $item) {
-            $kind = $item['type'] === 'shared' ? ($item['is_team_leader'] ? 'shared, team leader' : 'shared') : 'personal';
+            $kind = $item['type'] === 'shared' ? ($item['is_team_leader'] ? 'shared, team leader' : 'shared') : 'individual';
 
             return trim($item['asset_tag'].' '.($item['name'] ?? '')).' ('.$kind.')';
         })->implode('; ');

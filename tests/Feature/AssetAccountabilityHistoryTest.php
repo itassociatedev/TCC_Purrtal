@@ -51,8 +51,8 @@ class AssetAccountabilityHistoryTest extends TestCase
         $b = User::factory()->create(['name' => 'Ben Dy']);
         $asset = Asset::create(['name' => 'Laptop', 'asset_tag' => 'MKT-00001']);
 
-        $this->actingAs($admin)->post(route('admin.assets.accountability', $asset), ['type' => 'personal', 'user_ids' => [$a->id]])->assertSessionHasNoErrors();
-        $this->actingAs($admin)->post(route('admin.assets.accountability', $asset), ['type' => 'personal', 'user_ids' => [$b->id]])->assertSessionHasNoErrors();
+        $this->actingAs($admin)->post(route('admin.assets.accountability', $asset), ['type' => 'individual', 'user_ids' => [$a->id]])->assertSessionHasNoErrors();
+        $this->actingAs($admin)->post(route('admin.assets.accountability', $asset), ['type' => 'individual', 'user_ids' => [$b->id]])->assertSessionHasNoErrors();
         $this->actingAs($admin)->post(route('admin.assets.unassign'), ['ids' => [$asset->id]])->assertSessionHasNoErrors();
 
         $rows = AssetAssignment::where('asset_id', $asset->id)->orderBy('id')->get();
@@ -88,10 +88,10 @@ class AssetAccountabilityHistoryTest extends TestCase
     {
         $a = User::factory()->create();
         $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00003']);
-        $this->service()->assign($asset, 'personal', [$a->id], $a->id, $this->ctx());
+        $this->service()->assign($asset, 'individual', [$a->id], $a->id, $this->ctx());
         AssetAssignment::query()->update(['acknowledged_at' => now(), 'acknowledgment_method' => 'paper']);
 
-        $this->service()->assign($asset->fresh(), 'personal', [$a->id], $a->id, $this->ctx());
+        $this->service()->assign($asset->fresh(), 'individual', [$a->id], $a->id, $this->ctx());
 
         $this->assertSame(1, AssetAssignment::count());
         $this->assertNotNull(AssetAssignment::first()->acknowledged_at);
@@ -105,7 +105,7 @@ class AssetAccountabilityHistoryTest extends TestCase
         $employee = User::factory()->create();
         $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00004']);
 
-        $this->actingAs($associate)->post(route('admin.assets.accountability', $asset), ['type' => 'personal', 'user_ids' => [$employee->id]]);
+        $this->actingAs($associate)->post(route('admin.assets.accountability', $asset), ['type' => 'individual', 'user_ids' => [$employee->id]]);
         $change = \App\Models\AssetChangeRequest::where('requested_by', $associate->id)->firstOrFail();
         $this->actingAs($supervisor)->post(route('admin.assets.approvals.approve', $change))->assertSessionHasNoErrors();
 
@@ -122,8 +122,8 @@ class AssetAccountabilityHistoryTest extends TestCase
         $a = User::factory()->create();
         $b = User::factory()->create(['name' => 'Ben Dy']);
         $asset = Asset::create(['name' => 'Laptop', 'asset_tag' => 'MKT-00005']);
-        $this->service()->assign($asset, 'personal', [$a->id], $a->id, $this->ctx());
-        $this->service()->assign($asset->fresh(), 'personal', [$b->id], $b->id, $this->ctx());
+        $this->service()->assign($asset, 'individual', [$a->id], $a->id, $this->ctx());
+        $this->service()->assign($asset->fresh(), 'individual', [$b->id], $b->id, $this->ctx());
 
         $this->actingAs($supervisor)->post(route('admin.assets.archive', $asset), ['proof_photo' => UploadedFile::fake()->image('broken.jpg')])->assertSessionHasNoErrors();
         $this->assertSame(0, AssetAssignment::open()->count());
@@ -168,7 +168,7 @@ class AssetAccountabilityHistoryTest extends TestCase
     {
         $a = User::factory()->create(['name' => 'Gone Person']);
         $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00007']);
-        $this->service()->assign($asset, 'personal', [$a->id], $a->id, $this->ctx());
+        $this->service()->assign($asset, 'individual', [$a->id], $a->id, $this->ctx());
         $this->service()->release($asset->fresh(), 'unassigned', $this->ctx());
 
         // An existing user observer logs the deletion as the logged-in user.
@@ -209,7 +209,7 @@ class AssetAccountabilityHistoryTest extends TestCase
     {
         $a = User::factory()->create(['name' => 'Ana Cruz']);
         $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00010']);
-        $this->service()->assign($asset, 'personal', [$a->id], $a->id, $this->ctx());
+        $this->service()->assign($asset, 'individual', [$a->id], $a->id, $this->ctx());
 
         $this->actingAs($this->admin())->getJson(route('admin.assets.accountability-history', $asset))
             ->assertOk()
