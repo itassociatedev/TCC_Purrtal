@@ -129,8 +129,7 @@ Where this differs from the older sections below, this section wins. It covers t
   approval stops until the approver chooses "Approve anyway" (`people()`). Requests sent before this have nothing to compare.
 - **`php artisan notifications:delete-old-read`** deletes notifications read over 90 days ago (`--pretend` only counts).
   It is not scheduled yet: the owner decides after seeing the count.
-- **The old CSV export (`AssetExportController::export`, page `AssetMasterlist.jsx`) has no route on purpose.** The Excel
-  export on Asset Overview replaced it. `masterlist.pdf` still works.
+- **The old CSV import and CSV export are deleted**, with their pages. Use the Excel import and the Excel export. The label `admin.assets.import` stays so old history still reads well.
 
 **To do later (nobody has started)**
 

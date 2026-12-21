@@ -395,7 +395,7 @@ test('a super admin role without an asset position cannot archive, list or resto
     $controller = app(AssetArchiveController::class);
 
     expect(fn () => $controller->archive(archiveRequest(), $other))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
-        ->and(fn () => $controller->archived())->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
+        ->and(fn () => $controller->archived(archiveRequest()))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class)
         ->and(fn () => $controller->restore(archiveRequest([], []), $snapshot))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
 });
 

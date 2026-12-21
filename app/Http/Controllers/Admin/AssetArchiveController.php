@@ -30,20 +30,56 @@ class AssetArchiveController extends Controller
 {
     use AuthorizesAssetChanges;
 
-    public function archived()
+    /** What each sortable column sorts by. Only these reach the query. */
+    private const ARCHIVED_SORTS = [
+        'name' => 'name',
+        'asset_tag' => 'asset_tag',
+        'category' => 'category',
+        'department' => 'department',
+        'branch' => 'branch',
+        'archived_at' => 'archived_at',
+        'archiver' => '(select users.name from users where users.id = archived_assets.archived_by)',
+        'archive_reason' => 'archive_reason',
+    ];
+
+    private const ARCHIVED_PER_PAGE = 10;
+
+    public function archived(Request $request)
     {
-        $user = Auth::user();
+        $user = $request->user();
         abort_unless(AssetAccess::canViewArchived($user), 403, 'Only executives and the IT Supervisor can view every archived asset.');
 
+        $search = trim((string) ($request->validate(['search' => ['nullable', 'string', 'max:120']])['search'] ?? ''));
+        $sort = $request->query('sort');
+        $sort = is_string($sort) && isset(self::ARCHIVED_SORTS[$sort]) ? $sort : null;
+        $direction = $request->query('direction') === 'desc' ? 'desc' : 'asc';
+
+        $query = ArchivedAsset::query()
+            ->with(['archiver:id,name', 'archiveRequester:id,name'])
+            ->when($search !== '', fn ($query) => $query->whereAny(['name', 'asset_tag', 'category', 'department', 'branch'], 'like', '%'.$search.'%'))
+            // Blanks stay at the bottom in both directions.
+            ->when($sort, fn ($query) => $query
+                ->orderByRaw('case when coalesce('.self::ARCHIVED_SORTS[$sort].", '') = '' then 1 else 0 end")
+                ->orderByRaw(self::ARCHIVED_SORTS[$sort].' '.$direction))
+            ->latest('archived_at')
+            ->orderBy('id');
+        // Restoring the last row of the last page opens the page before it, not an empty one.
+        $found = $query->count();
+        $page = min(max(1, (int) $request->query('page', 1)), max(1, (int) ceil($found / self::ARCHIVED_PER_PAGE)));
+
         return Inertia::render('Admin/ArchivedAssets', [
-            'assets' => ArchivedAsset::query()
-                ->with(['user', 'supplier', 'archiver:id,name', 'archiveRequester:id,name'])
-                ->latest('archived_at')
-                ->get()
-                ->each(fn (ArchivedAsset $asset) => $asset->setAttribute(
-                    'proof_url',
-                    $asset->archive_proof_path ? route('admin.assets.archived.proof', $asset) : null
-                )),
+            'assets' => $query->paginate(
+                self::ARCHIVED_PER_PAGE,
+                ['id', 'name', 'asset_tag', 'category', 'department', 'branch', 'archived_at', 'archived_by', 'archive_requested_by', 'archive_reason', 'archive_proof_path'],
+                'page',
+                $page,
+                $found
+            )->through(fn (ArchivedAsset $asset) => $asset->setAttribute(
+                'proof_url',
+                $asset->archive_proof_path ? route('admin.assets.archived.proof', $asset) : null
+            )),
+            'total' => ArchivedAsset::count(),
+            'filters' => ['search' => $search, 'sort' => $sort, 'direction' => $direction],
             'canRestore' => AssetAccess::canDirectly($user, AssetAccess::RESTORE),
         ]);
     }
@@ -103,7 +139,8 @@ class AssetArchiveController extends Controller
         $proofAssetBranch = $asset->branch;
         $proofPath = $archiver->storeProof($request->file('proof_photo'));
         try {
-            $proofUpload = $archiver->uploadProof($asset, $proofPath);
+            // An approval runs inside a transaction: assets:upload-held-proofs uploads the photo afterwards, so no row waits for OneDrive.
+            $proofUpload = $this->isApprovalReplay($request) ? ['held' => true] : $archiver->uploadProof($asset, $proofPath);
         } catch (\Throwable $exception) {
             Storage::disk('local')->delete($proofPath);
             Log::warning('Asset archive proof could not be saved to OneDrive.', [
@@ -139,7 +176,7 @@ class AssetArchiveController extends Controller
             throw $exception;
         }
 
-        return back()->with('success', 'Asset moved to Archived Assets.'.(($proofUpload['held'] ?? false) ? self::PROOF_HELD_NOTE : ''));
+        return back()->with('success', 'Asset moved to Archived Assets.'.(($proofUpload['held'] ?? false) && !$this->isApprovalReplay($request) ? self::PROOF_HELD_NOTE : ''));
     }
 
     public function restore(Request $request, ArchivedAsset $archivedAsset)
@@ -321,7 +358,8 @@ class AssetArchiveController extends Controller
         }
 
         $proofUploads = [];
-        $held = false;
+        // An approval runs inside a transaction, so its photos are uploaded afterwards, as in archive().
+        $held = $this->isApprovalReplay($request);
         try {
             foreach ($data['ids'] as $id) {
                 $assetId = (int) $id;
@@ -393,6 +431,6 @@ class AssetArchiveController extends Controller
             Log::info("Assets bulk archived by User " . Auth::id() . " - Count: " . $count);
         }
 
-        return back()->with('success', "Moved {$count} asset(s) to Archived Assets.".($held ? self::PROOF_HELD_NOTE : ''));
+        return back()->with('success', "Moved {$count} asset(s) to Archived Assets.".($held && !$this->isApprovalReplay($request) ? self::PROOF_HELD_NOTE : ''));
     }
 }

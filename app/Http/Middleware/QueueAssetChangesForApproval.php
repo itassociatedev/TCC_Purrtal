@@ -30,7 +30,6 @@ class QueueAssetChangesForApproval
         'admin.assets.bulk-transfer' => AssetAccess::ASSIGN,
         'admin.assets.unassign' => AssetAccess::ASSIGN,
         'admin.assets.accountability' => AssetAccess::ASSIGN,
-        'admin.assets.import' => AssetAccess::IMPORT,
         'admin.assets.import-workbook' => AssetAccess::IMPORT,
         'admin.assets.import-batches.reverse' => AssetAccess::REVERSE_IMPORT,
         'admin.assets.archived.restore' => AssetAccess::RESTORE,

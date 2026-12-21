@@ -5,17 +5,12 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
-use App\Models\Branch;
-use App\Models\Department;
-use App\Models\Supplier;
 use App\Models\SystemLog;
-use App\Models\User;
 use App\Services\AssetStickerPdfService;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -98,152 +93,6 @@ class AssetExportController extends Controller
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'attachment; filename="asset-sticker-'.$safeTag.'.pdf"',
         ]);
-    }
-
-    // 🟢 FIXED: Export function rewritten to avoid closure scope issues, match React headers, and fix Excel '#' dates
-    public function export(Request $request)
-    {
-        $user = $request->user();
-        abort_unless(AssetAccess::allows($user, AssetAccess::EXPORT), 403);
-
-        try {
-            SystemLog::create([
-                'user_id' => Auth::id(),
-                'action' => 'Export',
-                'module' => 'Asset Management Module',
-                'description' => "Exported Asset records to CSV.",
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent()
-            ]);
-        } catch (\Exception $e) {
-            Log::info("Asset records exported by User " . Auth::id());
-        }
-
-        $assets = Asset::visibleTo($user)->with(['user', 'supplier', 'photoSubmissions'])->latest()->get();
-        $fileName = "assets_records_export_" . date('Y-m-d') . ".csv";
-
-        $headers = [
-            "Content-type"        => "text/csv",
-            "Content-Disposition" => "attachment; filename=$fileName",
-            "Pragma"              => "no-cache",
-            "Cache-Control"       => "must-revalidate, post-check=0, pre-check=0",
-            "Expires"             => "0"
-        ];
-
-        return response()->streamDownload(function() use ($assets) {
-            $file = fopen('php://output', 'w');
-            // Write UTF-8 BOM so Excel opens it properly
-            fprintf($file, chr(0xEF).chr(0xBB).chr(0xBF));
-
-            // Headers exactly matching Assets.jsx
-            fputcsv($file, [
-                'Asset Name', 'Asset Tag', 'Serial No.', 'Model No.', 'Color', 
-                'Category', 'Status', 'Condition', 'Assigned Personnel', 
-                'Department', 'Branch', 'Area', 'Supplier', 'Purchased Date', 
-                'Warranty Exp.', 'Depreciation (Months)', 'Qty', 'Unit Value', 'Total Value',
-                'Acc. Depreciation', 'Current Book Value', 'Photo Link'
-            ]);
-
-            foreach ($assets as $asset) {
-                $personnelName = $asset->user ? $asset->user->name : ($asset->assigned_personnel ?: '-');
-                
-                $branchName = '-';
-                if ($asset->branch) {
-                    if (is_string($asset->branch) && str_starts_with($asset->branch, '{')) {
-                        $decoded = json_decode($asset->branch);
-                        $branchName = $decoded->name ?? $asset->branch;
-                    } else {
-                        $branchName = is_object($asset->branch) ? ($asset->branch->name ?? '') : $asset->branch;
-                    }
-                }
-
-                // Format Dates (fixes Excel '#')
-                $pDateStr = $asset->purchase_date ? date('M d, Y', strtotime($asset->purchase_date)) : '-';
-                $wDateStr = $asset->warranty_expiration ? date('M d, Y', strtotime($asset->warranty_expiration)) : '-';
-
-                // Calculate Depreciation Months
-                $monthsStr = '-';
-                if ($asset->purchase_date) {
-                    $pTime = strtotime($asset->purchase_date);
-                    if ($pTime) {
-                        $diffDays = floor((time() - $pTime) / 86400);
-                        $months = round($diffDays / 30.44);
-                        $monthsStr = max(0, $months) . ' Months';
-                    }
-                }
-
-                // Calculate Financials
-                $qty = $asset->qty ?? 1;
-                $unitValue = $asset->unit_value ?? 0;
-                $originalValue = $asset->total_value ?? ($unitValue * $qty);
-                $accumulated = 0;
-                $current = $originalValue;
-
-                if ($asset->purchase_date && $originalValue > 0) {
-                    $pTime = strtotime($asset->purchase_date);
-                    if ($pTime) {
-                        $pYear = (int)date('Y', $pTime);
-                        $pMonth = (int)date('n', $pTime);
-                        $pDay = (int)date('j', $pTime);
-                        
-                        $tYear = (int)date('Y');
-                        $tMonth = (int)date('n');
-                        $tDay = (int)date('j');
-
-                        $monthsAlive = (($tYear - $pYear) * 12) + ($tMonth - $pMonth);
-                        if ($tDay < $pDay) {
-                            $monthsAlive--;
-                        }
-                        $monthsAlive = max(0, $monthsAlive);
-
-                        $depreciationRatio = min($monthsAlive / 60, 1); // 60 months (5 years)
-                        $accumulated = $originalValue * $depreciationRatio;
-                        $current = $originalValue - $accumulated;
-                    }
-                }
-
-                fputcsv($file, [
-                    $asset->name ?? '-',
-                    $asset->asset_tag ?? '-',
-                    $asset->serial_no ?: '-',
-                    $asset->model_no ?: '-',
-                    $asset->color ?: '-',
-                    $asset->category ?: '-',
-                    $asset->asset_status ?: 'New',
-                    $asset->condition ?: 'Good',
-                    $personnelName,
-                    $asset->department ?: '-',
-                    $branchName,
-                    $asset->area ?: '-',
-                    $asset->supplier_name ?: '-',
-                    $pDateStr,
-                    $wDateStr,
-                    $monthsStr, 
-                    $qty,
-                    $unitValue,
-                    $originalValue,
-                    number_format($accumulated, 2, '.', ''),
-                    number_format($current, 2, '.', ''),
-                    $this->assetPhotoLink($asset)
-                ]);
-            }
-            fclose($file);
-        }, $fileName, $headers);
-    }
-
-    private function assetPhotoLink(Asset $asset): string
-    {
-        $approved = $asset->photoSubmissions
-            ->where('status', 'approved')
-            ->whereNotNull('onedrive_item_id')
-            ->sortByDesc('reviewed_at')
-            ->first();
-        if ($approved) return route('assets.photo.show', $asset->id);
-        if (empty($asset->image_path)) return '-';
-        if (str_starts_with($asset->image_path, '/')) return url($asset->image_path);
-        if (preg_match('/^https?:\/\//i', $asset->image_path)) return $asset->image_path;
-
-        return Storage::disk('public')->url($asset->image_path);
     }
 
     public function pdf(Request $request)

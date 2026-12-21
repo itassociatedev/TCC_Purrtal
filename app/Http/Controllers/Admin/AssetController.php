@@ -13,6 +13,7 @@ use App\Models\Department;
 use App\Models\Supplier;
 use App\Models\SystemLog;
 use App\Models\User;
+use App\Services\AssetChangeApprovalService;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetBranchLocationService;
 use App\Services\AssetDropdownOptionService;
@@ -247,7 +248,7 @@ class AssetController extends Controller
 
         $branchCode = null;
         if ($count === 1 && $typedTag !== '') {
-            $this->refuseWaitingTag($typedTag);
+            $this->refuseTakenTag($typedTag);
             $tags = [$typedTag];
         } else {
             $branchCode = AssetTagGenerator::codeForBranch($validated['branch'] ?? null);
@@ -316,16 +317,20 @@ class AssetController extends Controller
             ? 'Asset created successfully with tag '.$saved[0].'.'
             : ($saved ? count($saved).' asset(s) created: '.implode(', ', $saved).'. ' : '');
         if ($staged) {
-            $message .= 'Submitted for IT review with photo: '.implode(', ', $staged).'. They will appear after approval.';
+            $message .= 'Submitted '.self::PHOTO_WAITS.' with photo: '.implode(', ', $staged).'. They will appear after the photo is approved in Photo Submissions.';
+            $this->askForPhotoReview($request, implode(', ', $staged));
         }
 
         return back()->with('success', trim($message));
     }
 
-    private function refuseWaitingTag(string $tag): void
+    private function refuseTakenTag(string $tag): void
     {
         if (AssetTagGenerator::isWaiting($tag)) {
             throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} is already waiting for IT approval."]);
+        }
+        if (AssetTagGenerator::isArchived($tag)) {
+            throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} belongs to an archived asset. Restore that asset, or use another tag."]);
         }
     }
 
@@ -390,7 +395,7 @@ class AssetController extends Controller
             BrokenAssetPhotos::check($request, 'image', $asset, $validated['condition']);
         }
         if (strcasecmp($validated['asset_tag'], (string) $asset->asset_tag) !== 0) {
-            $this->refuseWaitingTag($validated['asset_tag']);
+            $this->refuseTakenTag($validated['asset_tag']);
         }
 
         // The edit form sends the asset's current user_id (for a shared asset, the leader). Only a
@@ -425,8 +430,9 @@ class AssetController extends Controller
             $pendingAsset->total_value = ($pendingAsset->unit_value * $pendingAsset->qty);
             // Only what changed: approving must not put back values that others changed while the photo waited.
             $this->stageAssetPhoto($request, $asset->id, 'asset_update', $pendingAsset->getDirty());
+            $this->askForPhotoReview($request, (string) $asset->asset_tag);
 
-            return back()->with('success', 'Asset changes and photo were submitted for IT review. Current asset details remain unchanged until approval.');
+            return back()->with('success', 'Asset changes and photo were submitted '.self::PHOTO_WAITS.'. Current asset details remain unchanged until the photo is approved in Photo Submissions.');
         }
 
         // Holder columns are written only by AssetAccountabilityService. Free-text personnel (imported
@@ -557,6 +563,9 @@ class AssetController extends Controller
             'branch' => $data['branch'] ?? null,
             'department' => $data['department'] ?? null,
         ], fn ($value) => filled($value));
+        if ($type === 'individual' && !$ids && !$location) {
+            throw ValidationException::withMessages(['user_id' => 'Choose a person, a branch or a department.']);
+        }
         $service = app(AssetAccountabilityService::class);
         $ctx = AccountabilityContext::fromRequest($request, 'bulk_transfer');
 
@@ -565,9 +574,14 @@ class AssetController extends Controller
                 if ($location) {
                     $asset->update($location);
                 }
-                $type === 'shared'
-                    ? $service->assignTeam($asset, $leader, $ctx, $data['excluded_user_ids'] ?? null)
-                    : $service->assign($asset, $type, $ids, $leader, $ctx);
+                if ($type === 'shared') {
+                    $service->assignTeam($asset, $leader, $ctx, $data['excluded_user_ids'] ?? null);
+                } elseif ($ids) {
+                    $service->assign($asset, $type, $ids, $leader, $ctx);
+                } elseif ($asset->accountability_type === 'shared' && $asset->user_id && $asset->wasChanged(['branch', 'department'])) {
+                    // No person chosen keeps the holder. A shared asset follows its department, as in an edit.
+                    $service->assignTeam($asset, $asset->user_id, $ctx);
+                }
             }
         });
 
@@ -641,6 +655,15 @@ class AssetController extends Controller
         return back()->with('success', 'Asset accountability updated.');
     }
 
+    /** In the message of every save that still waits for its photo to be approved. */
+    public const PHOTO_WAITS = 'for IT review';
+
+    private function askForPhotoReview(Request $request, string $tags): void
+    {
+        $sender = User::find($request->attributes->get('asset_change_requested_by')) ?? $request->user();
+        AssetChangeApprovalService::notifyApprovers($sender, 'sent an asset photo for review.', $tags, 'photos');
+    }
+
     private function stageAssetPhoto(Request $request, ?int $assetId, string $type, array $assetData, ?\Illuminate\Http\UploadedFile $file = null): string
     {
         $file ??= $request->file('image');
@@ -658,7 +681,7 @@ class AssetController extends Controller
                 'asset_id' => $assetId,
                 'submission_type' => $type,
                 'asset_data' => $assetData,
-                'submitted_by' => $request->user()->id,
+                'submitted_by' => $request->attributes->get('asset_change_requested_by') ?? $request->user()->id,
                 'temporary_path' => $path,
             ]);
         } catch (\Throwable $exception) {

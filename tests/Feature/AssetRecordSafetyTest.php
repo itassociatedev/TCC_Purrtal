@@ -318,4 +318,76 @@ class AssetRecordSafetyTest extends TestCase
         $this->assertFalse(\Illuminate\Support\Facades\Route::has('admin.masterlist.export'));
         $this->actingAs($this->supervisor)->get('/admin/asset-masterlist/export')->assertNotFound();
     }
+
+    public function test_the_tag_of_an_archived_asset_is_not_given_out_again_but_an_undone_import_gives_its_tags_back(): void
+    {
+        $asset = Asset::create(['name' => 'Laptop', 'asset_tag' => 'MKT-00500', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'In Storage']);
+        $other = Asset::create(['name' => 'Chair', 'asset_tag' => 'MKT-00001', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'In Storage']);
+        $undone = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00900', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'In Storage']);
+        $archived = app(AssetArchiver::class)->archive($asset, $this->supervisor->id, null);
+        app(AssetArchiver::class)->archive($undone, $this->supervisor->id, null, AssetArchiver::REASON_IMPORT_REVERSAL);
+
+        $this->assertSame('MKT-00501', app(AssetTagGenerator::class)->next('MKT'));
+
+        $new = ['name' => 'Mouse', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'In Storage'];
+        $this->actingAs($this->supervisor)->post(route('admin.assets.store'), ['asset_tag' => 'MKT-00500'] + $new)->assertSessionHasErrors('asset_tag');
+        $this->put(route('admin.assets.update', $other), ['asset_tag' => 'MKT-00500'] + $new)->assertSessionHasErrors('asset_tag');
+        $this->post(route('admin.assets.store'), ['asset_tag' => 'MKT-00900'] + $new)->assertSessionHasNoErrors();
+
+        $this->post(route('admin.assets.archived.restore', $archived))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('assets', ['asset_tag' => 'MKT-00500', 'name' => 'Laptop']);
+    }
+
+    public function test_a_transfer_without_a_person_keeps_the_holder(): void
+    {
+        $holder = User::factory()->create();
+        $asset = Asset::create(['name' => 'Laptop', 'asset_tag' => 'MKT-00001', 'branch' => 'Makati', 'department' => 'Finance', 'condition' => 'Good', 'asset_status' => 'New']);
+        $this->hold($asset, 'individual', [$holder], $holder);
+        $transfer = ['ids' => [$asset->id], 'accountability_type' => 'individual', 'user_id' => '', 'user_ids' => []];
+
+        $this->actingAs($this->supervisor)->post(route('admin.assets.bulk-transfer'), $transfer + ['branch' => 'Alabang', 'department' => ''])->assertSessionHasNoErrors();
+        $asset->refresh();
+        $this->assertSame(['Alabang', 'Finance', $holder->id, 'Assigned'], [$asset->branch, $asset->department, $asset->user_id, $asset->asset_status]);
+
+        $this->post(route('admin.assets.bulk-transfer'), $transfer + ['branch' => '', 'department' => ''])->assertSessionHasErrors('user_id');
+
+        // The approver sees only what will really change.
+        $change = new AssetChangeRequest(['action' => 'admin.assets.bulk-transfer', 'payload' => $transfer + ['branch' => 'Makati']]);
+        $this->assertSame(['Branch'], array_column(\App\Services\AssetChangeApprovalService::changesTo($change, $asset, collect()), 'label'));
+    }
+
+    public function test_moving_a_shared_asset_gives_it_to_the_same_department_in_the_new_branch(): void
+    {
+        $makati = User::factory()->create(['status' => 'Active'] + AssetTestPositions::team('Cashier', 'Makati', 'Cashier Team Leader'));
+        $alabang = User::factory()->create(['status' => 'Active'] + AssetTestPositions::team('Cashier', 'Alabang', 'Cashier Team Leader'));
+        $asset = Asset::create(['name' => 'Printer', 'asset_tag' => 'MKT-00001', 'branch' => 'Makati', 'department' => 'Cashier', 'condition' => 'Good', 'asset_status' => 'New']);
+        $this->hold($asset, 'shared', [$makati], $makati);
+
+        $this->actingAs($this->supervisor)->post(route('admin.assets.bulk-transfer'), ['ids' => [$asset->id], 'accountability_type' => 'individual', 'branch' => 'Alabang'])->assertSessionHasNoErrors();
+
+        $this->assertSame('shared', $asset->fresh()->accountability_type);
+        $this->assertSame([$alabang->id], $this->holders($asset)['ids']);
+    }
+
+    public function test_approving_a_new_asset_with_a_photo_says_the_photo_still_waits(): void
+    {
+        Storage::fake('public');
+        $associate = User::factory()->create(['status' => 'Active'] + AssetTestPositions::team('IT', 'Makati', 'IT Associate'));
+        $send = fn (string $name) => $this->actingAs($associate)->post(route('admin.assets.store'), [
+            'name' => $name, 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'New', 'image' => UploadedFile::fake()->image('a.jpg', 20, 20),
+        ])->assertSessionHasNoErrors();
+
+        $send('Laptop');
+        $this->actingAs($this->supervisor)->post(route('admin.assets.approvals.approve', AssetChangeRequest::latest('id')->first()));
+        $this->assertStringContainsString('Submitted for IT review with photo: MKT-00001', session('success'));
+        $this->assertStringNotContainsString('approved and applied', session('success'));
+        $this->assertSame(0, Asset::count());
+        $photo = AssetPhotoSubmission::firstOrFail();
+        $this->assertSame(['pending', $associate->id], [$photo->status, $photo->submitted_by]);
+        $this->assertTrue($this->supervisor->notifications()->get()->contains(fn ($notice) => str_contains($notice->data['message'], 'sent an asset photo for review')));
+
+        $send('Mouse');
+        $this->actingAs($this->supervisor)->post(route('admin.assets.approvals.bulk-approve'), ['ids' => [AssetChangeRequest::latest('id')->first()->id]]);
+        $this->assertStringContainsString('1 of them still need the photo approved', session('success'));
+    }
 }

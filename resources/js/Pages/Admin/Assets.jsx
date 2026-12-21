@@ -1951,7 +1951,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 <input
                                     type="text"
                                     className="w-full border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm font-bold py-2 pl-3 pr-10 cursor-pointer bg-white"
-                                    placeholder="Search personnel..."
+                                    placeholder="Keep the current person"
                                     value={isUserDropdownOpen ? userSearchTerm : (getSelectedUserName(bulkTransferForm.data.user_id) || '')}
                                     onClick={() => { setIsUserDropdownOpen(true); setUserSearchTerm(''); }}
                                     onChange={(e) => { setUserSearchTerm(e.target.value); setIsUserDropdownOpen(true); }}
@@ -1966,7 +1966,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                     <ul className="py-1 text-sm font-bold text-gray-700">
                                         <li className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${!bulkTransferForm.data.user_id ? 'bg-indigo-50 font-black text-indigo-700' : ''}`}
                                             onMouseDown={(e) => { e.preventDefault(); bulkTransferForm.setData('user_id', ''); setIsUserDropdownOpen(false); }}>
-                                            - None -
+                                            Keep the current person
                                         </li>
                                         {safeUsers.filter(u => u && u.id && getSafeStr(u.name).includes(getSafeStr(userSearchTerm))).map((u) => (
                                             <li key={u.id} className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${String(bulkTransferForm.data.user_id) === String(u.id) ? 'bg-indigo-50 font-black text-indigo-700' : ''}`}
@@ -2010,7 +2010,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
                     <div className="mt-8 flex justify-end gap-3 border-t pt-4">
                         <SecondaryButton type="button" onClick={closeBulkTransferModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" disabled={bulkTransferForm.processing} className="font-black uppercase tracking-wider text-xs">Apply Action</PrimaryButton>
+                        <PrimaryButton type="submit" disabled={bulkTransferForm.processing || (bulkTransferForm.data.accountability_type === 'individual' && !bulkTransferForm.data.user_id && !bulkTransferForm.data.branch && !bulkTransferForm.data.department)} className="font-black uppercase tracking-wider text-xs">Apply Action</PrimaryButton>
                     </div>
                 </form>
             </Modal>

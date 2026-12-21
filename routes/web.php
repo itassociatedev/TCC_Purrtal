@@ -371,8 +371,6 @@ Route::middleware('auth')->group(function () {
     Route::post('/notifications/clear', [NotificationController::class, 'clear'])->name('notifications.clear');
     Route::get('/notifications/load-more', [NotificationController::class, 'loadMore'])->name('notifications.load-more');
     Route::get('/admin/asset-masterlist', [\App\Http\Controllers\Admin\AssetController::class, 'masterlist'])->name('admin.asset-masterlist');
-    // No route on purpose: the old CSV export (AssetExportController::export) and its page AssetMasterlist.jsx are retired.
-    // The Excel export on Asset Overview replaced them.
     Route::get('/asset-masterlist/pdf', [\App\Http\Controllers\Admin\AssetExportController::class, 'pdf'])->name('masterlist.pdf');
 });
 
@@ -497,7 +495,6 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
     Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.unassign');
     Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.accountability');
-    Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetImportController::class, 'import'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import');
     Route::post('/assets/export-tasks', [\App\Http\Controllers\Admin\AssetTaskController::class, 'export'])->name('.assets.tasks.export');
     Route::get('/assets/tasks/{task}', [\App\Http\Controllers\Admin\AssetTaskController::class, 'show'])->name('.assets.tasks.show');
     Route::get('/assets/tasks/{task}/download', [\App\Http\Controllers\Admin\AssetTaskController::class, 'download'])->name('.assets.tasks.download');

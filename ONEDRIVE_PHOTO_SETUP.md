@@ -36,6 +36,7 @@ error if OneDrive is disabled or its settings are wrong.
 
 If OneDrive cannot be reached (no internet, or Microsoft is busy or down), the asset is still archived. The photo is held
 on this server, listed in `held_archive_proofs`, and `assets:upload-held-proofs` uploads it when the connection returns.
+An archive that goes through an approval always holds its photo first, so the approval never waits for OneDrive.
 Laravel's scheduler runs that command every five minutes, so the server must run `php artisan schedule:run` every minute.
 On a development PC, run `php artisan assets:upload-held-proofs` yourself. Photo approvals are different: the photo stays
 pending and must be approved again.

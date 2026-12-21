@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Models\AssetPhotoSubmission;
 use App\Models\Branch;
@@ -66,12 +67,10 @@ class AssetTagGenerator
         return null;
     }
 
-    /** Asked until it is true, then remembered: an import asks this for every row. */
+    /** Remembered for the request: an import asks this for every row. */
     private static function branchesHaveCodes(): bool
     {
-        static $ready = false;
-
-        return $ready = $ready ?: Schema::hasTable('branches') && Schema::hasColumn('branches', 'code');
+        return once(fn () => Schema::hasTable('branches') && Schema::hasColumn('branches', 'code'));
     }
 
     /** Like codeForBranch(), but a sub-location gives its main branch: FPV Facility (MPF) gives MKT. */
@@ -100,25 +99,37 @@ class AssetTagGenerator
         return in_array(strtolower($tag), array_map('strtolower', self::waitingTags()), true);
     }
 
+    /** Tags of archived assets, kept so the asset can be restored. An undone import gives its tags back: the same list may be imported again. */
+    private static function archivedTags()
+    {
+        return ArchivedAsset::where(fn ($query) => $query->whereNull('archive_reason')
+            ->orWhere('archive_reason', '!=', AssetArchiver::REASON_IMPORT_REVERSAL));
+    }
+
+    public static function isArchived(string $tag): bool
+    {
+        return self::archivedTags()->where('asset_tag', $tag)->exists();
+    }
+
     /**
-     * Highest tag number in use for a branch code (saved assets and new assets still waiting for photo approval).
+     * Highest tag number in use for a branch code (saved and archived assets, and new assets still waiting for photo approval).
      * $latest also sees tags other people saved after the current transaction started.
      */
     public function highest(string $code, bool $latest = false): int
     {
-        $tags = Asset::where('asset_tag', 'like', $code.'-%')
+        $tags = fn ($query) => $query->where('asset_tag', 'like', $code.'-%')
             ->when($latest, fn ($query) => $query->sharedLock())
             ->pluck('asset_tag')->all();
 
         $highest = 0;
-        foreach (array_merge($tags, self::waitingTags()) as $tag) {
+        foreach (array_merge($tags(Asset::query()), $tags(self::archivedTags()), self::waitingTags()) as $tag) {
             $highest = max($highest, self::highestNumber($code, (string) $tag));
         }
 
         return $highest;
     }
 
-    /** Next free tag for a branch code, counting saved assets and new assets still waiting for photo approval. */
+    /** Next free tag for a branch code, counting saved and archived assets, and new assets still waiting for photo approval. */
     public function next(string $code): string
     {
         return self::format($code, $this->highest($code) + 1);

@@ -88,7 +88,7 @@ class AssetArchiver
         }
     }
 
-    /** Call inside a transaction, with the asset row locked. */
+    /** Call inside a transaction, with the asset row locked. ['held' => true] keeps the photo here until assets:upload-held-proofs uploads it. */
     public function archive(
         Asset $asset,
         ?int $archivedBy,

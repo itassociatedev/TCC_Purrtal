@@ -434,9 +434,7 @@ class AssetApprovalController extends Controller
             return back()->withErrors(['approval' => $error]);
         }
 
-        return back()->with('success', in_array($change->action, self::IMPORT_ACTIONS, true) && $result
-            ? 'Approved. '.$result
-            : 'Asset change approved and applied.');
+        return back()->with('success', $result ? 'Approved. '.$result : 'Asset change approved and applied.');
     }
 
     private const ALREADY_APPLYING = 'This request is being approved right now. Wait for it to finish.';
@@ -478,11 +476,12 @@ class AssetApprovalController extends Controller
         ]);
 
         $approved = 0;
+        $photosWaiting = 0;
         $skipped = 0;
         $failures = [];
         $started = [];
         AssetChangeRequest::whereIn('id', array_unique($data['ids']))->orderBy('id')->get()
-            ->each(function (AssetChangeRequest $change) use ($actor, $service, $data, &$approved, &$skipped, &$failures, &$started) {
+            ->each(function (AssetChangeRequest $change) use ($actor, $service, $data, &$approved, &$photosWaiting, &$skipped, &$failures, &$started) {
                 if ($change->status !== 'pending' || !AssetAccess::canDecide($actor, $change) || Cache::has(self::applyingKey($change->id))) {
                     $skipped++;
 
@@ -493,9 +492,10 @@ class AssetApprovalController extends Controller
 
                     return;
                 }
-                $error = $this->approveOne($actor, $change, $service, $data['note'] ?? null);
+                $error = $this->approveOne($actor, $change, $service, $data['note'] ?? null, result: $result);
                 if ($error === null) {
                     $approved++;
+                    $photosWaiting += (int) str_contains((string) $result, AssetController::PHOTO_WAITS);
                 } else {
                     $failures[] = "#{$change->id} {$change->summary}: {$error}";
                 }
@@ -508,13 +508,14 @@ class AssetApprovalController extends Controller
         if ($approved === 0 && $failures === []) {
             return back()->withErrors(['approval' => 'Nothing to approve: the selected requests are no longer pending.']);
         }
+        $photoNote = $photosWaiting ? " {$photosWaiting} of them still need the photo approved in Photo Submissions." : '';
         if ($failures !== []) {
             $response = back()->withErrors(['approval' => count($failures).' request(s) could not be applied: '.implode(' | ', array_slice($failures, 0, 5))]);
 
-            return $approved > 0 ? $response->with('success', "Approved and applied {$approved} request(s).") : $response;
+            return $approved > 0 ? $response->with('success', "Approved and applied {$approved} request(s).{$photoNote}") : $response;
         }
 
-        return back()->with('success', "Approved and applied {$approved} request(s)".($skipped ? " ({$skipped} skipped)." : '.'));
+        return back()->with('success', "Approved and applied {$approved} request(s)".($skipped ? " ({$skipped} skipped)." : '.').$photoNote);
     }
 
     /** Applies one pending request and marks it approved. Returns null on success, else the reason it failed. */
@@ -548,7 +549,7 @@ class AssetApprovalController extends Controller
                 if ((int) $lockedChange->requested_by !== (int) $actor->id) {
                     $lockedChange->requester?->notify(new AssetReviewFeedback(
                         'Your asset change request was approved.',
-                        $lockedChange->summary.($result && in_array($lockedChange->action, self::IMPORT_ACTIONS, true) ? '. '.$result : ''),
+                        $lockedChange->summary.($result ? '. '.$result : ''),
                         route('admin.assets.approvals.index', ['tab' => 'changes', 'view' => 'mine'], false)
                     ));
                 }

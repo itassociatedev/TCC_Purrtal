@@ -14,10 +14,12 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\FakesOneDrive;
 use Tests\TestCase;
 
 class AssetQrCodeTest extends TestCase
 {
+    use FakesOneDrive;
     use RefreshDatabase;
 
     private function stickerQrUrl(Asset $asset): string

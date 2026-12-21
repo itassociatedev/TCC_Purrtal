@@ -17,6 +17,7 @@ use App\Services\OneDriveAssetPhotoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\FakesOneDrive;
 use Tests\TestCase;
 
 /**
@@ -25,6 +26,7 @@ use Tests\TestCase;
  */
 class AssetAccessControlTest extends TestCase
 {
+    use FakesOneDrive;
     use RefreshDatabase;
 
     private Branch $makati;
@@ -472,5 +474,22 @@ class AssetAccessControlTest extends TestCase
 
         $response->assertOk();
         $this->assertStringContainsString('my-assets-', (string) $response->headers->get('content-disposition'));
+    }
+
+    public function test_the_old_csv_import_is_gone_and_an_old_request_for_it_is_refused_cleanly(): void
+    {
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('admin.assets.import'));
+        $this->assertTrue(\Illuminate\Support\Facades\Route::has('admin.assets.import-workbook'));
+
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $change = AssetChangeRequest::create([
+            'requested_by' => $associate->id, 'action' => 'admin.assets.import', 'summary' => 'Import asset CSV',
+            'payload' => [], 'status' => 'pending',
+        ]);
+
+        $this->actingAs($supervisor)->post(route('admin.assets.approvals.approve', $change))
+            ->assertSessionHasErrors('approval');
+        $this->assertSame('pending', $change->fresh()->status);
     }
 }

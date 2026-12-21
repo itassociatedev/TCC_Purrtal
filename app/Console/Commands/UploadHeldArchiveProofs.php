@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Storage;
 class UploadHeldArchiveProofs extends Command
 {
     protected $signature = 'assets:upload-held-proofs';
-    protected $description = 'Upload archive proof and broken asset photos that were held while OneDrive could not be reached';
+    protected $description = 'Upload archive proof and broken asset photos that wait on this server: from an approval, or because OneDrive could not be reached';
 
     public function handle(AssetArchiver $archiver, BrokenAssetPhotos $brokenPhotos): int
     {

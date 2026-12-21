@@ -161,6 +161,11 @@ class AssetChangeApprovalService
             return [];
         }
 
+        // A transfer without a person only moves the asset.
+        if ($action === 'admin.assets.bulk-transfer' && ($payload['accountability_type'] ?? 'individual') === 'individual' && empty($payload['user_ids']) && empty($payload['user_id'])) {
+            return [];
+        }
+
         $rows = [];
         $now = $asset->accountability_type ?: 'individual';
         $then = $payload['type'] ?? $payload['accountability_type'] ?? 'individual';
@@ -540,7 +545,6 @@ class AssetChangeApprovalService
             'admin.assets.unassign' => $assets->unassign($request),
             AssetMissingDetailsController::FILL_ACTION => app(AssetMissingDetailsController::class)->fill($request),
             'admin.assets.accountability' => $assets->syncAccountability($request, $targetAsset),
-            'admin.assets.import' => app(AssetImportController::class)->import($request),
             'admin.assets.import-workbook' => app(AssetImportController::class)->importSpreadsheet($request),
             'admin.assets.confirm-return' => app(\App\Http\Controllers\Admin\AssetStaffRequestController::class)->confirmReturn(
                 $request,
