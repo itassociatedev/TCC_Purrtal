@@ -15,7 +15,12 @@ import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal'; 
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import AssetSetField from '@/Components/Assets/AssetSetField';
 import ImportFilesModal from '@/Components/Assets/ImportFilesModal';
+import MakeSetModal from '@/Components/Assets/MakeSetModal';
+import AddToSet from '@/Components/Assets/AddToSet';
+import AssetSetPicker from '@/Components/Assets/AssetSetPicker';
+import { setOf, setPrices } from '@/Utils/assetSets.mjs';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
@@ -212,6 +217,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const [isEditMode, setIsEditMode] = useState(false);
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [viewingAsset, setViewingAsset] = useState(null);
+    const [isMakeSetOpen, setIsMakeSetOpen] = useState(false);
     const [isAssetPhotoExpanded, setIsAssetPhotoExpanded] = useState(false);
     const [assetPhotoLoadFailed, setAssetPhotoLoadFailed] = useState(false);
     const [isBulkTransferModalOpen, setIsBulkTransferModalOpen] = useState(false);
@@ -241,7 +247,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         id: '', name: '', asset_tag: '', category: '', classification: '', department: '',
         branch: '', user_id: '', assigned_personnel: '', area: '', purchase_date: '', supplier_id: '', supplier_name: '',
         warranty_expiration: '', condition: 'Good', unit_value: 0, qty: 1, asset_status: 'New',
-        accountability_type: 'individual', user_ids: [], team_leader_id: '', excluded_user_ids: null,
+        accountability_type: 'individual', user_ids: [], team_leader_id: '', excluded_user_ids: null, set_main_id: '',
         model_no: '', serial_no: '', color: '', remarks: '', image: null
     });
     const categoryOptionsFor = selected => [...new Set([...configuredCategories, ...(selected ? [selected] : [])])].sort();
@@ -564,6 +570,15 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
     const handleBulkArchive = () => {
         setArchiveTargets(safeAssets.filter(asset => selectedAssets.includes(asset.id)));
+    };
+
+    const handleRemoveFromSet = (asset) => {
+        triggerConfirm(
+            'Remove from set',
+            `Remove ${asset.name} (${asset.asset_tag}) from its set? It stays with the same holder.`,
+            () => router.post(route('admin.assets.set.remove'), { ids: [asset.id] }, { preserveScroll: true, onSuccess: closeViewModal, onError: failed => setAlertDialog({ isOpen: true, title: 'Not Removed', message: Object.values(failed)[0], type: 'error' }) }),
+            'danger'
+        );
     };
 
     const handleUnassign = () => {
@@ -971,6 +986,10 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
     // Team leader first, then everyone else by name.
     const viewingTeam = [...(viewingAsset?.accountable_users || [])].sort((a, b) => Number(b.pivot?.is_team_leader || 0) - Number(a.pivot?.is_team_leader || 0) || a.name.localeCompare(b.name));
+    // Bought together with its main item: there is no price of its own.
+    const includedInSet = asset => Boolean(asset?.set_main_id) && !Number(asset?.unit_value);
+    const viewingSet = viewingAsset ? setOf(viewingAsset, safeAssets).parts : [];
+    const viewingSetPrices = viewingSet.length ? setPrices(viewingAsset, viewingSet) : null;
     const viewingAssetPhoto = viewingAsset ? assetPhotoUrl(viewingAsset) : null;
     const isInlineAddMode = activeTab === 'addAsset' && isModalOpen && !isEditMode;
     const displayedAssetLinks = assetLinks.map(link => {
@@ -1194,7 +1213,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
                     {canSelectRows && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
+                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canAssign && selectedAssets.length > 1 && selectedAssets.length <= 50 && <SecondaryButton onClick={() => setIsMakeSetOpen(true)} className="!py-1.5 !px-3 text-xs font-bold">Make a Set</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
                     )}
@@ -1349,13 +1368,13 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
                                                 {visibleColumns.unitValue && (
                                                     <td className="px-4 py-4 text-right font-black text-emerald-600 whitespace-nowrap">
-                                                        ₱{parseFloat(asset?.unit_value || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}
+                                                        {includedInSet(asset) ? <span className="text-xs font-bold text-gray-500">Included in set</span> : `₱${parseFloat(asset?.unit_value || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}`}
                                                     </td>
                                                 )}
 
                                                 {visibleColumns.totalValue && (
                                                     <td className="px-4 py-4 text-right font-black text-emerald-600 whitespace-nowrap">
-                                                        ₱{parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty) || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}
+                                                        {includedInSet(asset) ? <span className="text-xs font-bold text-gray-500">Included in set</span> : `₱${parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty) || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}`}
                                                     </td>
                                                 )}
 
@@ -1547,15 +1566,17 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 )}
                             </div>}
 
+                            {!isEditMode && <AssetSetPicker assets={safeAssets} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
+
                             <div>
                                 <InputLabel value={isEditMode ? 'Branch' : 'Branch *'} />
-                                <select required={!isEditMode} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
+                                <select required={!isEditMode} disabled={!isEditMode && !!data.set_main_id} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
                                     <option value="">Select Branch</option>
                                     {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
                                 </select>
                             </div>
                             
-                            <div>
+                            {(isEditMode || !data.set_main_id) && <><div>
                                 <InputLabel value="Department" />
                                 <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.department || ''} onChange={e => setData('department', e.target.value)}>
                                     <option value="">Select Department</option>
@@ -1582,7 +1603,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                     <option value="">Select Area</option>
                                     {areaOptionsFor(data.branch, data.area).map(area => <option key={area} value={area}>{area}</option>)}
                                 </select>
-                            </div>
+                            </div></>}
 
                             <div><InputLabel value="Supplier Name" /><TextInput className="w-full mt-1 text-sm font-bold" value={data.supplier_name || ''} onChange={e => setData('supplier_name', e.target.value)} placeholder="e.g. PC Express" /></div>
                             <div className="grid grid-cols-2 gap-4">
@@ -1674,6 +1695,15 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 </span>
                             </div>
                         </div>
+
+                        <AssetSetField asset={viewingAsset} assets={safeAssets} onOpen={openViewModal}>
+                            {canAssign && viewingAsset.set_main_id && (
+                                <button type="button" onClick={() => handleRemoveFromSet(viewingAsset)} className="mt-2 rounded py-1 font-bold text-amber-700 underline underline-offset-2">
+                                    Remove from set{access.assignNeedsApproval ? ' (request)' : ''}
+                                </button>
+                            )}
+                            {canAssign && !viewingAsset.set_main_id && <AddToSet key={viewingAsset.id} main={viewingAsset} assets={safeAssets} needsApproval={access.assignNeedsApproval} />}
+                        </AssetSetField>
 
                         {viewingAssetPhoto && !assetPhotoLoadFailed ? (
                             <button
@@ -1773,8 +1803,14 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                         <span className="font-black text-gray-900 text-xs">{calculateDepreciationMonths(viewingAsset?.purchase_date)}</span>
                                     </div>
                                     
+                                    {includedInSet(viewingAsset) ? (
+                                        <div className="flex justify-between border-b border-emerald-100 pb-2 mt-2">
+                                            <span className="text-gray-500 font-bold text-xs">Price:</span>
+                                            <span className="font-black text-gray-900 text-xs">Included in {setOf(viewingAsset, safeAssets).main?.name || 'its set'}</span>
+                                        </div>
+                                    ) : (<>
                                     <div className="flex justify-between border-b border-emerald-100 pb-2 mt-2">
-                                        <span className="text-gray-500 font-bold text-xs">Original Value (Qty {viewingAsset?.qty || 1}):</span> 
+                                        <span className="text-gray-500 font-bold text-xs">{viewingSetPrices ? 'Price of the whole set:' : `Original Value (Qty ${viewingAsset?.qty || 1}):`}</span> 
                                         <span className="font-black text-gray-900 text-xs">₱{parseFloat(viewingAsset?.total_value || (viewingAsset?.unit_value * viewingAsset?.qty) || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
                                     </div>
                                     <div className="flex justify-between border-b border-emerald-100 pb-2">
@@ -1785,6 +1821,13 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                         <span className="text-emerald-800 font-black text-xs uppercase">Current Book Value:</span> 
                                         <span className="font-black text-emerald-700 text-sm">₱{getDepreciationData(viewingAsset).current.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
                                     </div>
+                                    {viewingSetPrices?.separate > 0 && (
+                                        <div className="flex justify-between border-b border-emerald-100 pb-2">
+                                            <span className="text-gray-500 font-bold text-xs">Bought separately / total spent:</span>
+                                            <span className="font-black text-gray-900 text-xs">₱{viewingSetPrices.separate.toLocaleString('en-US', {minimumFractionDigits: 2})} / ₱{viewingSetPrices.total.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
+                                        </div>
+                                    )}
+                                    </>)}
                                 </div>
                             </div>
                         </div>
@@ -1838,6 +1881,15 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
                 </div>
             </Modal>
+
+            <MakeSetModal
+                show={isMakeSetOpen}
+                assets={safeAssets.filter(asset => selectedAssets.includes(asset.id))}
+                allAssets={safeAssets}
+                needsApproval={access.assignNeedsApproval}
+                onClose={() => setIsMakeSetOpen(false)}
+                onSaved={() => { setIsMakeSetOpen(false); setSelectedAssets([]); setShowOnlySelected(false); }}
+            />
 
             <Modal show={isBulkTransferModalOpen} onClose={closeBulkTransferModal} maxWidth="md">
                 <form onSubmit={handleBulkTransferSubmit} className="p-6">

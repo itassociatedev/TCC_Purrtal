@@ -44,7 +44,9 @@ final class AssetListRows
             ->get(['id', 'asset_id', 'user_id', 'user_name', 'source', 'released_at', 'acknowledged_at', 'is_team_leader'])
             ->groupBy('asset_id');
 
-        $complete = fn (object $row) => self::complete($row, $users, $accountable->get($row->id) ?? collect(), $open->get($row->id) ?? collect());
+        $mains = DB::table('asset_set_items')->whereIn('asset_id', $ids)->pluck('main_asset_id', 'asset_id');
+
+        $complete = fn (object $row) => self::complete($row, $users, $accountable->get($row->id) ?? collect(), $open->get($row->id) ?? collect()) + ['set_main_id' => $mains->get($row->id)];
 
         return $rows->map(fn (object $row) => new class($row, $complete) implements JsonSerializable
             {

@@ -362,7 +362,9 @@ class AssetMissingDetailsController extends Controller
             ->whereIn('asset_id', $assets->pluck('id'))
             ->get(['asset_id', 'field', 'holder_id'])->groupBy('asset_id');
 
-        return $assets->map(function (object $asset) use ($marks) {
+        $inSet = DB::table('asset_set_items')->whereIn('asset_id', $assets->pluck('id'))->pluck('main_asset_id', 'asset_id');
+
+        return $assets->map(function (object $asset) use ($marks, $inSet) {
             $row = ['id' => $asset->id, 'name' => $asset->name, 'tag' => $asset->asset_tag, 'branch' => $asset->branch, 'holder' => $asset->user_id, 'person' => $asset->assigned_personnel,
                 'held' => $asset->user_id || $asset->has_people ? ($asset->accountability_type ?: 'individual') : null];
             foreach (array_slice(array_keys(self::FIELDS), 1) as $field) {
@@ -370,6 +372,9 @@ class AssetMissingDetailsController extends Controller
             }
             $mine = $marks->get($asset->id) ?? collect();
             $row['none'] = $mine->where('field', '!=', 'keep_individual')->pluck('field')->values()->all();
+            if ($inSet->has($asset->id)) {
+                $row['none'][] = 'unit_value'; // bought with its set: the price is on the main item
+            }
             $row['kept'] = $asset->user_id && $mine->contains(fn ($mark) => $mark->field === 'keep_individual' && (int) $mark->holder_id === (int) $asset->user_id);
 
             return $row;

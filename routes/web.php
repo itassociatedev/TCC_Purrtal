@@ -494,6 +494,8 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-transfer');
     Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
     Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.unassign');
+    Route::post('/assets/set', [\App\Http\Controllers\Admin\AssetSetController::class, 'store'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.set');
+    Route::post('/assets/set/remove', [\App\Http\Controllers\Admin\AssetSetController::class, 'remove'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.set.remove');
     Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.accountability');
     Route::post('/assets/export-tasks', [\App\Http\Controllers\Admin\AssetTaskController::class, 'export'])->name('.assets.tasks.export');
     Route::get('/assets/tasks/{task}', [\App\Http\Controllers\Admin\AssetTaskController::class, 'show'])->name('.assets.tasks.show');

@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\AssetImportController;
 use App\Http\Controllers\Admin\AssetController;
 use App\Http\Controllers\Admin\AssetImportBatchController;
 use App\Http\Controllers\Admin\AssetMissingDetailsController;
+use App\Http\Controllers\Admin\AssetSetController;
 use App\Http\Controllers\Admin\AssetSettingsController;
 use App\Models\Asset;
 use App\Models\AssetBranchLocation;
@@ -25,6 +26,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
@@ -43,6 +45,8 @@ class AssetChangeApprovalService
         'admin.assets.bulk-archive' => 'Bulk archive assets',
         'admin.assets.unassign' => 'Unassign assets',
         'admin.assets.accountability' => 'Update asset accountability',
+        'admin.assets.set' => 'Make asset set',
+        'admin.assets.set.remove' => 'Remove from asset set',
         'admin.assets.import' => 'Import asset CSV',
         'admin.assets.import-workbook' => 'Import asset workbook',
         'admin.assets.import-batches.reverse' => 'Reverse saved import',
@@ -295,6 +299,26 @@ class AssetChangeApprovalService
         $payload = $request->input();
         unset($payload['_token'], $payload['_method'], $payload['team_at_request']);
 
+        // One at a time per person, so a second click cannot slip in before the first is saved.
+        return Cache::lock('asset-request-'.$request->user()->id, 60)->block(30, fn () => $this->alreadyWaiting($request, $action, $targetId, $payload)
+            ?? $this->saveRequest($request, $action, $targetId, $summary, $payload));
+    }
+
+    /** The same request, still waiting: on slow internet people send again when no answer came back. Files are not compared. */
+    private function alreadyWaiting(Request $request, string $action, ?int $targetId, array $payload): ?AssetChangeRequest
+    {
+        if ($request->allFiles()) {
+            return null;
+        }
+        // Sorted, because MySQL gives saved keys back in its own order.
+        $sorted = fn (array $values) => Arr::sortRecursive(json_decode(json_encode($values), true));
+
+        return AssetChangeRequest::where(['requested_by' => $request->user()->id, 'action' => $action, 'target_id' => $targetId, 'status' => 'pending'])
+            ->get()->first(fn (AssetChangeRequest $change) => $sorted(Arr::except($change->payload ?? [], ['team_at_request'])) === $sorted($payload));
+    }
+
+    private function saveRequest(Request $request, string $action, ?int $targetId, ?string $summary, array $payload): AssetChangeRequest
+    {
         $change = AssetChangeRequest::create([
             'requested_by' => $request->user()->id,
             'action' => $action,
@@ -354,7 +378,7 @@ class AssetChangeApprovalService
     {
         return match ($change->action) {
             'admin.assets.update', 'admin.assets.accountability', 'admin.assets.archive', AssetTickets::UPDATE_ACTION => array_filter([(int) $change->target_id]),
-            'admin.assets.bulk-transfer', 'admin.assets.bulk-archive', 'admin.assets.unassign' => array_map('intval', (array) ($change->payload['ids'] ?? [])),
+            'admin.assets.bulk-transfer', 'admin.assets.bulk-archive', 'admin.assets.unassign', 'admin.assets.set', 'admin.assets.set.remove' => array_map('intval', (array) ($change->payload['ids'] ?? [])),
             default => [],
         };
     }
@@ -454,7 +478,9 @@ class AssetChangeApprovalService
             return $label.': '.$asset->asset_tag.' — '.$asset->name;
         }
         if ($action === 'admin.assets.store') {
-            return $label.': '.($payload['name'] ?? 'Unnamed asset').' · '.($payload['branch'] ?? 'No branch');
+            $main = empty($payload['set_main_id']) ? null : Asset::find($payload['set_main_id']);
+
+            return $label.': '.($payload['name'] ?? 'Unnamed asset').' · '.($payload['branch'] ?? 'No branch').($main ? " · part of {$main->name} ({$main->asset_tag})" : '');
         }
         if ($action === 'admin.assets.archived.restore') {
             $archived = $targetId ? \App\Models\ArchivedAsset::find($targetId) : null;
@@ -464,6 +490,12 @@ class AssetChangeApprovalService
         if ($action === 'admin.assets.import-batches.reverse') {
             $batch = $targetId ? AssetImportBatch::find($targetId) : null;
             return $label.': '.($batch?->original_filename ?? 'Unknown workbook');
+        }
+        if (in_array($action, ['admin.assets.set', 'admin.assets.set.remove'], true)) {
+            $names = Asset::whereIn('id', $payload['ids'])->orderBy('id')->get()->map(fn (Asset $part) => "{$part->name} ({$part->asset_tag})")->implode(', ');
+            $main = isset($payload['main_id']) ? Asset::find($payload['main_id']) : null;
+
+            return $label.': '.Str::limit(($main ? "{$main->name} ({$main->asset_tag}) with " : '').$names, 200);
         }
         if (isset($payload['ids']) && is_array($payload['ids'])) {
             return $label.': '.count($payload['ids']).' asset(s)';
@@ -543,6 +575,8 @@ class AssetChangeApprovalService
             'admin.assets.bulk-transfer' => $assets->bulkTransfer($request),
             'admin.assets.bulk-archive' => app(AssetArchiveController::class)->bulkArchive($request),
             'admin.assets.unassign' => $assets->unassign($request),
+            'admin.assets.set' => app()->call([app(AssetSetController::class), 'store'], ['request' => $request]),
+            'admin.assets.set.remove' => app()->call([app(AssetSetController::class), 'remove'], ['request' => $request]),
             AssetMissingDetailsController::FILL_ACTION => app(AssetMissingDetailsController::class)->fill($request),
             'admin.assets.accountability' => $assets->syncAccountability($request, $targetAsset),
             'admin.assets.import-workbook' => app(AssetImportController::class)->importSpreadsheet($request),

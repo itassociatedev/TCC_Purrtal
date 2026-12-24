@@ -32,7 +32,7 @@ const requestDetailGroups = [
 ];
 
 const hiddenRequestFields = new Set([
-    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'supplier_id', 'units',
+    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'supplier_id', 'units', 'set_main_id',
     'file', 'image', 'image_path', 'photo_path', 'accountability_form',
     'user', 'supplier', 'created_at', 'updated_at', '_token', '_method',
     'accountable_users', 'accountableUsers', 'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status',
@@ -267,6 +267,8 @@ const requestTypes = {
     'admin.assets.archived.restore': ['Restore', 'bg-teal-50 text-teal-700 ring-teal-200'],
     'admin.assets.accountability': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.bulk-transfer': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
+    'admin.assets.set': ['Set', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
+    'admin.assets.set.remove': ['Set', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.unassign': ['Unassign', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.confirm-return': ['Returned', 'bg-violet-50 text-violet-700 ring-violet-200'],
     'admin.assets.ticket-update': ['From ticket', 'bg-violet-50 text-violet-700 ring-violet-200'],

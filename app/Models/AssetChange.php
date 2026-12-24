@@ -38,6 +38,12 @@ class AssetChange extends Model
             return;
         }
 
+        self::store($asset, $changes);
+    }
+
+    /** @param  list<array{label: string, from: string, to: string}>  $changes */
+    public static function store(Asset $asset, array $changes): void
+    {
         $request = request();
         self::create([
             'asset_id' => $asset->id,

@@ -64,6 +64,24 @@ class AssetMissingDetailsTest extends TestCase
         $this->assertEquals([0, 0], [$asset->fresh()->unit_value, $asset->fresh()->total_value]);
     }
 
+    public function test_sending_the_same_request_again_does_not_add_a_second_one_to_approvals(): void
+    {
+        $this->actingAs($this->user('IT Associate'));
+        $asset = $this->asset('MKT-1');
+        $send = fn (string $price) => $this->post(route(self::URL), ['entries' => [['ids' => [$asset->id], 'field' => 'unit_value', 'value' => $price]]])->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        $send('95');
+        $send('95');
+        $this->assertSame(1, AssetChangeRequest::count());
+
+        $send('96');
+        $this->assertSame(2, AssetChangeRequest::count(), 'a different request is still saved');
+
+        AssetChangeRequest::query()->update(['status' => 'rejected']);
+        $send('95');
+        $this->assertSame(3, AssetChangeRequest::count(), 'it can be sent again after a decision');
+    }
+
     public function test_none_counts_as_answered_until_a_value_is_entered(): void
     {
         $this->actingAs($this->user());

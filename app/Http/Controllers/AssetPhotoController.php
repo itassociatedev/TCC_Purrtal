@@ -208,15 +208,20 @@ class AssetPhotoController extends Controller
                         : ($accountableIds[0] ?? null);
 
                     // Holder columns are written by AssetAccountabilityService once the asset exists.
-                    unset($assetData['_accountability'], $assetData['user_id'], $assetData['accountability_type']);
-                    if ($accountableIds) {
+                    // The main item may have been archived while the photo waited; the asset is then added on its own.
+                    $setMainId = $assetData['_set_main_id'] ?? null;
+                    $setMain = $setMainId ? Asset::active()->find($setMainId) : null;
+                    unset($assetData['_accountability'], $assetData['_set_main_id'], $assetData['user_id'], $assetData['accountability_type']);
+                    if ($accountableIds || $setMainId) {
                         unset($assetData['assigned_personnel']);
                     }
                     $asset->fill($assetData);
                     $this->applyDerivedAssetFields($asset);
                     $asset->save();
 
-                    if ($accountabilityType === 'shared') {
+                    if ($setMain) {
+                        app(AssetAccountabilityService::class)->addToSet($setMain, [$asset->id], $this->photoAccountabilityContext($locked));
+                    } elseif ($accountabilityType === 'shared') {
                         // The team as it is now; people may have moved while the photo waited.
                         app(AssetAccountabilityService::class)->assignTeam($asset, $teamLeaderId, $this->photoAccountabilityContext($locked), $accountability['excluded_user_ids'] ?? null);
                     } elseif ($accountableIds) {

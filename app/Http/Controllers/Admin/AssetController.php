@@ -202,8 +202,26 @@ class AssetController extends Controller
             'team_leader_id' => 'nullable|integer|exists:users,id',
             'excluded_user_ids' => 'nullable|array',
             'excluded_user_ids.*' => 'integer',
+            'set_main_id' => 'nullable|integer|exists:assets,id',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120', //泙 Validates image
         ], ['qty.max' => 'You can add at most 50 assets at a time.']);
+
+        // Added straight into a set: the main item decides the holder, department and area.
+        $setMain = null;
+        if (! empty($validated['set_main_id'])) {
+            if (! $this->isApprovalReplay($request)) {
+                AssetAccess::assertVisibleIds($request->user(), [$validated['set_main_id']]);
+            }
+            $setMain = Asset::active()->find($validated['set_main_id']);
+            if (! $setMain || $setMain->branch !== ($validated['branch'] ?? null) || $setMain->setMain()->exists()) {
+                throw ValidationException::withMessages(['set_main_id' => 'This asset cannot be the main item: it must be in the same branch and not part of another set.']);
+            }
+            $validated = [
+                ...collect($validated)->except(['user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'assigned_personnel'])->all(),
+                ...$setMain->only(['department', 'area']),
+                'accountability_type' => 'individual',
+            ];
+        }
 
         // Quantity 1 creates one asset. Quantity 2 or more creates that many separate assets (qty 1 each) with
         // consecutive tags (GH-00456, GH-00457). Name and the other shared details are copied; serial, model, color,
@@ -232,7 +250,7 @@ class AssetController extends Controller
             'team_leader_id' => $type === 'shared' ? $leaderId : null,
             'excluded_user_ids' => $validated['excluded_user_ids'] ?? [],
         ];
-        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'user_id', 'accountability_type'])->all();
+        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'user_id', 'accountability_type', 'set_main_id'])->all();
         if ($leaderId) {
             // The holder columns are written by AssetAccountabilityService after the asset is saved.
             unset($shared['assigned_personnel']);
@@ -243,6 +261,9 @@ class AssetController extends Controller
         if ($leaderId) {
             $stagedHolder['assigned_personnel'] = User::find($leaderId)?->name;
             $stagedHolder['asset_status'] = 'Assigned';
+        } elseif ($setMain) {
+            // Shown to the reviewer; the set gives the real holder when the photo is approved.
+            $stagedHolder['assigned_personnel'] = $setMain->assigned_personnel;
         }
         $typedTag = trim((string) ($validated['asset_tag'] ?? ''));
 
@@ -266,7 +287,8 @@ class AssetController extends Controller
         $saved = [];
         $staged = [];
         $photoPaths = [];
-        $save = function () use ($request, $count, $units, $shared, &$tags, $deviation, $accountability, $stagedHolder, &$saved, &$staged, &$photoPaths) {
+        $save = function () use ($request, $count, $units, $shared, &$tags, $deviation, $accountability, $stagedHolder, $setMain, &$saved, &$staged, &$photoPaths) {
+            $parts = [];
             foreach ($tags as $i => $tag) {
                 $asset = new Asset();
                 $asset->fill($shared);
@@ -288,13 +310,18 @@ class AssetController extends Controller
                 if ($file) {
                     $assetData = array_merge($asset->getAttributes(), $stagedHolder);
                     $assetData['_accountability'] = $accountability;
+                    $assetData['_set_main_id'] = $setMain?->id;
                     $photoPaths[] = $this->stageAssetPhoto($request, null, 'new_asset', $assetData, $file);
                     $staged[] = $tag;
                 } else {
                     $asset->save();
                     $this->syncCreatedAssetAccountability($asset, $accountability);
                     $saved[] = $tag;
+                    $parts[] = $asset->id;
                 }
+            }
+            if ($setMain && $parts) {
+                app(AssetAccountabilityService::class)->addToSet($setMain, $parts, AccountabilityContext::fromRequest($request, 'set'));
             }
         };
 
@@ -570,7 +597,9 @@ class AssetController extends Controller
         $ctx = AccountabilityContext::fromRequest($request, 'bulk_transfer');
 
         DB::transaction(function () use ($data, $location, $service, $ctx, $type, $ids, $leader) {
-            foreach (Asset::whereIn('id', $data['ids'])->get() as $asset) {
+            // Main items first: the rest of their set then already has the new place and holder.
+            foreach (Asset::whereIn('id', $data['ids'])->withExists('setMain')->get()->sortBy('set_main_exists') as $asset) {
+                unset($asset->set_main_exists);
                 if ($location) {
                     $asset->update($location);
                 }
@@ -613,7 +642,8 @@ class AssetController extends Controller
         $service = app(AssetAccountabilityService::class);
         $ctx = AccountabilityContext::fromRequest($request, 'unassign');
         DB::transaction(function () use ($data, $service, $ctx) {
-            foreach (Asset::whereIn('id', $data['ids'])->get() as $asset) {
+            foreach (Asset::whereIn('id', $data['ids'])->withExists('setMain')->get()->sortBy('set_main_exists') as $asset) {
+                unset($asset->set_main_exists);
                 $service->release($asset, 'unassigned', $ctx);
             }
         });

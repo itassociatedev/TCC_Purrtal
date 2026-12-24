@@ -15,6 +15,8 @@ const actionLabels = {
     'admin.assets.update': 'Edit asset',
     'admin.assets.bulk-transfer': 'Transfer assets',
     'admin.assets.unassign': 'Unassign asset',
+    'admin.assets.set': 'Make asset set',
+    'admin.assets.set.remove': 'Remove from asset set',
     'admin.assets.accountability': 'Change accountability',
     'admin.assets.import': 'Import assets',
     'admin.assets.import-workbook': 'Import workbook',

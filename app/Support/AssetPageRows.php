@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AssetMissingDetailsController;
 use App\Models\Asset;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The asset pages search, filter and total every asset in the browser. Sent all at once, 12,000 assets nearly used up
@@ -64,6 +65,7 @@ final class AssetPageRows
             'missing-details' => AssetMissingDetailsController::rows($query),
             'stickers' => $query->toBase()->get(['id', 'name', 'asset_tag', 'branch', 'department'])->all(),
             'entry' => $query->select(['id', 'name', 'asset_tag', 'image_path', 'branch'])
+                ->addSelect(['set_main_id' => DB::table('asset_set_items')->select('main_asset_id')->whereColumn('asset_id', 'assets.id')])
                 ->withExists([
                     'photoSubmissions as has_pending_photo' => fn ($photos) => $photos->where('status', 'pending'),
                     'photoSubmissions as has_approved_photo' => fn ($photos) => $photos->current(),

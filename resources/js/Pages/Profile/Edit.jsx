@@ -149,6 +149,8 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                     <MyAssetDetailsModal
                         show={details.open && Boolean(assetById(details.id))}
                         asset={assetById(details.id)}
+                        assets={allAssets}
+                        onOpen={(asset) => setDetails({ open: true, id: asset.id })}
                         onClose={() => setDetails(previous => ({ ...previous, open: false }))}
                         onAction={(mode) => { setDetails(previous => ({ ...previous, open: false })); openAction(mode, assetById(details.id)); }}
                     />

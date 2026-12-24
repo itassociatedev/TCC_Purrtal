@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
+import AssetSetField from '@/Components/Assets/AssetSetField';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { ISSUE_TYPE_LABELS } from '@/Components/Assets/StaffAssetActionModal';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
@@ -25,7 +26,7 @@ const branchName = (branch) => {
 };
 
 /** One asset the employee holds: its details, their accountability and the actions they can take. */
-export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) {
+export default function MyAssetDetailsModal({ show, asset, assets = [], onOpen, onClose, onAction }) {
     const mine = asset?.my_accountability;
     const details = asset ? [
         ['Category', asset.category],
@@ -49,6 +50,8 @@ export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) 
                         </div>
                         <span className="shrink-0 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-bold text-gray-700">{asset.condition || 'Unknown'}</span>
                     </div>
+
+                    <AssetSetField asset={asset} assets={assets} onOpen={onOpen} />
 
                     <dl className="grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
                         {details.map(([label, value]) => (

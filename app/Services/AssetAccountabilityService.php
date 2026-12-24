@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Asset;
 use App\Models\AssetAssignment;
+use App\Models\AssetChange;
 use App\Models\SystemLog;
 use App\Models\User;
 use App\Notifications\AssetAssignedNotification;
@@ -30,6 +31,9 @@ class AssetAccountabilityService
 
     /** Source of assets shared from the Missing Details page, often hundreds at a time. */
     public const SHARED_IN_BULK = 'missing_details_shared';
+
+    /** True while the assets of a set are given the holder of their main item. */
+    private bool $following = false;
 
     /**
      * Share the asset with its whole team (see SharedTeam). The people come from the asset's branch and department,
@@ -148,6 +152,11 @@ class AssetAccountabilityService
             return;
         }
 
+        // Its main item may have changed it a moment ago, in this same save.
+        if ($asset->setMain()->exists()) {
+            $asset->refresh();
+        }
+
         $holder = fn (?Asset $row) => $row ? [(int) $row->getOriginal('user_id'), $row->getOriginal('accountability_type') ?: 'individual'] : null;
         if ($holder(Asset::whereKey($asset->id)->lockForUpdate()->first(['id', 'user_id', 'accountability_type'])) !== $holder($asset)) {
             throw ValidationException::withMessages(['asset' => "The holder of {$asset->asset_tag} was just changed by someone else, so nothing was saved. Refresh the page to see who has it now, then try again."]);
@@ -167,6 +176,7 @@ class AssetAccountabilityService
 
         DB::transaction(function () use ($asset, $type, $userIds, $leaderId, $ctx) {
             $this->lockHolders($asset);
+            $this->refuseOwnHolder($asset, $type, $userIds, $leaderId, $ctx);
             $users = $userIds ? User::whereIn('id', $userIds)->get(['id', 'name', 'status'])->keyBy('id') : collect();
             if ($users->count() !== count($userIds)) {
                 throw ValidationException::withMessages(['user_ids' => 'One of the selected employees no longer exists.']);
@@ -233,7 +243,101 @@ class AssetAccountabilityService
                 "{$asset->asset_tag}: {$typeText}. Holders: {$holders}. Previously: {$previousNames}.",
                 $ctx
             );
+            $this->followMain($asset, 'transferred', $ctx);
         });
+    }
+
+    /**
+     * Put assets under a main item. They move to its area and department, and get its holder.
+     *
+     * @param  list<int>  $ids
+     */
+    public function addToSet(Asset $main, array $ids, AccountabilityContext $ctx): void
+    {
+        DB::transaction(function () use ($main, $ids, $ctx) {
+            // Locked in one order, so two people saving sets at once wait for each other.
+            $assets = Asset::active()->whereIn('id', [...$ids, $main->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $main = $assets->pull($main->id);
+            $refuse = fn (string $message) => throw ValidationException::withMessages(['asset' => $message]);
+            if (!$main || $assets->isEmpty()) {
+                $refuse('Choose a main item and at least one other asset.');
+            }
+            if ($main->setMain()->exists()) {
+                $refuse("{$main->name} ({$main->asset_tag}) is already part of another set, so it cannot be a main item.");
+            }
+            foreach ($assets as $part) {
+                $label = "{$part->name} ({$part->asset_tag})";
+                $current = $part->setMain()->first();
+                if ($current?->id === $main->id) {
+                    continue;
+                }
+                match (true) {
+                    $current !== null => $refuse("{$label} is already in the set of {$current->name} ({$current->asset_tag}). Remove it from that set first."),
+                    $part->setParts()->exists() => $refuse("{$label} is the main item of another set."),
+                    $part->branch !== $main->branch => $refuse("{$label} is in another branch. Transfer it to {$main->branch} first."),
+                    default => null,
+                };
+                $part->update($main->only(['department', 'area']));
+                DB::table('asset_set_items')->insert(['asset_id' => $part->id, 'main_asset_id' => $main->id]);
+                // Open asset lists reload only what changed lately.
+                $part->touch();
+                AssetChange::store($part, [['label' => 'Part of set', 'from' => '', 'to' => "{$main->name} ({$main->asset_tag})"]]);
+            }
+            $this->followMain($main, 'transferred', $ctx);
+        });
+    }
+
+    /** @param  list<int>  $ids */
+    public function removeFromSet(array $ids): void
+    {
+        DB::transaction(function () use ($ids) {
+            foreach (Asset::whereIn('id', $ids)->whereHas('setMain')->lockForUpdate()->get() as $part) {
+                $main = $part->setMain()->first();
+                DB::table('asset_set_items')->where('asset_id', $part->id)->delete();
+                $part->touch();
+                AssetChange::store($part, [['label' => 'Part of set', 'from' => "{$main->name} ({$main->asset_tag})", 'to' => '']]);
+            }
+        });
+    }
+
+    /** An asset in a set changes holder only together with its main item. */
+    private function refuseOwnHolder(Asset $asset, string $type, array $userIds, ?int $leaderId, AccountabilityContext $ctx): void
+    {
+        // Staff changes and undoing an import handle every asset of the set themselves.
+        if ($this->following || in_array($ctx->source, ['staff_change', 'import_reversal'], true) || !$main = $asset->setMain()->first()) {
+            return;
+        }
+        sort($userIds);
+        $holders = $this->holders($main);
+        if ([$type, $userIds, $leaderId] !== [$holders['type'], $holders['ids'], $holders['leader']]) {
+            throw ValidationException::withMessages(['asset' => "{$asset->name} ({$asset->asset_tag}) is part of the set of {$main->name} ({$main->asset_tag}). Transfer the main item, or remove this one from the set first."]);
+        }
+    }
+
+    /** Give every asset of the set the holder its main item has now. */
+    private function followMain(Asset $main, string $reason, AccountabilityContext $ctx): void
+    {
+        $parts = $this->following ? collect() : $main->setParts()->orderBy('assets.id')->get();
+        if ($parts->isEmpty()) {
+            return;
+        }
+        $holders = $this->holders($main);
+        $this->following = true;
+        try {
+            foreach ($parts as $part) {
+                if ($holders['ids']) {
+                    $this->giveBack($part, $holders, $ctx);
+                } elseif ($this->holders($part)['ids']) {
+                    $this->release($part, $reason, $ctx);
+                }
+                // An imported name without an account.
+                if (!$holders['ids'] && $part->assigned_personnel !== $main->assigned_personnel) {
+                    $part->update(['assigned_personnel' => $main->assigned_personnel]);
+                }
+            }
+        } finally {
+            $this->following = false;
+        }
     }
 
     /**
@@ -282,6 +386,10 @@ class AssetAccountabilityService
             $this->lockHolders($asset);
             $before = $this->currentHolders($asset, lock: true);
             $previousNames = $this->describeHolders($before, $asset->accountability_type ?: 'individual', $asset);
+            // Returned or unassigned on its own, so it is no longer with its set.
+            if (!$this->following && $ctx->source !== 'staff_change' && ($before || $asset->user_id)) {
+                $this->removeFromSet([$asset->id]);
+            }
 
             $asset->forceFill([
                 'user_id' => null,
@@ -304,6 +412,10 @@ class AssetAccountabilityService
                 "{$asset->asset_tag}: released ({$reason}). Previously: {$previousNames}.{$condition}",
                 $ctx
             );
+            // An archived main item leaves its set behind; the others stay with their holder.
+            if (!in_array($reason, ['archived', 'import_reversed'], true)) {
+                $this->followMain($asset, $reason, $ctx);
+            }
         });
     }
 
@@ -403,6 +515,9 @@ class AssetAccountabilityService
 
     private function notifyHolder(AssetAssignment $row, User $user, AccountabilityContext $ctx): void
     {
+        if ($this->following) {
+            return; // One notification for the main item is enough.
+        }
         if ($ctx->actor && $ctx->actor->id === $user->id) {
             return; // Assigned it to themselves.
         }
