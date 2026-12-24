@@ -5,6 +5,7 @@ import ProgressBar from '@/Components/Assets/ProgressBar';
 import { forgetTask, trackedTasks } from '@/Utils/assetTasks';
 
 const titles = { import: 'Importing', approval: 'Approving', export: 'Downloading' };
+const CLOSE_AFTER = 10000;
 const finished = task => task.state === 'done' || task.state === 'failed';
 
 /** Lower-right box for background imports and downloads. It lives outside the page, so it stays while the user moves around. */
@@ -44,16 +45,27 @@ export default function TaskProgress() {
         return () => { stopped = true; clearTimeout(timer); };
     }, [waiting]);
 
+    // Failures and downloads stay until closed: the message and the file link are only here.
+    const closing = ids.filter(id => tasks[id]?.state === 'done' && tasks[id].type !== 'export').join(',');
+    useEffect(() => {
+        if (!closing) return undefined;
+        const timer = setTimeout(() => closing.split(',').forEach(forgetTask), CLOSE_AFTER);
+        return () => clearTimeout(timer);
+    }, [closing]);
+
     const shown = ids.filter(id => tasks[id]);
     if (!shown.length) return null;
     const busy = shown.filter(id => !finished(tasks[id])).length;
 
     return (
         <section aria-label="Imports and downloads" className="pointer-events-auto overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-800 shadow-xl">
-            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center justify-between bg-gray-100 px-4 py-3 text-left font-bold">
-                <span>{busy ? `${busy} in progress` : 'Finished'}</span>
-                <span aria-hidden="true">{open ? '▾' : '▴'}</span>
-            </button>
+            <div className="flex items-center bg-gray-100">
+                <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-w-0 flex-1 items-center justify-between px-4 py-3 text-left font-bold">
+                    <span>{busy ? `${busy} in progress` : 'Finished'}</span>
+                    <span aria-hidden="true">{open ? '▾' : '▴'}</span>
+                </button>
+                {!busy && <button type="button" aria-label="Close" onClick={() => shown.forEach(forgetTask)} className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700">✕</button>}
+            </div>
             {open && <ul className="max-h-72 divide-y divide-gray-100 overflow-auto">
                 {shown.map(id => {
                     const task = tasks[id];

@@ -241,6 +241,9 @@ class AssetImportController extends Controller
             }
         }
 
+        // The branch chosen for the file wins over the one in its title rows.
+        $workbookBranch = $fallbackBranch ?: $workbookBranch;
+
         $rows = array_slice($rows, $headerRowIndex + 1);
         $created = 0; $updated = 0; $unmatchedPersonnelCount = 0;
         $unreadDates = 0; $keptTeams = []; $waitingTags = [];
@@ -250,12 +253,12 @@ class AssetImportController extends Controller
 
         $accountability = app(AssetAccountabilityService::class);
         $tagsInReview = array_map('strtolower', AssetTagGenerator::waitingTags());
-        DB::transaction(function () use ($progress, $rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, $accountability, $tagsInReview, &$created, &$updated, &$unmatchedPersonnelCount, &$unreadDates, &$keptTeams, &$waitingTags) {
+        DB::transaction(function () use ($progress, $rows, $headers, $batch, $branchCodes, $workbookBranch, $employees, $importCtx, $accountability, $tagsInReview, &$created, &$updated, &$unmatchedPersonnelCount, &$unreadDates, &$keptTeams, &$waitingTags) {
             $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
             // Remarks beside a "Verification Flag" column are the checker's notes about the list, not about the asset.
             $importRemarks = in_array('remarks', $headers, true) && ! in_array('verification flag', $headers, true);
-            $assocRows = $this->matchMasterlistRows($assocRows, $workbookBranch ?: $fallbackBranch);
-            $expanded = $this->expandImportRows($assocRows, $workbookBranch ?: $fallbackBranch);
+            $assocRows = $this->matchMasterlistRows($assocRows, $workbookBranch);
+            $expanded = $this->expandImportRows($assocRows, $workbookBranch);
             // Read once: a search through every asset, or every employee, for each row made big imports take minutes.
             $idsByTag = Asset::toBase()->pluck('id', 'asset_tag')->mapWithKeys(fn ($id, $savedTag) => [strtolower(trim($savedTag)) => $id])->all();
             $people = [];
@@ -267,7 +270,7 @@ class AssetImportController extends Controller
                 if ($tag === '') {
                     // No tag in the workbook: use the next branch number (GH-00378) when the branch
                     // is known; otherwise keep the old random placeholder so the row still imports.
-                    $tagBranchCode = AssetTagGenerator::codeForBranch(trim((string) ($row['branch'] ?? '')) ?: $workbookBranch ?: $fallbackBranch);
+                    $tagBranchCode = AssetTagGenerator::codeForBranch(trim((string) ($row['branch'] ?? '')) ?: $workbookBranch);
                     $tag = $tagBranchCode
                         ? app(AssetTagGenerator::class)->next($tagBranchCode)
                         : 'AST-' . strtoupper(substr(hash('sha256', $name . microtime(true)), 0, 8));
@@ -283,7 +286,7 @@ class AssetImportController extends Controller
                 $rowBranch = trim((string) ($row['branch'] ?? ''));
                 // An asset keeps its tag when it moves to another branch, so the tag only decides for new assets.
                 $branch = $isNew
-                    ? (self::branchFromAssetTag($tag, $branchCodes) ?? $rowBranch ?: $workbookBranch ?: $fallbackBranch)
+                    ? (self::branchFromAssetTag($tag, $branchCodes) ?? $rowBranch ?: $workbookBranch)
                     : self::importedBranch($asset, $rowBranch, $branchCodes);
                 $person = '';
                 foreach (['assigned personnel', 'assigned personel', 'assigned_personnel', 'assigned_personel', 'personnel', 'personel'] as $personnelKey) {

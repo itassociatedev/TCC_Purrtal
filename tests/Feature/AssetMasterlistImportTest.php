@@ -76,6 +76,18 @@ class AssetMasterlistImportTest extends TestCase
         $this->assertStringNotContainsString('AST-', implode(',', $tags));
     }
 
+    public function test_the_chosen_branch_wins_over_the_title_of_the_file_but_not_over_a_row(): void
+    {
+        Storage::fake('local');
+        $this->actingAs(User::factory()->create(['position_id' => AssetTestPositions::idFor('Admin')]))->post(route('admin.assets.import-workbook'), [
+            'file' => UploadedFile::fake()->createWithContent('list.csv', "Branch:,Greenhills,\nAsset Name,Branch,Area\nChair,,Lobby\nDesk,Alabang,Lobby\n"),
+            'fallback_branch' => 'Makati',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame(['Chair' => 'Makati', 'Desk' => 'Alabang'], Asset::orderBy('name')->pluck('branch', 'name')->all());
+        $this->assertStringStartsWith('MKT-', Asset::firstWhere('name', 'Chair')->asset_tag);
+    }
+
     public function test_importing_the_list_again_updates_and_keeps_what_the_list_leaves_blank(): void
     {
         $this->import([$this->row('A-1', 'T-1', 'Aircon'), $this->row('A-2', 'T-2', 'Stool')]);

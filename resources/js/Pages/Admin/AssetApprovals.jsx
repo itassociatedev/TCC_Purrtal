@@ -28,7 +28,7 @@ const requestDetailGroups = [
     { title: 'Condition and status', fields: [['condition', 'Condition'], ['asset_status', 'Status']] },
     { title: 'Purchase and value', fields: [['purchase_date', 'Purchase date'], ['supplier_name', 'Supplier'], ['warranty_expiration', 'Warranty expiry'], ['deviation', 'Warranty period'], ['unit_value', 'Unit value'], ['qty', 'Quantity'], ['total_value', 'Total value']] },
     { title: 'Specifications', fields: [['model_no', 'Model'], ['serial_no', 'Serial number'], ['color', 'Color'], ['remarks', 'Remarks']] },
-    { title: 'Import options', fields: [['fallback_branch', 'Fallback branch']] },
+    { title: 'Import options', fields: [['fallback_branch', 'Branch']] },
 ];
 
 const hiddenRequestFields = new Set([

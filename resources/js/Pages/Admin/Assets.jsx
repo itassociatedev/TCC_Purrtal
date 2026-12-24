@@ -15,6 +15,7 @@ import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal'; 
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import ImportFilesModal from '@/Components/Assets/ImportFilesModal';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
@@ -219,10 +220,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const [selectedAssetForAccountability, setSelectedAssetForAccountability] = useState(null);
     
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-    const [importFile, setImportFile] = useState(null);
-    const [isUploading, setIsUploading] = useState(false);
-    const [importError, setImportError] = useState('');
-    const [importFallbackBranch, setImportFallbackBranch] = useState('');
     const [isSavedImportsOpen, setIsSavedImportsOpen] = useState(false);
     const [savedImports, setSavedImports] = useState([]);
     const [savedImportsLoading, setSavedImportsLoading] = useState(false);
@@ -852,8 +849,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         if (asset) setArchiveTargets([asset]);
     };
 
-    const openImportModal = () => { setImportFile(null); setImportError(''); setImportFallbackBranch(''); setIsImportModalOpen(true); };
-    const closeImportModal = () => { setIsImportModalOpen(false); setImportFile(null); setImportError(''); setImportFallbackBranch(''); setIsUploading(false); };
+    const openImportModal = () => setIsImportModalOpen(true);
+    const closeImportModal = () => setIsImportModalOpen(false);
 
     const loadSavedImports = async (page = savedImportsPage) => {
         const requestedPage = Math.max(1, Number(page) || 1);
@@ -904,101 +901,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             },
             onFinish: () => setIsReversingImport(false),
         });
-    };
-
-    const handleImportSubmit = (e) => {
-        e.preventDefault();
-        setImportError('');
-        if (!importFile) {
-            setAlertDialog({ isOpen: true, title: 'Upload Required', message: 'Please select a file to upload first.', type: 'error' });
-            return;
-        }
-
-        const proceedWithImport = () => {
-            setIsUploading(true);
-            const formData = new FormData();
-            formData.append('file', importFile);
-            if (importFallbackBranch) formData.append('fallback_branch', importFallbackBranch);
-            const task = newTaskId();
-            formData.append('background', task);
-
-            router.post(route('admin.assets.import-workbook'), formData, {
-                forceFormData: true, preserveScroll: true,
-                onSuccess: (page) => {
-                    closeImportModal();
-                    // A message means the import was sent for approval; otherwise the progress box takes over.
-                    if (page?.props?.flash?.success) setAlertDialog({ isOpen: true, title: 'Import', message: page.props.flash.success, type: 'success' });
-                    else trackTask(task);
-                },
-                onError: (err) => { setImportError(err.file || "Import failed."); setIsUploading(false); },
-                onFinish: () => setIsUploading(false)
-            });
-        };
-
-        // Only do CSV duplicate check for CSV files - xlsx is binary and will corrupt
-        const fileName = importFile.name.toLowerCase();
-        const isCSV = fileName.endsWith('.csv') || fileName.endsWith('.txt');
-
-        if (isCSV) {
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                try {
-                    const text = event.target.result;
-                    const lines = text.split(/\r?\n/).filter(line => line.trim() !== '');
-
-                    if (lines.length > 1) {
-                        const parseCSVLine = (line) => {
-                            const result = [];
-                            let cur = '';
-                            let inQuotes = false;
-                            for (let i = 0; i < line.length; i++) {
-                                if (line[i] === '"') inQuotes = !inQuotes;
-                                else if (line[i] === ',' && !inQuotes) { result.push(cur.trim()); cur = ''; }
-                                else cur += line[i];
-                            }
-                            result.push(cur.trim());
-                            return result;
-                        };
-
-                        const headers = parseCSVLine(lines[0]).map(h => h.toLowerCase().replace(/^"|"$/g, ''));
-                        const tagIndex = headers.findIndex(h => h === 'asset tag' || h === 'assettag');
-
-                        if (tagIndex !== -1) {
-                            let duplicateCount = 0;
-                            const existingTags = safeAssets.map(a => getSafeStr(a.asset_tag)).filter(Boolean);
-
-                            for (let i = 1; i < lines.length; i++) {
-                                const cols = parseCSVLine(lines[i]);
-                                if (cols.length > tagIndex) {
-                                    const tagVal = getSafeStr(cols[tagIndex].replace(/^"|"$/g, ''));
-                                    if (tagVal && existingTags.includes(tagVal)) {
-                                        duplicateCount++;
-                                    }
-                                }
-                            }
-
-                            if (duplicateCount > 0) {
-                                triggerConfirm(
-                                    'Duplicate Assets Detected',
-                                    `Warning: ${duplicateCount} duplicate asset(s) were found in your import file. Proceeding will update the existing records instead of creating new ones. Do you wish to continue?`,
-                                    () => proceedWithImport(),
-                                    'danger'
-                                );
-                                return;
-                            }
-                        }
-                    }
-                    proceedWithImport();
-                } catch (err) {
-                    proceedWithImport();
-                }
-            };
-            reader.onerror = () => proceedWithImport();
-            reader.readAsText(importFile);
-        } else {
-            // For xlsx/xls files, skip text parsing and proceed directly
-            proceedWithImport();
-        }
     };
 
     // Asset Excel exports only the rows ticked in the table. The overview popup lists them before downloading.
@@ -2016,49 +1918,17 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             </Modal>
 
 
-            <Modal show={isImportModalOpen} onClose={closeImportModal} maxWidth="md">
-                <form onSubmit={handleImportSubmit} className="p-6">
-                    <h2 className="text-xl font-black text-gray-900 mb-2 uppercase tracking-wider">Upload Asset File</h2>
-                    <p className="text-sm font-bold text-gray-500 mb-4">Upload the original Excel workbook or a CSV copy. The original file is retained for audit and reversal.</p>
-                    
-                    {importError && (
-                        <div className="mb-4 bg-red-50 text-red-700 p-3 rounded-md text-sm border border-red-200">
-                            <strong>Upload Failed:</strong> {importError}
-                        </div>
-                    )}
-
-                    <div className="space-y-4">
-                        <div>
-                            <InputLabel value="Select Excel or CSV File" className="font-black text-xs" />
-                            <input 
-                                type="file" 
-                                className="w-full mt-2 block text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-bold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer border border-gray-300 rounded-md" 
-                                accept=".csv,.xlsx,.xls"
-                                onChange={e => setImportFile(e.target.files[0])} 
-                                required 
-                            />
-                        </div>
-                        <div>
-                            <InputLabel value="Fallback Branch (optional)" className="font-black text-xs" />
-                            <select value={importFallbackBranch} onChange={e => setImportFallbackBranch(e.target.value)} className="mt-2 block w-full rounded-md border-gray-300 text-sm font-bold">
-                                <option value="">Use workbook Branch value</option>
-                                {branchOptions.filter(branch => branch !== 'Unassigned').map(branch => {
-                                    const location = safeBranches.find(item => branchName(item) === branch);
-                                    return <option key={branch} value={branch}>{branchLabel(location) || branch}</option>;
-                                })}
-                            </select>
-                            <p className="mt-1 text-xs text-gray-500">Branch prefix wins first: GH, MKT, ALB, MPF, or MBO. If no prefix exists, the workbook value is used, then this fallback.</p>
-                        </div>
-                    </div>
-                    
-                    <div className="mt-8 flex justify-end gap-3 border-t pt-4">
-                        <SecondaryButton type="button" onClick={closeImportModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" disabled={isUploading} className="bg-emerald-600 hover:bg-emerald-700 font-black uppercase tracking-wider text-xs">
-                            {isUploading ? 'Uploading...' : 'Upload File'}
-                        </PrimaryButton>
-                    </div>
-                </form>
-            </Modal>
+            <ImportFilesModal
+                show={isImportModalOpen}
+                branches={branchOptions.filter(branch => branch !== 'Unassigned').map(branch => ({ value: branch, label: branchLabel(safeBranches.find(item => branchName(item) === branch)) || branch }))}
+                savedTags={() => safeAssets.map(asset => asset.asset_tag)}
+                needsApproval={access.importNeedsApproval}
+                onClose={closeImportModal}
+                onDone={(messages, failed) => {
+                    if (!failed) closeImportModal();
+                    if (messages.length) setAlertDialog({ isOpen: true, title: 'Import', message: messages.join(' '), type: 'success' });
+                }}
+            />
 
             <Modal show={isSavedImportsOpen} onClose={() => setIsSavedImportsOpen(false)} maxWidth="4xl">
                 <div className="p-6">
