@@ -385,7 +385,8 @@ function SameRequests({ changes, busy, onApprove, children }) {
     const [open, setOpen] = useState(false);
     const [typeLabel, typeStyle] = requestTypes[changes[0].action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
     // Missing details list what they fill in per entry; entries that ask the same are named once.
-    const asks = [...new Set((changes[0].comparison?.[0]?.changes || changes[0].payload?.units || [])
+    const files = changes[0].action === 'admin.assets.import-workbook';
+    const asks = files ? changes.map(change => requestTarget(change.summary)).join(', ') : [...new Set((changes[0].comparison?.[0]?.changes || changes[0].payload?.units || [])
         .map(row => `${row.label || row.title}: ${row.then || row.new_value || 'Empty'}`))].slice(0, 5).join(', ');
     const assets = changes.reduce((total, change) => total + Math.max(1, change.asset_total || 0), 0);
     return (
@@ -393,11 +394,11 @@ function SameRequests({ changes, busy, onApprove, children }) {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
                 <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
                 <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-gray-900">{changes.length} same requests for {assets.toLocaleString()} assets</p>
+                    <p className="text-sm font-semibold text-gray-900">{files ? `${changes.length} files to import` : `${changes.length} same requests for ${assets.toLocaleString()} assets`}</p>
                     <p className="break-words text-sm text-gray-600">From {changes[0].requester?.name || 'Former user'}{asks ? ` · ${asks}` : ''}</p>
                 </div>
                 <SecondaryButton type="button" className={compact} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide requests' : 'Show requests'}</SecondaryButton>
-                <PrimaryButton type="button" className={compact} disabled={busy} onClick={onApprove}>Approve all {changes.length}</PrimaryButton>
+                <PrimaryButton type="button" className={compact} disabled={busy} onClick={onApprove}>{busy ? 'Starting…' : `Approve all ${changes.length}`}</PrimaryButton>
             </div>
             {open && <div className="divide-y divide-gray-100 border-t border-gray-100">{children}</div>}
         </div>
@@ -742,6 +743,17 @@ export default function AssetApprovals({
     useEffect(() => {
         startedTasks.forEach(id => { if (claimFlashEvent(`task:${id}`)) trackTask(id); });
     }, [startedTasks.join()]);
+    // Follow running approvals until they finish, also after a refresh, a lost connection or when someone else started them.
+    const anyApplying = visibleRequestRows.some(change => change.applying);
+    const [checks, setChecks] = useState(0);
+    useEffect(() => {
+        if (!anyApplying) return undefined;
+        const timer = setTimeout(() => router.reload({
+            only: ['requests', 'myRequests', 'pendingChangeIds', 'pendingTotal', 'startedTasks'],
+            onFinish: () => setChecks(count => count + 1),
+        }), 4000);
+        return () => clearTimeout(timer);
+    }, [anyApplying, checks]);
     const queueActive = requestView === 'queue' && canApprove;
     const pagePendingIds = requestRows.filter(change => change.status === 'pending' && !change.applying && !needsCheck(change)).map(change => change.id);
     const [approving, setApproving] = useState(false);
@@ -752,7 +764,8 @@ export default function AssetApprovals({
     const groupedIds = new Set(groups.flat().map(change => change.id));
     const singleRows = visibleRequestRows.filter(change => !groupedIds.has(change.id));
     // The server approves at most 500 in one go.
-    const selectableIds = pendingChangeIds.slice(0, 500);
+    const applyingIds = requestRows.filter(change => change.applying).map(change => change.id);
+    const selectableIds = pendingChangeIds.filter(id => !applyingIds.includes(id)).slice(0, 500);
     const allOnPageSelected = pagePendingIds.length > 0 && pagePendingIds.every(id => selectedIds.includes(id));
     const toggleOne = id => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
     const togglePage = () => setSelectedIds(current => allOnPageSelected
@@ -981,11 +994,11 @@ export default function AssetApprovals({
                                 Select this page
                             </label>
                             {selectableIds.length > pagePendingIds.length && (
-                                <button type="button" onClick={() => setSelectedIds(selectableIds)} className="font-medium text-indigo-700 hover:underline">Select {selectableIds.length < pendingChangeIds.length ? 'the oldest' : 'all'} {selectableIds.length}</button>
+                                <button type="button" onClick={() => setSelectedIds(selectableIds)} className="font-medium text-indigo-700 hover:underline">Select {selectableIds.length === 500 ? 'the oldest' : 'all'} {selectableIds.length}</button>
                             )}
                             <span role="status" className="text-indigo-900">{selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Tick requests to approve several at once.'}</span>
                             {selectedIds.length > 0 && <button type="button" onClick={() => setSelectedIds([])} className="text-gray-700 hover:underline">Clear selection</button>}
-                            <PrimaryButton type="button" disabled={selectedIds.length === 0 || approving} onClick={() => approveMany(selectedIds)} className={`ml-auto ${compact}`}>Approve selected ({selectedIds.length})</PrimaryButton>
+                            <PrimaryButton type="button" disabled={selectedIds.length === 0 || approving} onClick={() => approveMany(selectedIds)} className={`ml-auto ${compact}`}>{approving ? 'Starting…' : `Approve selected (${selectedIds.length})`}</PrimaryButton>
                         </div>
                     )}
                     {groups.length > 0 && (

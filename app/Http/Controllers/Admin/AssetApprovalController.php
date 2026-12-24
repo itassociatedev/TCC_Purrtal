@@ -325,7 +325,11 @@ class AssetApprovalController extends Controller
             : [];
 
         return Inertia::render('Admin/AssetApprovals', [
-            'startedTasks' => session('started_asset_tasks', []),
+            // Also the ones still running: another request may have used up the flash, or the page was refreshed.
+            'startedTasks' => collect(session('started_asset_tasks', []))
+                ->merge(collect($pendingChangeIds)->map(fn ($id) => Cache::get(self::applyingKey($id)))
+                    ->filter(fn ($running) => is_array($running) && $running['user'] === $user->id)->pluck('task'))
+                ->unique()->values()->all(),
             'requests' => $requests,
             'pendingChangeIds' => $pendingChangeIds,
             'pendingTotal' => $pendingTotal,
@@ -454,7 +458,7 @@ class AssetApprovalController extends Controller
         }
         // Outlasts the job's own time limit, then frees the request if the worker was stopped halfway.
         $task = 'approval'.$change->id.'x'.strtolower(Str::random(10));
-        if (Cache::add(self::applyingKey($change->id), true, now()->addMinutes(30))) {
+        if (Cache::add(self::applyingKey($change->id), ['user' => $actor->id, 'task' => $task], now()->addMinutes(30))) {
             AssetTask::put($actor->id, $task, ['type' => 'approval', 'state' => 'queued', 'label' => $change->summary]);
             RunAssetApproval::dispatch($actor->id, $change->id, $task, $note);
         }

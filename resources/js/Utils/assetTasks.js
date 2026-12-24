@@ -15,5 +15,7 @@ const save = ids => {
 };
 
 export const newTaskId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-export const trackTask = id => save([...trackedTasks().filter(other => other !== id), id]);
+// Trying an approval again replaces its old message: approval12x… is request 12.
+const requestOf = id => id.match(/^approval\d+x/)?.[0] ?? id;
+export const trackTask = id => save([...trackedTasks().filter(other => requestOf(other) !== requestOf(id)), id]);
 export const forgetTask = id => save(trackedTasks().filter(other => other !== id));

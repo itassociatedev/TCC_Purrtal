@@ -3,6 +3,7 @@ import { Head, useForm, router, usePage, Link } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import axios from 'axios';
 import { newTaskId, trackTask } from '@/Utils/assetTasks';
+import useLeaveWarning from '@/Utils/useLeaveWarning';
 import SortTh, { useSort } from '@/Components/SortTh';
 import ProgressBar, { Figure } from '@/Components/Assets/ProgressBar';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
@@ -721,6 +722,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     // How much of the form is sent, 0 to 100. Null when nothing is being saved.
     const [sent, setSent] = useState(null);
     const saving = sent !== null;
+    useLeaveWarning(saving);
     const closeModal = () => {
         setIsModalOpen(false);
         setImagePreview(null);

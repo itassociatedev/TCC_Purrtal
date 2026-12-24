@@ -3,6 +3,7 @@ import axios from 'axios';
 import { router } from '@inertiajs/react';
 import ProgressBar from '@/Components/Assets/ProgressBar';
 import { forgetTask, trackedTasks } from '@/Utils/assetTasks';
+import useLeaveWarning from '@/Utils/useLeaveWarning';
 
 const titles = { import: 'Importing', approval: 'Approving', export: 'Downloading' };
 const CLOSE_AFTER = 10000;
@@ -18,6 +19,7 @@ export default function TaskProgress() {
         const read = () => { setIds(trackedTasks()); setOpen(true); };
         window.addEventListener('asset-tasks', read);
         window.addEventListener('storage', read);
+        read(); // the page may have added tasks just before this box was listening
         return () => { window.removeEventListener('asset-tasks', read); window.removeEventListener('storage', read); };
     }, []);
 
@@ -29,11 +31,9 @@ export default function TaskProgress() {
         const poll = async () => {
             for (const id of waiting.split(',')) {
                 try {
-                    const { data } = await axios.get(route('admin.assets.tasks.show', id));
+                    const { data } = await axios.get(route('admin.assets.tasks.show', id), { timeout: 15000 });
                     if (stopped) return;
                     setTasks(old => ({ ...old, [id]: { ...data, since: old[id]?.since || Date.now() } }));
-                    // The list behind the box still says "Approving".
-                    if (data.type === 'approval' && finished(data) && route().current('admin.assets.approvals.index')) router.reload();
                 } catch (error) {
                     // Gone or not ours (expired, or the request went to approval instead): drop it. Anything else: retry.
                     if ([403, 404].includes(error.response?.status)) forgetTask(id);
@@ -54,8 +54,11 @@ export default function TaskProgress() {
     }, [closing]);
 
     const shown = ids.filter(id => tasks[id]);
-    if (!shown.length) return null;
     const busy = shown.filter(id => !finished(tasks[id])).length;
+    const working = shown.some(id => tasks[id].state === 'running');
+    const isStuck = task => task.state === 'queued' && !working && Date.now() - task.since > 30000;
+    useLeaveWarning(shown.some(id => !finished(tasks[id]) && !isStuck(tasks[id])));
+    if (!shown.length) return null;
 
     return (
         <section aria-label="Imports and downloads" className="pointer-events-auto overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-800 shadow-xl">
@@ -66,11 +69,12 @@ export default function TaskProgress() {
                 </button>
                 {!busy && <button type="button" aria-label="Close" onClick={() => shown.forEach(forgetTask)} className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700">✕</button>}
             </div>
+            {open && busy > 0 && <p className="border-b border-gray-100 px-4 py-2 text-xs text-gray-600">You can open other pages. Please do not refresh until this is finished.</p>}
             {open && <ul className="max-h-72 divide-y divide-gray-100 overflow-auto">
                 {shown.map(id => {
                     const task = tasks[id];
                     const percent = task.total ? Math.min(100, (task.done / task.total) * 100) : null;
-                    const stuck = task.state === 'queued' && Date.now() - task.since > 30000;
+                    const stuck = isStuck(task);
                     return (
                         <li key={id} className="space-y-1 px-4 py-3">
                             <div className="flex items-start justify-between gap-2">
@@ -80,11 +84,11 @@ export default function TaskProgress() {
                             {!finished(task) && <>
                                 {!stuck && <ProgressBar value={percent} label={task.label} />}
                                 <p className="flex justify-between gap-2 text-xs tabular-nums text-gray-500">
-                                    {stuck ? 'Still waiting. The background worker may not be running.' : task.state === 'queued' ? 'Waiting to start…' : percent === null ? (task.type === 'export' ? 'Preparing the file…' : 'Reading the file…') : <><span>{task.done.toLocaleString()} of {task.total.toLocaleString()} assets</span><span className="font-semibold">{Math.floor(percent)}%</span></>}
+                                    {stuck ? 'Still waiting. The background worker may not be running.' : task.state === 'queued' ? (working ? 'Next in line…' : 'Waiting to start…') : percent === null ? (task.type === 'export' ? 'Preparing the file…' : 'Reading the file…') : <><span>{task.done.toLocaleString()} of {task.total.toLocaleString()} assets</span><span className="font-semibold">{Math.floor(percent)}%</span></>}
                                 </p>
                             </>}
                             {finished(task) && <p role="status" className={`text-xs ${task.state === 'failed' ? 'text-red-600' : 'text-gray-600'}`}>{task.message}</p>}
-                            {task.state === 'done' && task.type === 'export' && <a href={route('admin.assets.tasks.download', id)} className="inline-block font-bold text-indigo-700 hover:underline">Download file</a>}
+                            {task.state === 'done' && task.type === 'export' && <a href={route('admin.assets.tasks.download', id)} download className="inline-block font-bold text-indigo-700 hover:underline">Download file</a>}
                             {task.state === 'done' && task.type === 'import' && <button type="button" onClick={() => router.reload()} className="font-bold text-indigo-700 hover:underline">Refresh list</button>}
                         </li>
                     );

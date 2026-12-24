@@ -80,7 +80,7 @@ class AssetChangeApprovalService
     /** Requests that can be the same as another one. Imports, settings and returns are always checked on their own. */
     private const REPEATABLE_ACTIONS = [
         ...self::PEOPLE_ACTIONS, 'admin.assets.update', 'admin.assets.archive', 'admin.assets.bulk-archive', 'admin.assets.unassign', 'admin.assets.archived.restore',
-        AssetMissingDetailsController::FILL_ACTION,
+        AssetMissingDetailsController::FILL_ACTION, 'admin.assets.import-workbook',
     ];
 
     /** Assets listed per request on the approvals page. The request itself always covers all of them. */
@@ -279,6 +279,9 @@ class AssetChangeApprovalService
             }
         } elseif ($change->action === AssetMissingDetailsController::FILL_ACTION) {
             $asks = array_values(array_unique(array_map(fn ($entry) => json_encode(Arr::except($entry, 'ids')), $change->payload['entries'] ?? [])));
+        } elseif ($change->action === 'admin.assets.import-workbook') {
+            // Files uploaded together are approved together.
+            $asks = [];
         } else {
             $asks = array_filter(Arr::except($change->payload ?? [], [
                 'id', 'ids', 'updated_at', 'team_at_request', 'asset_tag', 'serial_no', 'sticker_code', 't_number', 'qr_code',

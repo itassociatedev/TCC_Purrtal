@@ -9,6 +9,7 @@ use App\Models\AssetChangeRequest;
 use App\Models\Department;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\AssetChangeApprovalService;
 use App\Support\AssetTask;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -107,6 +108,28 @@ it('approves an import in the background and tells the approver and the sender',
         ->and(cache()->has(AssetApprovalController::applyingKey($change->id)))->toBeFalse()
         ->and($associate->notifications()->sole()->data)->toMatchArray(['message' => 'Your asset change request was approved.'])
         ->and($associate->notifications()->sole()->data['details'])->toContain('1 created');
+});
+
+it('shows files uploaded together as one group and starts all of them with one approval', function () {
+    [, $associate, $supervisor] = importRequest("Asset Tag,Asset Name,Branch\nMKT-00100,Keyboard,Makati\n");
+    $this->actingAs($associate)->post(route('admin.assets.import-workbook'), ['file' => UploadedFile::fake()->createWithContent('second.csv', "Asset Tag,Asset Name,Branch\nGH-00100,Mouse,Greenhills\n"), 'fallback_branch' => 'Greenhills']);
+    Queue::fake();
+    AssetTask::workerSeen();
+
+    $this->actingAs($supervisor)->get(route('admin.assets.approvals.index'))->assertInertia(fn ($page) => $page
+        ->where('requests.data.0.same_key', fn ($key) => filled($key))
+        ->where('requests.data.1.same_key', AssetChangeApprovalService::sameKey(AssetChangeRequest::firstOrFail())));
+    $this->post(route('admin.assets.approvals.bulk-approve'), ['ids' => AssetChangeRequest::pluck('id')->all()])->assertSessionHasNoErrors();
+
+    Queue::assertPushed(RunAssetApproval::class, 2);
+    $tasks = session('started_asset_tasks');
+    expect($tasks)->toHaveCount(2);
+
+    // The page still knows them after the one-time message is gone, but not for somebody else.
+    session()->forget('started_asset_tasks');
+    $this->get(route('admin.assets.approvals.index'))->assertInertia(fn ($page) => $page->where('startedTasks', $tasks));
+    $other = User::factory()->create($supervisor->only(['department_id', 'role_id', 'position_id', 'status']));
+    $this->actingAs($other)->get(route('admin.assets.approvals.index'))->assertInertia(fn ($page) => $page->where('startedTasks', [])->where('requests.data.0.applying', true));
 });
 
 it('reports a failed background approval and leaves the request pending', function () {

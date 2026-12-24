@@ -6,6 +6,7 @@ use App\Exports\AssetTemplateExport;
 use App\Http\Controllers\Concerns\AuthorizesAssetChanges;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
+use App\Models\AssetBranchLocation;
 use App\Models\AssetImportBatch;
 use App\Models\Branch;
 use App\Models\SystemLog;
@@ -253,10 +254,18 @@ class AssetImportController extends Controller
 
         $accountability = app(AssetAccountabilityService::class);
         $tagsInReview = array_map('strtolower', AssetTagGenerator::waitingTags());
-        DB::transaction(function () use ($progress, $rows, $headers, $batch, $branchCodes, $workbookBranch, $employees, $importCtx, $accountability, $tagsInReview, &$created, &$updated, &$unmatchedPersonnelCount, &$unreadDates, &$keptTeams, &$waitingTags) {
+        DB::transaction(function () use ($progress, $rows, $headers, $batch, $branchCodes, $workbookBranch, $fallbackBranch, $employees, $importCtx, $accountability, $tagsInReview, &$created, &$updated, &$unmatchedPersonnelCount, &$unreadDates, &$keptTeams, &$waitingTags) {
             $assocRows = array_map(fn ($values) => array_combine($headers, array_pad(array_slice($values, 0, count($headers)), count($headers), null)), $rows);
             // Remarks beside a "Verification Flag" column are the checker's notes about the list, not about the asset.
             $importRemarks = in_array('remarks', $headers, true) && ! in_array('verification flag', $headers, true);
+            if ($fallbackBranch) {
+                $named = [];
+                foreach ($assocRows as &$assocRow) {
+                    $own = trim((string) ($assocRow['branch'] ?? ''));
+                    $assocRow['branch'] = $named[$own] ??= self::rowBranch($own, $fallbackBranch);
+                }
+                unset($assocRow);
+            }
             $assocRows = $this->matchMasterlistRows($assocRows, $workbookBranch);
             $expanded = $this->expandImportRows($assocRows, $workbookBranch);
             // Read once: a search through every asset, or every employee, for each row made big imports take minutes.
@@ -516,6 +525,18 @@ class AssetImportController extends Controller
         }
 
         return null;
+    }
+
+    /** A row keeps the branch it names. A place we do not know, such as "PIF (Makati)", is the chosen branch, unless its brackets name another one. */
+    private static function rowBranch(string $own, string $chosen): string
+    {
+        if ($own === '' || AssetTagGenerator::codeForBranch(trim((string) preg_replace('/\s*\([^)]*\)\s*$/', '', $own)))) {
+            return $own;
+        }
+        $code = AssetTagGenerator::codeForBranch($own);
+        $parent = Branch::whereKey(AssetBranchLocation::where('name', $chosen)->value('branch_id'))->value('name');
+
+        return ! $code || in_array($code, [AssetTagGenerator::codeForBranch($chosen), AssetTagGenerator::codeForBranch($parent)], true) ? $chosen : $own;
     }
 
     /** The branch a row gives an existing asset. The name it already has stays as it is. */

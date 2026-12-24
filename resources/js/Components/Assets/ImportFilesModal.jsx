@@ -6,6 +6,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import ProgressBar from '@/Components/Assets/ProgressBar';
 import { newTaskId, trackTask } from '@/Utils/assetTasks';
 import { csvTags } from '@/Utils/csvTags.mjs';
+import useLeaveWarning from '@/Utils/useLeaveWarning';
 
 const MAX_MB = 20;
 
@@ -16,6 +17,7 @@ export default function ImportFilesModal({ show, branches, savedTags, needsAppro
     const [problem, setProblem] = useState('');
     const [noBranch, setNoBranch] = useState(false);
     const [sending, setSending] = useState(false);
+    useLeaveWarning(sending);
     const input = useRef(null);
     const change = (id, values) => setFiles(old => old.map(item => (item.id === id ? { ...item, ...values } : item)));
 
@@ -131,8 +133,10 @@ export default function ImportFilesModal({ show, branches, savedTags, needsAppro
                         ))}
                     </ul>
                 )}
-                {files.length > 0 && <p className="mt-2 text-xs text-gray-500">Rows with their own branch or a branch tag like MKT keep that branch.</p>}
+                {files.length > 0 && <p className="mt-2 text-xs text-gray-500">Rows that name another branch, or have a branch tag like MKT, keep that branch.</p>}
                 {problem && <p role="alert" className="mt-2 text-sm text-red-600">{problem}</p>}
+
+                {sending && <p role="status" className="mt-2 text-sm font-semibold text-amber-700">Do not refresh or close this page until the upload is finished.</p>}
 
                 <div className="mt-4 flex justify-end gap-3">
                     <SecondaryButton type="button" onClick={onClose} disabled={sending}>Cancel</SecondaryButton>
