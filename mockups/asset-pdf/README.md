@@ -21,7 +21,7 @@ many assets.
 | What | Where | Notes |
 |---|---|---|
 | Asset PDF button | `resources/js/Pages/Admin/Assets.jsx`, `handlePdfOutput` (sends the ids of the assets currently shown, `ids[]=...`, to `route('masterlist.pdf')`) | Opens a new tab. |
-| Current output | `AssetController::pdf()` renders `resources/views/exports/asset-masterlist-pdf.blade.php` | A4 **landscape** masterlist table with a Photo column. Auto-prints. Not an accountability form. |
+| Current output | `AssetExportController::pdf()` renders `resources/views/exports/asset-masterlist-pdf.blade.php` | A4 **landscape** masterlist table with a Photo column. Auto-prints. Not an accountability form. |
 | Staff form (My Accountability) | `app/Services/AccountabilityPdfService.php`, used by `Staff/MyAssetController::accountabilityPdf` | Same sections as the reference and already paginates, but on US Letter (612 x 792) with upper-case headers. Closest existing code to reuse. |
 | Unused HTML form | `resources/views/exports/accountability-form-pdf.blade.php` | Same wording as the reference. Check whether anything still routes to it. |
 

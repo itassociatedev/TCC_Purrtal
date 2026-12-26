@@ -21,10 +21,10 @@
 .tm-collaboration .tm-child-parent-label, .tm-collaboration .tm-child-card-footer { font-size: 12px; }
 .tm-collaboration .tm-child-blocked { padding: 6px 9px; border-radius: 5px; background: #fff5e4; color: #8b611f; font-size: 12px; }
 .tm-collaboration .tm-workflow-next { margin-top: 18px; padding: 12px 14px; border-left: 3px solid #8799b5; background: #f5f7fb; font-size: 13px; }
-html[data-clinic-theme=dark] .tm-collaboration { background: #202b3a; border-color: #455268; }
+html[data-clinic-theme=dark] .tm-collaboration { background: var(--g-202b3a,#202b3a); border-color: var(--g-455268,#455268); }
 html[data-clinic-theme=dark] .tm-collaboration .tm-collab-progress,
 html[data-clinic-theme=dark] .tm-collaboration .tm-workflow-next,
-html[data-clinic-theme=dark] .tm-collaboration .tm-child-card:hover { background: #293649; }
+html[data-clinic-theme=dark] .tm-collaboration .tm-child-card:hover { background: var(--g-293649,#293649); }
 html[data-clinic-theme=dark] .tm-collaboration .tm-child-owner { color: #e0e9f5; }
 html[data-clinic-theme=dark] .tm-collaboration .tm-hierarchy-level { color: #b4c9e8; }
 html[data-clinic-theme=dark] .tm-collaboration .tm-child-blocked { background: #483d2a; color: #f2d497; }

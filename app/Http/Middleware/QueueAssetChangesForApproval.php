@@ -2,11 +2,14 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\Admin\AssetMissingDetailsController;
+use App\Http\Controllers\Admin\AssetSetController;
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Services\AssetArchiver;
 use App\Services\AssetChangeApprovalService;
 use App\Services\AssetTagGenerator;
+use App\Services\BrokenAssetPhotos;
 use App\Support\AssetAccess;
 use App\Support\AssetAudit;
 use Illuminate\Database\Eloquent\Model;
@@ -28,12 +31,16 @@ class QueueAssetChangesForApproval
         'admin.assets.bulk-transfer' => AssetAccess::ASSIGN,
         'admin.assets.unassign' => AssetAccess::ASSIGN,
         'admin.assets.accountability' => AssetAccess::ASSIGN,
-        'admin.assets.import' => AssetAccess::IMPORT,
+        // Joining a set changes the holder.
+        'admin.assets.set' => AssetAccess::ASSIGN,
+        'admin.assets.set.remove' => AssetAccess::ASSIGN,
         'admin.assets.import-workbook' => AssetAccess::IMPORT,
         'admin.assets.import-batches.reverse' => AssetAccess::REVERSE_IMPORT,
         'admin.assets.archived.restore' => AssetAccess::RESTORE,
         // IT confirms an asset an employee returned (Staff Requests); releases the holder like unassign.
         'admin.assets.confirm-return' => AssetAccess::ASSIGN,
+        // Entries that change who is accountable also need ASSIGN (see authorizeScope).
+        AssetMissingDetailsController::FILL_ACTION => AssetAccess::EDIT,
     ];
 
     public function handle(Request $request, \Closure $next): Response
@@ -67,7 +74,7 @@ class QueueAssetChangesForApproval
         $targetId = $target instanceof Model ? (int) $target->getKey() : ($target ? (int) $target : null);
 
         $change = app(AssetChangeApprovalService::class)->submit($request, $routeName, $targetId);
-        AssetAudit::log('Request', "Submitted asset request #{$change->id} for approval: {$change->summary}.");
+        if ($change->wasRecentlyCreated) AssetAudit::log('Request', "Submitted asset request #{$change->id} for approval: {$change->summary}.");
 
         return back()->with('success', 'Your request was sent to the IT Supervisor / EVP for approval. Nothing changes until it is approved.');
     }
@@ -84,6 +91,7 @@ class QueueAssetChangesForApproval
                 'condition' => 'required|string|max:255',
                 'asset_status' => 'required|string|max:255',
                 'qty' => 'nullable|integer|min:1|max:50',
+                'set_main_id' => 'nullable|integer|exists:assets,id',
             ],
             'admin.assets.update' => [
                 'asset_tag' => 'required|string|max:255',
@@ -93,12 +101,21 @@ class QueueAssetChangesForApproval
             ],
             'admin.assets.accountability' => ['type' => 'required|in:individual,shared'],
             'admin.assets.bulk-transfer', 'admin.assets.unassign' => ['ids' => 'required|array|min:1'],
+            'admin.assets.set' => AssetSetController::RULES + ['main_id' => 'required|integer|exists:assets,id'],
+            'admin.assets.set.remove' => AssetSetController::RULES,
             'admin.assets.confirm-return' => ['condition_on_return' => 'required|string|max:100'],
             default => [],
         };
 
         if ($rules !== []) {
             $request->validate($rules, ['qty.max' => 'You can add at most 50 assets at a time.']);
+        }
+
+        // The picture of a broken asset waits for approval together with the request.
+        if ($routeName === 'admin.assets.update') {
+            BrokenAssetPhotos::check($request, 'image', $request->route('asset'), $request->input('condition'));
+        } elseif ($routeName === 'admin.assets.confirm-return' && $asset = $request->route('staffRequest')->asset) {
+            BrokenAssetPhotos::check($request, 'broken_photo', $asset, $request->input('condition_on_return'), $request->route('staffRequest'));
         }
     }
 
@@ -109,6 +126,7 @@ class QueueAssetChangesForApproval
         switch ($routeName) {
             case 'admin.assets.store':
                 $this->assertBranch($user, $request->input('branch'));
+                AssetAccess::assertVisibleIds($user, array_filter([$request->input('set_main_id')]));
                 break;
 
             case 'admin.assets.update':
@@ -139,10 +157,18 @@ class QueueAssetChangesForApproval
 
             case 'admin.assets.bulk-transfer':
             case 'admin.assets.unassign':
-                AssetAccess::assertVisibleIds($user, (array) $request->input('ids', []));
+            case 'admin.assets.set':
+            case 'admin.assets.set.remove':
+                AssetAccess::assertVisibleIds($user, array_filter([...(array) $request->input('ids', []), $request->input('main_id')]));
                 if ($request->filled('branch')) {
                     $this->assertBranch($user, $request->input('branch'));
                 }
+                break;
+
+            case AssetMissingDetailsController::FILL_ACTION:
+                $entries = AssetMissingDetailsController::validated($request);
+                abort_if(AssetMissingDetailsController::changesAccountability($entries) && !AssetAccess::allows($user, AssetAccess::ASSIGN), 403, 'You cannot change who is accountable for an asset.');
+                AssetAccess::assertVisibleIds($user, collect($entries)->flatMap(fn ($entry) => $entry['ids']));
                 break;
 
             case 'admin.assets.archived.restore':

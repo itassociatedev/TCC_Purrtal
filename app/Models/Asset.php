@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Validation\ValidationException;
 
 class Asset extends Model
 {
@@ -44,6 +45,8 @@ class Asset extends Model
         'archived_at',
     ];
 
+    private const SET_PLACE = ['branch', 'department', 'area'];
+
     // qr_code is deliberately not fillable: it is assigned here and must never change from a form.
     protected static function booted(): void
     {
@@ -58,6 +61,27 @@ class Asset extends Model
                     : auth()->id();
             }
         });
+        // An asset in a set is where its main item is, whichever page saves it.
+        static::updating(function (Asset $asset) {
+            $follows = $asset->isDirty('user_id') || $asset->user_id ? self::SET_PLACE : [...self::SET_PLACE, 'assigned_personnel'];
+            if (!$asset->isDirty($follows) || !$main = $asset->setMain()->first()) {
+                return;
+            }
+            foreach ($follows as $field) {
+                if ($asset->isDirty($field) && (string) $asset->{$field} !== (string) $main->{$field}) {
+                    throw ValidationException::withMessages(['asset' => "{$asset->name} ({$asset->asset_tag}) is part of the set of {$main->name} ({$main->asset_tag}). Change the main item, or remove this one from the set first."]);
+                }
+            }
+        });
+        static::updated(function (Asset $asset) {
+            if ($asset->wasChanged([...self::SET_PLACE, 'assigned_personnel'])) {
+                $asset->setParts()->get()->each(fn (Asset $part) => $part->update($asset->only(
+                    $asset->user_id || $part->user_id ? self::SET_PLACE : [...self::SET_PLACE, 'assigned_personnel']
+                )));
+            }
+        });
+        // The history must never stop the change itself.
+        static::updated(fn (Asset $asset) => rescue(fn () => AssetChange::record($asset)));
     }
 
     /** Assets the user may see in the asset list (branch / team scope). See AssetAccess::scopeVisible. */
@@ -106,6 +130,24 @@ class Asset extends Model
             ->withPivot('is_team_leader', 'accountability_type')
             ->withTimestamps()
             ->orderByPivot('is_team_leader', 'desc');
+    }
+
+    /** Team members left out of this shared asset. */
+    public function excludedUsers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'asset_team_exclusions');
+    }
+
+    /** The assets under this main item, such as the monitor and mouse of a PC tower. */
+    public function setParts(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, 'asset_set_items', 'main_asset_id', 'asset_id');
+    }
+
+    /** The main item this asset is under: none or one. */
+    public function setMain(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, 'asset_set_items', 'asset_id', 'main_asset_id');
     }
 
     /** Accountability history rows for this asset (open and closed). */

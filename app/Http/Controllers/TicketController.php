@@ -2,8 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\{Branch, Ticket, TicketAssignmentHandover, TicketLocation, User};
+use App\Models\{AssetAssignment, Branch, Ticket, TicketAssignmentHandover, TicketLocation, User};
 use App\Notifications\TicketNotification;
+use App\Services\AssetTickets;
 use App\Services\TicketAccess;
 use App\Services\TicketSla;
 use App\Services\TicketPrioritySettings;
@@ -22,11 +23,7 @@ class TicketController extends Controller
 
     private function feedbackResolverId(Ticket $ticket): ?int
     {
-        // Attribute feedback to the recorded resolver, never the current assignee.
-        $id = $ticket->sla_state['resolved_by'] ?? ($ticket->relationLoaded('activities')
-            ? $ticket->activities->firstWhere('type', 'resolved')?->actor_id
-            : $ticket->activities()->where('type', 'resolved')->value('actor_id'));
-        return $id ? (int) $id : null;
+        return TicketAccess::feedbackResolverId($ticket);
     }
 
     public function index(Request $request)
@@ -98,7 +95,7 @@ class TicketController extends Controller
         $request->session()->put('tickets.per_page', $perPage);
         // Scope every list to live or preview data before applying other filters.
         // Eager loading prevents separate relationship queries for every table row.
-        $query = Ticket::where('is_preview', $preview)->with(['creator:id,name,role_id,position_id', 'creator.position:id,name', 'branch:id,name', 'ticketLocation:id,name', 'assignee:id,name', 'activities.actor:id,name']);
+        $query = Ticket::where('is_preview', $preview)->with(['creator:id,name,role_id,position_id', 'creator.position:id,name', 'branch:id,name', 'ticketLocation:id,name', 'assignee:id,name', 'activities.actor:id,name', 'assetRequest.asset', 'assetRequest.assignment']);
         if ($role === 'employee') $query->where('creator_id', $actor->id);
         // Employee summary ignores table filters, but always enforces identity and
         // live/preview isolation. Open includes resolved tickets awaiting closure.
@@ -118,6 +115,7 @@ class TicketController extends Controller
                 'not_started' => (int) ($statusCounts['not_started'] ?? 0),
                 'in_progress' => (int) ($statusCounts['in_progress'] ?? 0),
                 'resolved' => (int) ($statusCounts['resolved'] ?? 0),
+                'revision_requested' => (int) ($statusCounts['revision_requested'] ?? 0),
             ];
         }
         // Priority dashboard counts use the same personal/team scope as status counts.
@@ -349,13 +347,22 @@ class TicketController extends Controller
         $selectedTicket = null;
         if (!empty($filters['selected_ticket'])) {
             $detailQuery = Ticket::where('is_preview', $preview)
-                ->with(['creator:id,name,role_id,position_id', 'creator.position:id,name', 'branch:id,name', 'ticketLocation:id,name', 'assignee:id,name', 'activities.actor:id,name']);
+                ->with(['creator:id,name,role_id,position_id', 'creator.position:id,name', 'branch:id,name', 'ticketLocation:id,name', 'assignee:id,name', 'activities.actor:id,name', 'assetRequest.asset', 'assetRequest.assignment']);
             if ($role === 'employee') $detailQuery->where('creator_id', $actor->id);
             $selectedTicket = $detailQuery->findOrFail($filters['selected_ticket']);
             $selectedTicket->setAttribute('member_submission', $role === 'leader' && $selectedTicket->isMemberSubmission());
             $selectedTicket->setAttribute('sla', $sla->snapshot($selectedTicket));
+            $selectedTicket->setAttribute('can_submit_feedback', TicketAccess::canLeaveFeedback($selectedTicket,$actor));
+            app(AssetTickets::class)->attach([$selectedTicket], $actor);
         }
+        // Only published FAQ content may prefill a ticket; identity, branch and priority remain unchanged.
+        $faq = $request->routeIs('tickets.create') && ctype_digit((string)$request->query('faq', ''))
+            ? \App\Models\TicketFaq::where('published',true)->find($request->query('faq')) : null;
         return Inertia::render('Tickets/Index', [
+            'faqQuestions' => \App\Models\TicketFaq::where('published',true)->inCategoryOrder()->get(['id','category','question']),
+            'faqPrefill' => $faq ? ['subject'=>$faq->question,'category'=>$faq->category,'affected_asset'=>$faq->affected_asset ?? '',
+                'description'=>$faq->ticket_description ?: 'Issue persists after following FAQ: '.$faq->question] : null,
+
             // One-time receipt after a successful non-IT submission; not an SLA acknowledgement.
             'canViewLeaderboard' => $canViewLeaderboard,
             'selectedTicket' => $selectedTicket,
@@ -377,13 +384,17 @@ class TicketController extends Controller
             'memberSummary' => $memberSummary,
             'employeeSummary' => $employeeSummary,
             'creationPage' => $request->routeIs('tickets.create'),
-            'ticketRole' => $role, 'tickets' => $query->paginate($pageSize, ['*'], 'page', $perPage === 'all' ? 1 : null)->withQueryString()->through(function ($ticket) use ($sla, $role) {
+            'myAssets' => $request->routeIs('tickets.create') ? app(AssetTickets::class)->reportable($actor) : [],
+            'ticketRole' => $role, 'tickets' => $query->paginate($pageSize, ['*'], 'page', $perPage === 'all' ? 1 : null)->withQueryString()->through(function ($ticket) use ($sla, $role, $actor) {
                 $ticket->setAttribute('member_submission', $role === 'leader' && $ticket->isMemberSubmission());
+                $ticket->setAttribute('can_submit_feedback', TicketAccess::canLeaveFeedback($ticket,$actor));
                 $ticket->setAttribute('sla', $sla->snapshot($ticket));
                 return $ticket;
-            }),
+            })->tap(fn ($page) => app(AssetTickets::class)->attach($page->items(), $actor)),
             'filters' => ['location_filter' => $locationFilter, 'branch_filter' => $branchFilter, 'assignee_filter' => $assigneeFilter, 'resolver_filter' => $resolverFilter, 'leaderboard_period' => $filters['leaderboard_period'] ?? 'all', 'priority_filter' => $priorityFilter, 'closed_period' => $filters['closed_period'] ?? '', 'date_from' => $filters['date_from'] ?? '', 'date_to' => $filters['date_to'] ?? '', 'status_filter' => $statusFilter, 'sort' => $sort, 'direction' => $direction, 'sort_active' => $request->filled('sort'), 'view' => $legacyStatusView ? 'all' : $view, 'search' => $filters['search'] ?? '', 'report_period' => $filters['report_period'] ?? 'all', 'per_page' => $perPage],
             'categories' => config('ticketing.categories'),
+            'assetConditions' => $role === 'employee' ? [] : (app(\App\Services\AssetDropdownOptionService::class)->forForms()['conditions'] ?? []),
+            'assetStatuses' => $role === 'employee' ? [] : (app(\App\Services\AssetDropdownOptionService::class)->forForms()['statuses'] ?? []),
             // The shared role/department exceptions may choose any affected branch.
             'departments' => \App\Models\Department::orderBy('name')->get(['id', 'name']),
             'ticketLocations' => TicketLocation::query()
@@ -400,6 +411,7 @@ class TicketController extends Controller
             'slaPolicy' => TicketPrioritySettings::policy(),
             'priorityLabels' => TicketPrioritySettings::labels(),
             'selectablePriorityLabels' => TicketPrioritySettings::labels(true),
+            'priorityDescriptions' => array_map(fn($target)=>$target['description'] ?? '',TicketPrioritySettings::targets(true)),
             'prioritySettings' => $view === 'sla_settings' ? \App\Models\TicketPriority::orderBy('sort_order')->orderBy('id')->get() : [],
             // The module uses this identity while the surrounding layout keeps auth.user.
             'ticketUser' => $actor->only(['id', 'name', 'branch_id']) + ['department' => $actor->department?->name],
@@ -526,7 +538,7 @@ class TicketController extends Controller
         }
         $location = $request->validate([
             'name' => ['required', 'string', 'max:120', Rule::unique('ticket_locations'), Rule::unique('branches')],
-            'code' => ['required', 'string', 'size:3', 'alpha_num:ascii', Rule::unique('ticket_locations'), Rule::notIn(array_values(TicketLocation::BRANCH_CODES))],
+            'code' => ['required', 'string', 'size:3', 'alpha:ascii', Rule::unique('ticket_locations'), Rule::notIn(array_values(TicketLocation::BRANCH_CODES))],
         ]);
         TicketLocation::create($location);
 
@@ -551,6 +563,13 @@ class TicketController extends Controller
         $department = $actor->department?->name;
         if (!$department) throw \Illuminate\Validation\ValidationException::withMessages(['employee_department' => 'Your account has no assigned department. Contact your administrator.']);
         $request->merge(['employee_department' => $department]);
+        // "Report an asset" is a Hardware ticket linked to an asset the requester holds. The server names the asset.
+        $assignment = null;
+        if ($request->filled('asset_id')) {
+            $assignment = AssetAssignment::open()->with('asset')->where('user_id', $actor->id)->where('asset_id', $request->integer('asset_id'))->first();
+            if (!$assignment?->asset) throw \Illuminate\Validation\ValidationException::withMessages(['asset_id' => 'This asset is no longer assigned to you. Refresh the page and select another one.']);
+            $request->merge(['category' => 'Hardware', 'affected_asset' => mb_substr("{$assignment->asset->asset_tag} — {$assignment->asset->name}", 0, 255)]);
+        }
         $data = $request->validate([
             // A crafted request must obey the same branch scope as the dropdown.
             'branch_id' => ['nullable', 'required_without:ticket_location_id', 'prohibits:ticket_location_id', 'integer', Rule::in(TicketAccess::branches($actor)->pluck('id')->all())],
@@ -568,21 +587,10 @@ class TicketController extends Controller
             'supporting_links.*' => ['required', 'string', 'max:2048', 'url:http,https'],
         ]);
         // Preserve the account department name as a historical ticket snapshot.
-        // Creation and SLA receipt use the same server timestamp. User-supplied
-        // issue/emergency times and removed intake fields are not accepted.
-        $received = now()->utc();
-        // Derive identity fields on the server. Commit ticket and database notifications together.
-        $submittedTicket = DB::transaction(function () use ($actor, $preview, $data, $received, $it) {
-            if (isset($data['ticket_location_id']) && !TicketLocation::lockForUpdate()->find($data['ticket_location_id'])) {
-                throw \Illuminate\Validation\ValidationException::withMessages(['ticket_location_id' => 'That location was removed. Select another location.']);
-            }
-            $ticket = Ticket::create($data + ['creator_id' => $actor->id, 'employee_name' => $actor->name, 'is_preview' => $preview,
-                'created_at' => $received, 'assigned_to' => $it ? $actor->id : null]);
-            app(TicketSla::class)->enroll($ticket, $actor, $received);
-            // Test tickets persist for testing but must not notify real staff.
-            if ($preview) return $ticket;
-            $team = User::with(['role','position','department'])->where('status','Active')->get()->filter(fn ($user) => TicketAccess::notificationRole($user) !== 'employee');
-            Notification::send($team, new TicketNotification($ticket->id, "New ticket #{$ticket->ticket_code}: {$ticket->subject}"));
+        $submittedTicket = DB::transaction(function () use ($actor, $data, $preview, $assignment) {
+            $report = $assignment ? app(AssetTickets::class)->request($assignment->asset, $assignment, $actor, 'issue', ['issue_type' => 'other', 'description' => $data['description']]) : null;
+            $ticket = app(\App\Services\TicketIntake::class)->submit($actor, $data, $preview);
+            $report?->update(['ticket_id' => $ticket->id]);
             return $ticket;
         });
         $response = redirect()->route('tickets.dashboard')
@@ -680,7 +688,7 @@ class TicketController extends Controller
             $request->merge(['linked_ticket_id' => $related->id]);
         }
         $data = $request->validate([
-            'action' => ['sometimes', Rule::in(['save', 'reopen', 'acknowledge', 'resume', 'update', 'delay', 'restore', 'approve_workaround', 'reply', 'confirm', 'feedback', 'dismiss_feedback'])],
+            'action' => ['sometimes', Rule::in(['save', 'reopen', 'acknowledge', 'update', 'delay', 'restore', 'approve_workaround', 'reply', 'confirm', 'feedback', 'dismiss_feedback'])],
             'status' => $requesterAction || !in_array($action, ['save', 'reopen']) ? ['prohibited'] : ['sometimes', 'required', Rule::in(['in_progress', 'resolved', 'closed'])],
             'priority' => !$requesterAction && $role === 'leader' ? ['sometimes', 'required', Rule::in(array_keys(TicketPrioritySettings::targets(true)))] : ['prohibited'],
             'assigned_to' => !$requesterAction && $role === 'leader' ? ['sometimes', 'required', 'integer', Rule::exists('users', 'id')->whereIn('id', TicketAccess::members($preview)->where('status', 'Active')->pluck('id'))] : ['prohibited'],
@@ -693,6 +701,8 @@ class TicketController extends Controller
             'troubleshooting_performed' => ['nullable', 'string', 'max:5000'],
             'corrective_actions' => ['nullable', 'string', 'max:5000'],
             'resolution_details' => ['nullable', 'string', 'max:5000'],
+            'asset_condition' => ['nullable', 'string', 'max:255'],
+            'asset_status' => ['nullable', 'string', 'max:255'],
             'workaround' => ['nullable', 'string', 'max:5000'],
             'recovery_plan' => ['nullable', 'string', 'max:5000'],
             'vendor' => ['nullable', 'string', 'max:255'],
@@ -716,15 +726,17 @@ class TicketController extends Controller
             $sla = app(TicketSla::class);
             if ($requesterAction) {
                 $resolver = null;
-                // Skipping is not a rating. A row lock makes rating/dismissal idempotent.
+                // A row lock prevents duplicate reviews, including submissions from multiple tabs.
+                // Dismissal suppresses the automatic queue only; it never blocks a later manual review.
                 if (in_array($action, ['feedback', 'dismiss_feedback'])) {
                     if ($locked->status !== 'closed') throw \Illuminate\Validation\ValidationException::withMessages(['action' => 'This ticket is no longer closed.']);
                     $resolver = $this->feedbackResolverId($locked);
                     $recipient = $resolver ? User::with('role')->find($resolver) : null;
                     if (!$recipient) throw \Illuminate\Validation\ValidationException::withMessages(['rating' => 'This ticket has no recorded IT resolver.']);
                     abort_unless(TicketAccess::canRateResolver($actor, $recipient), 403, 'Self-ratings and ratings between IT members are not allowed.');
-                    if ($locked->activities()->whereIn('type', ['feedback', 'feedback_dismissed'])->exists()) return;
+                    if ($locked->activities()->where('type', 'feedback')->exists()) return;
                     if ($action === 'dismiss_feedback') {
+                        if ($locked->activities()->where('type','feedback_dismissed')->exists()) return;
                         $sla->activity($locked, $actor, 'feedback_dismissed', 'Requester skipped the optional rating.');
                         return;
                     }
@@ -750,12 +762,16 @@ class TicketController extends Controller
                     $locked->sla_state = $state;
                     $locked->save();
                 }
-                $sla->notify($locked, 'Requester '.$action.($action === 'feedback' ? " ({$rating}/5)" : '').': '.$message, true);
+                // Ratings alert supervisors only. No member notification means no member sound;
+                // requester replies and confirmations retain their existing recipients.
+                $sla->notify($locked, 'Requester '.$action.($action === 'feedback' ? " ({$rating}/5)" : '').': '.$message, true, $action === 'feedback');
             } else {
                 abort_if($role === 'member' && $locked->assigned_to !== $actor->id, 403);
                 // Detect elapsed breaches before any priority change can hide them.
                 $sla->check($locked);
+                $resolving = ($data['status'] ?? null) === 'resolved' && $locked->status !== 'resolved';
                 $sla->apply($locked, $actor, $role, $data);
+                app(AssetTickets::class)->saveFindings($locked, $actor, $data['asset_condition'] ?? null, $data['asset_status'] ?? null, $resolving, request());
             }
         });
         if ($action === 'dismiss_feedback') return back();

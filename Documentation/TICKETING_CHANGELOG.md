@@ -1,5 +1,56 @@
 # Ticketing change history
 
+## 17 December 2026 — Ticket action status audit
+
+Fixed display-label casing used in action eligibility comparisons: rejected tickets incorrectly offered Reject Ticket because the check used Rejected instead of the persisted rejected value. Also normalized the closed comparison for service-restoration visibility. Backend status validation already rejected invalid transitions. Added actual editor rendering regressions for rejected/closed member-submitted tickets, preserving legitimate reopen behavior. Full JavaScript regression suite and production build passed. No push.
+
+## IT member FAQ creation approval
+
+IT members can submit new FAQ proposals using Add FAQ. Approval creates an unpublished draft; rejection creates no FAQ, and publishing stays supervisor-only. Added creation request type, nullable pre-approval FAQ reference, local migration, creation/rejection/idempotency tests, and UI request labeling. Existing edit approvals remain unchanged. No push.
+
+## 17 December 2026 — Fix blank ticket list pages
+
+Fixed a stale `views` reference left in the ticket table heading after shared sidebar extraction. The heading now uses the active shared sidebar label. Added runtime rendering checks for employee All My Tickets, member All/Assigned/Pending Revisions and supervisor All/Assigned pages, since a production build alone cannot detect an undefined render variable. No permissions, database or push changes.
+
+## 17 December 2026 — Restore consistent FAQ navigation
+
+Replaced the separate iconless FAQ menu with one shared ticket sidebar builder and SVG icon component. Restored Pending Revisions for IT members on FAQ pages, consistent ordering and active states, and supervisor navigation. FAQ answer pages also receive role-appropriate ticket navigation. Added sidebar parity/icon/access regressions and updated the sorting test boundary after extraction. No database change or push.
+
+## 17 December 2026 — Optional FAQ troubleshooting checklists
+
+Added a per-FAQ checklist toggle and up to 20 troubleshooting steps (1,000 characters each). The FAQ support button stays disabled until all steps are checked and relocks on uncheck; completion resets for different FAQ versions/content or a new page visit. No checklist preserves the existing unlocked action. Member checklist changes require supervisor approval and appear in the comparison page; publishing permissions are unchanged. The additive checklist migration was applied locally, leaving all 64 existing FAQs intact with checklists disabled. Updated model/controller, FAQ editor/answer/approval components, new TicketFaqTroubleshooting component, styles, regression tests and docs. Passed 230 JavaScript tests, 92 backend class tests (848 assertions), 12 workflow/support-clock tests (114 assertions), and production build. No commit or push. See [FAQ workflow](FAQ_APPROVALS.md).
+
+## 17 December 2026 — FAQ editing approvals and deletion
+
+Active IT staff can browse and propose edits to existing FAQs without altering current content. Supervisors get a paginated approval/rejection page with field comparisons, retain direct saving/creation/publishing, and can delete FAQs with confirmation. Added separate request snapshots/statuses, version checks, transaction locks, superseded competing requests and system logs. Deletion hides the answer while preserving audit data; repeat seeding does not restore it. Applied the additive migration locally, preserving all 64 FAQs. See [FAQ workflow](FAQ_APPROVALS.md) for routes, files and logic. Passed 102 backend tests, 229 JavaScript tests and production build. No push.
+
+## 16 December 2026 — Remove legacy SLA pause handling
+
+Removed the legacy Resume Resolution Timer action, paused status/waiting UI, paused snapshot/state fields, pause-reason configuration and CSS. Resolution scoring no longer interprets paused/resumed history events as clock gaps. The service validates supported actions before any side effects; pause and resume requests are rejected through both the controller and service for every access level. The obsolete pause_reason input remains prohibited as an API guard, not an available feature.
+
+Resolution completion, accepted critical workarounds, revision holds/resubmission and reopening retain their existing timing. Frozen completed SLA results and score snapshots are not recalculated. No new migration or further database changes are needed: pause state was stored in JSON, not dedicated schema columns, and no paused local tickets remain. Existing null JSON keys are inert and are no longer created or read.
+
+Updated `TicketSla.php`, `TicketResolutionScore.php`, `TicketController.php`, `Tickets/Index.jsx`, ticketing CSS/config, the support-clock and workflow tests, frontend action tests, optional installed-schema verification scripts, and documentation. Verification: 227 JavaScript tests, 81 backend class tests (648 assertions), 12 ticket workflow/support-clock tests (114 assertions), and the production build passed. Installed-schema scripts received syntax checks but were not run against the application database. No commit or push.
+
+## 16 December 2026 — Module regression failures resolved
+
+Fixed fresh-database SQLite migration blockers and refreshed ticket workflow fixtures for position-based access, assigned departments, acknowledgement, resolution documentation and reopening reasons. The six HTTP ticket workflow tests now pass. Task reviewer visibility and client/server final-owner permissions were also corrected; no ticket lifecycle or SLA scoring rules changed. See [audit and fixes](MODULE_AUDIT_2026-12-16.md) for exact files, logic and verification. No application database changes or push.
+
+## 24 November 2026 - Ticket Time Completion scoring
+
+Superseded priority-only 20/10/5/1 awards with Priority 7/4/2/0 plus Time Completion 3/2/1/0 (maximum 10). Supervisors configure a per-priority on-time score. SLA deadlines preserve support windows/recorded holds, while the user-confirmed late brackets count calendar hours. Permanent resolution freezes all components and metadata. Existing resolved/closed awards are upgraded with before/after audits; missing time evidence never assumes full credit. Updated details, exports, docs and regression coverage. No push.
+
+
+## 24 November 2026 - Review dismissed popups later
+
+Eligible closed tickets now offer Leave A Review from ticket details. Dismissal suppresses the automatic prompt but allows a later manual review. One submitted rating per ticket is enforced under a row lock, and the option disappears after submission. Existing ownership, half-star, optional-comment and IT rating rules remain unchanged; no data migration. Added backend and frontend regression coverage.
+
+
+## 24 November 2026 - Priority-based leaderboard points and descriptions
+
+Added supervisor-managed points and descriptions per priority. Defaults are Critical 20, High 10, Medium 5 and Low 1; creation choices show optional descriptions. Permanent resolution freezes priority/points/resolver; later edits do not rewrite the award. Reopening/revision suspends completion credit and re-resolution replaces the award. Leaderboard ranks by points while retaining counts, ratings and count-based pie shares. Summary/detail exports show scores, and historical resolved/closed tickets receive an audited backfill where resolution evidence exists. Added isolated scoring tests and updated priority regression fixtures. This change is local pending user testing; no push.
+
+
 ## 21 November 2026 - EVP access follows position
 
 Changed the EVP leaderboard/all-branch exception from database role to the existing Executive Vice President position. Verified employee 377 now has leaderboard access while a role-only EVP identity does not. Assigned the existing EVP position to the named local EVP test account, preserving its database role and password; updated repeatable local seeders. No new roles or positions. Expanded rollback-only permission regression; comments/docs updated. No push performed.
@@ -369,7 +420,7 @@ For future changes, add date, user-visible behavior, source/test paths, schema/d
 
 ### 2026-11-13 - Remove SLA pause permission for all roles
 
-Removed the Pause resolution timer action and pause-reason form from Tickets/Index.jsx. TicketController rejects pause actions and pause_reason payloads; TicketSla::apply independently rejects pause for every role and no longer implements pausing. Existing paused tickets retain Resume resolution timer so their clocks can continue without backdating historical waiting time. Automatic resolution completion and review-hold/revision behavior are unchanged. No ticket data or elapsed time was rewritten. Tests: tests/verify-ticket-no-pause.php covers server rejection for supervisor/member/employee, unchanged state/history and legacy resume. Recent ticket feature changes are committed to taskmodule-ticketing-merge; local launcher/process files are excluded.
+Removed the Pause resolution timer action and pause-reason form from Tickets/Index.jsx. TicketController rejects pause actions and pause_reason payloads; TicketSla::apply independently rejects pause for every role and no longer implements pausing. Historical behavior at this date: existing paused tickets retained Resume resolution timer. This compatibility feature was subsequently removed on 16 December 2026 after the last paused local ticket was deleted. Automatic resolution completion and review-hold/revision behavior are unchanged. No ticket data or elapsed time was rewritten. Tests: tests/verify-ticket-no-pause.php covers server rejection for supervisor/member/employee, unchanged state/history and legacy resume. Recent ticket feature changes are committed to taskmodule-ticketing-merge; local launcher/process files are excluded.
 
 
 ### 2026-11-19 - Matching removal confirmation popups
@@ -416,3 +467,6 @@ Added TicketAdminDashboard.jsx with colored navigation cards for Locations, Hand
 Preserved local ticketing work in b1ae29a and backup branch codex/ticketing-before-merge-20261119 before merging remote commit 90b5282 (including bc7a5e9 notification recipient/feed fixes). Kept incoming task/report/workspace/import changes alongside the local admin dashboard, unique priority ordering/archive/restore, confirmation dialogs, notification replay guards and numeric route constraints. Resolved the single SidebarLayout.jsx conflict by combining the dedicated IT feed/preview read endpoint with asynchronous read-before-navigation and rollback/error feedback. Environment backups, local launcher edits, process files and LOCAL_SETUP.md were excluded from commits.
 
 Applied the specific additive 2026_11_15_000001_create_task_id_settings.php migration locally because the incoming Task ID feature requires task_module_settings/task_id_sequences. The workbook missing-heading test now expects the existing ValidationException rather than the obsolete HttpException. Build, 26 JavaScript tests, 15 isolated PHP workbook/task-release-safety tests (52 assertions), and ten installed-schema ticketing regression scripts passed. Temporary SQLite extensions were enabled only for test commands; regular PHP configuration was not edited. The incoming TaskModuleEmailTest suite is not green: the unmodified version includes past fixed due dates; diagnostic fixed-clock execution also exposed stale workflow expectations/missing fixture tables. Task email production code and tests were retained exactly as incoming. These are known incoming-suite limitations, not resolved by this merge. No browser verification performed.
+
+### Dark-mode styling
+Added ticket-scoped dark surfaces, readable controls and table headers, muted text contrast, tinted dashboard statistics, workload cards and dialog styling. Detached ticket dialogs receive the same theme variables. Changes affect presentation only.

@@ -17,5 +17,4 @@ return [
         'medium' => ['label' => 'P3 Medium', 'response' => $testMode ? 600 : 14400, 'resolution' => $testMode ? 600 : 124200, 'update' => null],
         'low' => ['label' => 'P4 Low', 'response' => $testMode ? 1200 : 41400, 'resolution' => $testMode ? 1200 : 207000, 'update' => null],
     ],
-    'pause_reasons' => ['requester_information', 'requester_availability', 'vendor', 'parts_or_servicing', 'approved_decision'],
 ];

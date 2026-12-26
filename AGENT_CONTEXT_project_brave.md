@@ -4,6 +4,167 @@ Read this first if you are an AI agent picking up this work. Written 2026-11-25 
 (IT Associate, The Cat Clinic). Longer background: `PROJECT_BRAVE_OVERVIEW.md`, merge plan:
 `PROJECT_BRAVE_MERGE_TO_MAIN_GUIDE.md`, PDF spec: `mockups/asset-pdf/README.md`.
 
+## 0b. Asset screens on a phone, shared people, photo approval (2026-12-20)
+
+No migration. After pulling: `npm run build`, then `php artisan queue:restart` and start the `assets` worker again.
+
+- Long asset names wrap (`.cell-text` in `resources/css/app.css`). Use it for long text in asset tables.
+- Asset list below 640px: only the checkbox and name cells show (`asset-list-main`), and the name cell carries the main details and buttons. A new column is hidden on a phone unless it is added there too.
+- Asset details: a shared asset has a "Shared with N people" section, team leader first.
+- Photo approval: buttons lock while the photo uploads. Deciding on something already handled returns a message instead of a 422 page.
+
+## 0a. If you pulled `project-brave-miel` (2026-12-19), read this first
+
+Where this differs from the older sections below, this section wins. It covers the code up to the `beta` merge and the asset ticket link.
+
+**Do this after pulling**
+
+1. **Back up your database, then run `php artisan migrate`, after every pull or merge.** Git brings the code, not the tables, so each
+   developer and each server must run it. `php artisan migrate:status` must show nothing as `Pending`. If it is skipped:
+   - **Missing Details** (`asset_detail_marks`) shows an error when opened;
+   - archiving without internet (`held_archive_proofs`) and the asset link on tickets (`asset_staff_requests.ticket_id`) fail;
+   - pages are slower (new indexes on `notifications` and `system_logs`);
+   - sharing an asset (`asset_team_exclusions`) and sending an asset request for approval (`asset_change_requests.comparison`) fail.
+
+   What is in it: `beta` adds eight migrations (ticket FAQs, task and ticket scoring) and the ticket link adds
+   one. Also new since `project-brave-merge`: the OneDrive columns on
+   `archived_assets`, the `held_archive_proofs` table, and Nico's rename of `personal` accountability to `individual` (it rewrites existing rows, so back
+   up your database first). `project-brave-nico` already has the rename.
+2. Run `npm run build`, or keep `npm run dev` running.
+3. Check the OneDrive values in your `.env` (`ONEDRIVE_PHOTO_SETUP.md`). **Archiving an asset now fails if OneDrive is off.**
+4. The server must run `php artisan schedule:run` every minute, or held archive photos never reach OneDrive (see below).
+5. Optional: keep `php artisan queue:work assets --timeout=1700 --memory=1024` running, so asset imports, import approvals and Excel downloads run in the
+   background. Restart it after every pull, because a running worker keeps the old code. Without it they still work, but the user waits for them.
+
+**What changed**
+
+- **People can be left out of a shared asset.** The × in `SharedTeamField.jsx` saves them per asset in `asset_team_exclusions`, and
+  `refreshTeams()` keeps them out. Missing Details starts the next assets of the same branch and department with the same people removed
+  (`sessionStorage`, until the tab closes).
+- **Requests show Before and After.** The old values are saved when the request is sent (`asset_change_requests.comparison`).
+- **Approving an import runs on the `assets` queue** (`RunAssetApproval`) with the lower-right progress box.
+- **Notifications update by themselves.** The 10-second `notifications.ticketing-feed` check now also returns the regular bell (`portal`).
+  New ones slide in at the lower right (`NotificationPopups.jsx`); more than three become one box. The IT Supervisor and active delegates
+  are told about new asset requests and photos (`AssetChangeApprovalService::notifyApprovers()`), and the requester about the decision.
+- **Archive proof photos go to OneDrive** (`9b253c2`). `AssetArchiver::archive()` refuses a proof photo that has no
+  OneDrive upload. The OneDrive copy is kept permanently on purpose, so restoring an asset does not delete it.
+- **No internet: archive photos are held, not lost.** If OneDrive cannot be reached, the asset is archived anyway. The
+  photo stays on the server, listed in the new `held_archive_proofs` table (needs `php artisan migrate`), and
+  `assets:upload-held-proofs` uploads it later. Wrong OneDrive settings still stop the archive. Photo approvals and
+  "Archive import" are not held: they stop with a clear message and nothing changes.
+- **`personal` is now `individual`** for asset accountability, in code, data and PDFs.
+- **ACL levels are enforced on changes** (`68fd397`, `AdminMiddleware`). View = read only, edit = change, full = also
+  delete. Asset Management routes still use `AssetAccess` (position based), not these levels.
+- **No self-promotion** (`68fd397`, `EmployeeController::refusePrivilegeEscalation()`). Nobody can change their own role
+  or position, Admins included. Giving a role that opens Access Control, or editing an account that has one, needs edit
+  rights on Access Control. `UsersImport` also refuses to change the importer's own position. Keep these checks when
+  resolving merge conflicts, and do not fix them again.
+- **Shared assets belong to a whole team, decided in one place** (`app/Support/SharedTeam.php`). The team is every active
+  employee of the asset's department in the asset's branch. Departments in `config/asset-accountability.php`
+  (`roving_departments`: IT and Audit) count in every branch. The server ignores any list of people the browser sends.
+  - Always share through `AssetAccountabilityService::assignTeam()`. Screens use `SharedTeamField.jsx`, which asks
+    `admin.assets.shared-team`. Do not write the rule again in PHP or JS.
+  - The person shown: Team Leader or Chief Vet, then supervisor, then other managers. With none of these, the team
+    member who comes first in the Organizational Directory.
+  - When staff are added, moved, imported or enabled again, `EmployeeController` updates the shared assets
+    (`refreshTeams()`). A disabled holder stays until IT clears the asset. A team with nobody left puts it In Storage.
+- **Waiting photo edits store only the changed fields.** Approving an old one no longer brings back an old holder.
+- **React reads `accountable_users`**, not `accountableUsers`: Laravel sends relations in snake_case.
+
+- **`AssetController` is split** (code moved, behavior unchanged). Route names and addresses are the same.
+  - `AssetController`: list, add, edit, transfer, unassign, shared team, history of one asset.
+  - `AssetArchiveController`: archive, bulk archive, restore, archived list and proof photo.
+  - `AssetImportController`: Excel and CSV import, import template.
+  - `AssetExportController`: Excel, CSV, PDF and stickers.
+  - `Concerns/AuthorizesAssetChanges`: the access checks they share. If a merge brings back a moved method in
+    `AssetController`, put the change in its new file instead.
+- **A return request belongs to one assignment.** If the asset left and came back, the old request is refused.
+- **Accountability PDFs print the employee's main branch** (`users.branch_id`), then the first branch in their list.
+- **Newer changes are not silently undone.** Edit and Transfer send the `updated_at` they opened with, and an older one is
+  refused (`AssetController::refuseIfChangedSinceOpened()`). Approving a request older than the asset needs
+  `approve_anyway`, after the page shows both versions (`AssetChangeApprovalService::newerAssets()`). Bulk approval skips these.
+- **`beta` is merged in (up to `5c8d958`).** The old "View as role" preview is gone. The DEV account switcher stays.
+  `php artisan db:seed --class=TicketFaqSeeder` adds 50 starter FAQs; it is optional and has not been run for you.
+- **Asset issue and return requests open an IT ticket.** `AssetStaffRequest.ticket_id` links them.
+  - Create tickets through `TicketIntake`. Link, sync and alerts are in `AssetTickets`. Do not copy that logic.
+  - The ticket status drives the issue status (`Ticket::booted()`). A return ticket cannot be resolved while its return is
+    still waiting for a decision.
+  - An employee with no branch, on an asset with no branch, gets no ticket: the request stays in Asset Approvals.
+  - Tests that build their own small database and change a ticket's status also need an `asset_staff_requests` table.
+- **OneDrive reuses the server's own app sign-in** for about an hour (encrypted in the cache). No person signs in. After
+  changing app permissions in Microsoft, run `php artisan cache:clear`.
+
+- **Imports do not erase what the file leaves out.** For an asset already in Purrtal, an empty, missing or unreadable cell
+  keeps the saved value, for every column and the holder (`AssetImportController::IMPORT_CELLS`).
+  - A shared asset keeps its team when the file lists several names. One matched person outside the team is a transfer.
+  - Undoing an import gives the asset back to the whole group (`before_values['__holders']`).
+  - A date must be a full date. A year alone is left blank, and the import message counts them.
+  - A row with Qty 2 never takes a tag that belongs to another asset or another row.
+- **Restoring an asset works after its holder or photo sender was deleted**, and its issue and return requests follow it to
+  the new asset id. Put holders back only through `AssetAccountabilityService::giveBack()`.
+- **A tag waiting for photo approval is taken** (`AssetTagGenerator::isWaiting()`). When two people add assets at the same
+  moment, the second one gets the next free tag.
+- **Asset Settings changes by IT staff go to Asset Approvals**, like their asset changes. The IT Supervisor and EVP decide. Every
+  change is in the system log. New settings actions must go through `AssetSettingsController::change()`.
+- **Upload to OneDrive before opening a database transaction**, never inside it, so a slow upload does not block other people.
+- **"Report an asset" on the Create Ticket page** is not a real category. The form sends `asset_id`; the server saves a
+  Hardware ticket and links it to the asset through `AssetTickets::request()`, the same code My Assets uses.
+- **Excel masterlist** (`AssetMasterlistWorkbook`): a shared asset lists its leader only, with an "Individual or Shared" column. "View photo" opens
+  `/a/{code}/photo` (`assets.qr.photo`): the picture alone, no login, built from `APP_URL`. Ticked ids are posted as one field (PHP drops past 5,000).
+- **Missing Details** (`AssetMissingDetailsController`, run the `asset_detail_marks` migration) fills blanks on many assets at once. It never
+  replaces a value someone else entered. "None or not known" and "keep individual" are stored in `asset_detail_marks`, not on `assets`,
+  because archiving and import undo copy or compare every `assets` column.
+- **One holder change at a time per asset.** `AssetAccountabilityService` locks the asset first (`lockHolders()`). A second
+  change waits, then is refused if the holder changed meanwhile. Pass it an asset you just loaded, not an old copy.
+- **The asset list is built by `App\Support\AssetListRows`** from plain query rows (8,000 assets: 4.9 s and 193 MB before, 0.6 s and 92 MB now; PHP allows 128 MB by default).
+  Add a new list field there.
+  The list, entry, missing details and sticker pages open with the first 100 assets and load the rest through
+  `POST /admin/assets/rows/{page}` (`AssetPageRows`, `useAssetRows.jsx`). Access there is the same as the page's own.
+- **Missing Details opens from a button on Asset Overview**, not from the side menu.
+- **Asset Approvals and Asset History read only the opened tab.** The address (`tab`, `view`) decides which one; the other lists are null.
+  Approvals filters also limit `pendingChangeIds`, which is what "Select all" approves.
+- **Same requests are grouped for one approval** (`AssetChangeApprovalService::sameKey()`): same person, same action, same values.
+  Imports, settings and returns are never grouped. Grouping covers the 25 requests on the page.
+- **A request for a shared team saves the team it was sent with** (`payload.team_at_request`). If people left, joined or the leader changed,
+  approval stops until the approver chooses "Approve anyway" (`people()`). Requests sent before this have nothing to compare.
+- **`php artisan notifications:delete-old-read`** deletes notifications read over 90 days ago (`--pretend` only counts).
+  It is not scheduled yet: the owner decides after seeing the count.
+- **The old CSV import and CSV export are deleted**, with their pages. Use the Excel import and the Excel export. The label `admin.assets.import` stays so old history still reads well.
+
+**To do later (nobody has started)**
+
+- `resources/js/Pages/Admin/Assets.jsx` (about 2,100 lines) can be split the same way.
+- Tags of archived assets can be given out again. Accepted while testing, because the assets are reset at rollout. Decide
+  before rollout whether an archived tag stays reserved for good.
+- Decide the HR account hierarchy: which accounts HR and other employee editors may disable or delete. The owner will ask HR.
+- Depreciation and total value calculations: do not change them without asking the owner. They are worth a review later.
+- The task list gets slow when there are many tasks. It is not part of asset management, so it was only noted.
+
+**Running tests: six of them use the real OneDrive on purpose**
+
+Jamiero decided this on 2026-12-19: **do not fake or mock OneDrive in the six tests below.** With OneDrive enabled in
+`.env`, they upload small test photos to the real clinic OneDrive and do not delete them (file names contain
+`-archive-proof-`). Run them that way only when the user means to. For everyday runs, turn OneDrive off:
+
+```powershell
+$env:ONEDRIVE_ENABLED='false'; php vendor/bin/pest
+```
+
+If PHP says `could not find driver`, run
+`php -d extension=pdo_sqlite -d extension=sqlite3 vendor/pestphp/pest/bin/pest` instead.
+
+With OneDrive off these six fail, which is expected:
+
+- `AssetAccessControlTest`: the associate archive, supervisor restore and inventory restore tests (3)
+- `AssetAccountabilityHistoryTest`: archive and restore keep history, restore rebuilds a shared group (2)
+- `AssetQrCodeTest`: the code survives archive and restore (1)
+
+Do not loosen the check in `AssetArchiver` to make them pass. Other failing tests:
+`HANDOVER_failing_tests_other_modules.md`.
+
+**Not in this branch:** `d6c061b` (simpler serial number heading on the accountability PDF) is on
+`project-brave-ivan` and `project-brave-merge` only.
+
 ## 0. Latest state (2026-12-06), read this before the older sections
 
 **`project-brave-merge` is the shared team branch** (since 2026-12-07): it holds the ivan + miel merge plus the fixes
@@ -85,7 +246,7 @@ Repo: `https://github.com/itassociatedev/TCC_Purrtal`. Local path: `/Users/Nico/
 - Remarks field on assets (`assets.remarks`, migration `2026_11_24_000001`), in Add, Edit, details modal and PDF.
 - Bug fix: editing an imported asset used to wipe its assignment (`$previousUserId` guards in `AssetController::update` and
   `AssetPhotoController`).
-- **Asset PDF** rewritten (`app/Services/AssetAccountabilityFormPdfService.php`, called from `AssetController::pdf`): one A4
+- **Asset PDF** rewritten (`app/Services/AssetAccountabilityFormPdfService.php`, called from `AssetExportController::pdf`): one A4
   "Asset Accountability Form" per employee, header repeats, rows never split, acknowledgment and signatures kept together,
   footer with "Page X of Y", unassigned assets listed last. Built on the repo's own dependency-free PDF writer
   (Helvetica width table, Courier for tags). `AccountabilityPdfService::logoJpeg()` was made public to share the logo.

@@ -1,6 +1,12 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Head, useForm, router, usePage, Link } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
+import axios from 'axios';
+import { newTaskId, trackTask } from '@/Utils/assetTasks';
+import useLeaveWarning from '@/Utils/useLeaveWarning';
+import SortTh, { useSort } from '@/Components/SortTh';
+import ProgressBar, { Figure } from '@/Components/Assets/ProgressBar';
+import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -10,6 +16,14 @@ import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal'; 
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import AssetSetField from '@/Components/Assets/AssetSetField';
+import ImportFilesModal from '@/Components/Assets/ImportFilesModal';
+import MakeSetModal from '@/Components/Assets/MakeSetModal';
+import AddToSet from '@/Components/Assets/AddToSet';
+import AssetSetPicker from '@/Components/Assets/AssetSetPicker';
+import { setOf, setPrices } from '@/Utils/assetSets.mjs';
+import SharedTeamField from '@/Components/Assets/SharedTeamField';
+import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
@@ -35,15 +49,7 @@ const getSafeStr = (val) => {
     return String(val).toLowerCase().trim();
 };
 
-const leaderPriority = (user) => {
-    const position = getSafeStr(user?.position?.name || user?.position);
-    if (/team leader|\btl\b/.test(position)) return 0;
-    if (/supervisor/.test(position)) return 1;
-    if (/manager|\bhead\b/.test(position)) return 2;
-    return 3;
-};
-
-export default function Assets({ auth, assets, suppliers, branches, users, departments, assetOptions = {}, leaderUserIds = [], canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
+export default function Assets({ auth, assets, assetIds, suppliers, branches, users, departments, assetOptions = {}, canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -70,7 +76,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }[access.tier];
 
     // SAFE DATA ARRAYS
-    const rawAssets = getArray(assets);
+    const assetRows = useAssetRows('list', assets, assetIds);
+    const rawAssets = assetRows.rows;
     const safeUsers = getArray(users);
     const safeSuppliers = getArray(suppliers);
     const safeDepartments = getArray(departments);
@@ -79,9 +86,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const configuredConditions = getArray(assetOptions?.conditions);
     const areasByBranch = assetOptions?.areasByBranch || {};
 
-    let safeBranches = getArray(branches);
-    if (safeBranches.length === 0) safeBranches = getArray(system?.branches);
-    if (safeBranches.length === 0) safeBranches = ['Makati', 'Greenhills', 'Alabang'];
+    // Kept between renders: the totals below go through every asset again whenever this or the assets change.
+    const safeBranches = useMemo(() => {
+        const given = getArray(branches).length ? getArray(branches) : getArray(system?.branches);
+        return given.length ? given : ['Makati', 'Greenhills', 'Alabang'];
+    }, [branches, system?.branches]);
     const branchOptions = [...new Set([...safeBranches.map(branchName), 'Unassigned'].filter(Boolean))];
 
     const allDepartments = [...new Set([
@@ -115,10 +124,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
     // CUSTOM SYSTEM ALERT MODAL STATE
     const [alertDialog, setAlertDialog] = useState({ isOpen: false, title: '', message: '', type: 'success' });
-    const closeAlert = () => setAlertDialog(prev => ({ ...prev, isOpen: false }));
+    const [alertPaused, setAlertPaused] = useState(false);
+    const closeAlert = () => { setAlertPaused(false); setAlertDialog(prev => ({ ...prev, isOpen: false })); };
+    // It covers the page, so it closes by itself; errors stay longer, and it waits while the mouse is on it.
+    useEffect(() => {
+        if (!alertDialog.isOpen || alertPaused) return undefined;
+        const timer = setTimeout(closeAlert, alertDialog.type === 'success' ? 5000 : 10000);
+        return () => clearTimeout(timer);
+    }, [alertDialog, alertPaused]);
 
     // Already limited to the user's branch / team by the server.
-    const safeAssets = rawAssets.filter(Boolean);
+    const safeAssets = rawAssets;
 
     // Archive dialog (photo required for every asset).
     const [archiveTargets, setArchiveTargets] = useState([]);
@@ -170,7 +186,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, []);
 
     const classifications = ['Capex', 'Non-Capex', 'Consumable'];
-    const conditions = [...new Set([...configuredConditions, ...rawAssets.map(asset => asset?.condition).filter(Boolean)])].sort();
+    const conditions = useMemo(() => [...new Set([...configuredConditions, ...rawAssets.map(asset => asset?.condition).filter(Boolean)])].sort(), [assetOptions, rawAssets]);
 
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
@@ -191,6 +207,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [selectedAssets, setSelectedAssets] = useState([]);
     const [showOnlySelected, setShowOnlySelected] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
+    const [searchRows, setSearchRows] = useState(10);
+    const [showAllMatches, setShowAllMatches] = useState(false);
+    const [searchVersion, setSearchVersion] = useState('new');
     const paginationScrollY = useRef(null);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -199,19 +218,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const [isEditMode, setIsEditMode] = useState(false);
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [viewingAsset, setViewingAsset] = useState(null);
+    const [isMakeSetOpen, setIsMakeSetOpen] = useState(false);
     const [isAssetPhotoExpanded, setIsAssetPhotoExpanded] = useState(false);
     const [assetPhotoLoadFailed, setAssetPhotoLoadFailed] = useState(false);
-    const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
     const [isBulkTransferModalOpen, setIsBulkTransferModalOpen] = useState(false);
     const [isAccountabilityModalOpen, setIsAccountabilityModalOpen] = useState(false);
     const [isExportOverviewOpen, setIsExportOverviewOpen] = useState(false);
     const [selectedAssetForAccountability, setSelectedAssetForAccountability] = useState(null);
     
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-    const [importFile, setImportFile] = useState(null);
-    const [isUploading, setIsUploading] = useState(false);
-    const [importError, setImportError] = useState('');
-    const [importFallbackBranch, setImportFallbackBranch] = useState('');
     const [isSavedImportsOpen, setIsSavedImportsOpen] = useState(false);
     const [savedImports, setSavedImports] = useState([]);
     const [savedImportsLoading, setSavedImportsLoading] = useState(false);
@@ -223,9 +238,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
     const [userSearchTerm, setUserSearchTerm] = useState('');
     const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
-    const [sharedEmployeeSearch, setSharedEmployeeSearch] = useState('');
-    const [isSharedEmployeeDropdownOpen, setIsSharedEmployeeDropdownOpen] = useState(false);
-    const sharedEmployeeSearchInputRef = useRef(null);
     const [imagePreview, setImagePreview] = useState(null);
     // Add Asset with quantity 2 or more: one set of per-unit details (serial, model, color, remarks, condition, photo) per tag.
     const [unitIndex, setUnitIndex] = useState(0);
@@ -236,7 +248,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         id: '', name: '', asset_tag: '', category: '', classification: '', department: '',
         branch: '', user_id: '', assigned_personnel: '', area: '', purchase_date: '', supplier_id: '', supplier_name: '',
         warranty_expiration: '', condition: 'Good', unit_value: 0, qty: 1, asset_status: 'New',
-        accountability_type: 'individual', user_ids: [], team_leader_id: '',
+        accountability_type: 'individual', user_ids: [], team_leader_id: '', excluded_user_ids: null, set_main_id: '',
         model_no: '', serial_no: '', color: '', remarks: '', image: null
     });
     const categoryOptionsFor = selected => [...new Set([...configuredCategories, ...(selected ? [selected] : [])])].sort();
@@ -252,72 +264,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     };
 
     const bulkTransferForm = useForm({
-        ids: [], user_id: '', user_ids: [], team_leader_id: '', accountability_type: 'individual', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
+        ids: [], user_id: '', user_ids: [], team_leader_id: '', excluded_user_ids: null, accountability_type: 'individual', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
     });
-    const transferScopeRef = useRef(null);
-    const selectedTransferUsers = useMemo(() => (data?.user_ids || []).map(id => safeUsers.find(user => Number(user.id) === Number(id))).filter(Boolean), [data?.user_ids, safeUsers]);
-    const transferLeaderCandidates = useMemo(() => {
-        const selectedLeaders = selectedTransferUsers.filter(user => leaderUserIds.map(Number).includes(Number(user.id)));
-        const candidates = selectedLeaders.length ? selectedLeaders : selectedTransferUsers;
-        return [...candidates].sort((a, b) => leaderPriority(a) - leaderPriority(b));
-    }, [leaderUserIds, selectedTransferUsers]);
-    const sharedEmployeeChoices = useMemo(() => {
-        const selectedIds = new Set((data?.user_ids || []).map(Number));
-        const searchTerm = getSafeStr(sharedEmployeeSearch);
-
-        return safeUsers.filter(user => {
-            if (!user?.id || selectedIds.has(Number(user.id))) return false;
-
-            const details = `${user.name} ${user.position?.name || user.position} ${user.department?.name || user.department}`;
-            return getSafeStr(details).includes(searchTerm);
-        });
-    }, [data?.user_ids, safeUsers, sharedEmployeeSearch]);
-    const selectSharedEmployee = user => {
-        const selectedIds = data.user_ids || [];
-        if (selectedIds.some(id => Number(id) === Number(user.id))) return;
-
-        setData('user_ids', [...selectedIds, Number(user.id)]);
-        setSharedEmployeeSearch('');
-        setIsSharedEmployeeDropdownOpen(true);
-        sharedEmployeeSearchInputRef.current?.focus();
-    };
-
-    useEffect(() => {
-        if (!isTransferModalOpen) {
-            transferScopeRef.current = null;
-            return;
-        }
-        if (data.accountability_type !== 'shared') {
-            transferScopeRef.current = null;
-            return;
-        }
-
-        const branch = getSafeStr(data.branch);
-        const department = getSafeStr(data.department);
-        const scopeKey = `${branch}|${department}`;
-        if (transferScopeRef.current === scopeKey) return;
-        const previousScope = transferScopeRef.current;
-        transferScopeRef.current = scopeKey;
-        if (!branch && !department) {
-            if (previousScope !== null) setData({ ...data, user_ids: [], team_leader_id: '' });
-            return;
-        }
-
-        const selectedBranch = safeBranches.find(location => getSafeStr(branchName(location)) === branch);
-        const employeeBranchNames = [branch, getSafeStr(selectedBranch?.parent)].filter(Boolean);
-        const autoSelected = safeUsers.filter(user => {
-            const userBranches = [user.branch?.name || user.branch, user.branch_name, ...(user.branches || []).map(item => item?.name || item)];
-            const userDepartment = getSafeStr(user.department?.name || user.department);
-            const matchesBranch = !branch || userBranches.some(value => employeeBranchNames.includes(getSafeStr(value?.name || value)));
-            return matchesBranch && (!department || userDepartment === department);
-        });
-        const userIds = autoSelected.map(user => Number(user.id));
-        const automaticLeader = autoSelected
-            .filter(user => leaderUserIds.map(Number).includes(Number(user.id)))
-            .sort((a, b) => leaderPriority(a) - leaderPriority(b))[0];
-        setData({ ...data, user_ids: userIds, team_leader_id: automaticLeader?.id || '' });
-    }, [isTransferModalOpen, data.accountability_type, data.branch, data.department, safeUsers, leaderUserIds]);
-
     const safeFormatDate = (dateString) => {
         if (!dateString) return '-';
         const d = new Date(dateString);
@@ -534,20 +482,34 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const displayedAssets = useMemo(() => {
         let processed = [...filteredAssets];
         if (showOnlySelected) {
-            processed = processed.filter(a => selectedAssets.includes(a.id));
+            const selected = new Set(selectedAssets);
+            processed = processed.filter(a => selected.has(a.id));
         }
         // Ticked rows stay where they are (they are no longer moved to the top of the list).
         return processed;
     }, [filteredAssets, selectedAssets, showOnlySelected]);
 
-    // 10 rows per page normally. While searching or filtering, the page grows to fit every match, so there is nothing to page through.
+    // 10 rows per page normally. While searching or filtering, the user picks the number of rows (10 at first), or shows every
+    // match at once. Showing thousands of rows freezes the page, so that is not the default. The Old version always shows every match.
     const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
-    const pageSize = isFiltering ? Math.max(10, displayedAssets.length) : 10;
+    const pageSize = !isFiltering ? 10 : (searchVersion === 'old' || showAllMatches) ? Math.max(10, displayedAssets.length) : searchRows;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
+    const [sortedAssets, sorting] = useSort(displayedAssets, {
+        status: asset => asset?.asset_status || 'New',
+        personnel: asset => (asset?.accountable_users?.find(user => user.pivot?.is_team_leader) || asset?.accountable_users?.[0])?.name || asset?.user?.name || asset?.assigned_personnel,
+        branch: asset => getBranchValue(asset?.branch),
+        months: asset => -Date.parse(asset?.purchase_date),
+        photo: asset => (String(asset?.image_path || '').trim() ? 'With photo' : ''),
+        qty: asset => Number(asset?.qty || 1),
+        unit_value: asset => parseFloat(asset?.unit_value || 0),
+        total_value: asset => parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty) || 0),
+        accumulated: asset => getDepreciationData(asset).accumulated,
+        current: asset => getDepreciationData(asset).current,
+    }, () => setCurrentPage(1));
     const paginatedAssets = useMemo(() => {
         const start = (currentPage - 1) * pageSize;
-        return displayedAssets.slice(start, start + pageSize);
-    }, [displayedAssets, currentPage, pageSize]);
+        return sortedAssets.slice(start, start + pageSize);
+    }, [sortedAssets, currentPage, pageSize]);
     useEffect(() => {
         if (currentPage > totalPages) setCurrentPage(totalPages);
     }, [currentPage, totalPages]);
@@ -578,14 +540,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const handleDeselectAll = () => { setSelectedAssets([]); setShowOnlySelected(false); };
     const handleSelectOne = (e, id) => setSelectedAssets(prev => e.target.checked ? [...prev, id] : prev.filter(item => item !== id));
 
+    useEffect(() => bulkTransferForm.clearErrors(), [bulkTransferForm.data.accountability_type, bulkTransferForm.data.branch, bulkTransferForm.data.department]);
     const openBulkTransferModal = () => { bulkTransferForm.reset(); bulkTransferForm.clearErrors(); bulkTransferForm.setData('ids', selectedAssets); setIsBulkTransferModalOpen(true); };
     const closeBulkTransferModal = () => { setIsBulkTransferModalOpen(false); bulkTransferForm.reset(); };
     
     const handleBulkTransferSubmit = (e) => { 
         e.preventDefault(); 
         router.post(route('admin.assets.bulk-transfer'), 
-            { ids: selectedAssets, user_id: bulkTransferForm.data.user_id, user_ids: bulkTransferForm.data.accountability_type === 'shared' ? bulkTransferForm.data.user_ids : [bulkTransferForm.data.user_id].filter(Boolean), team_leader_id: bulkTransferForm.data.accountability_type === 'shared' ? bulkTransferForm.data.team_leader_id : bulkTransferForm.data.user_id, accountability_type: bulkTransferForm.data.accountability_type, branch: bulkTransferForm.data.branch, department: bulkTransferForm.data.department },
-            { preserveScroll: true, onSuccess: () => { closeBulkTransferModal(); setSelectedAssets([]); setShowOnlySelected(false); } }
+            { ids: selectedAssets, user_id: bulkTransferForm.data.user_id, user_ids: [bulkTransferForm.data.user_id].filter(Boolean), team_leader_id: bulkTransferForm.data.team_leader_id, excluded_user_ids: bulkTransferForm.data.branch && bulkTransferForm.data.department ? bulkTransferForm.data.excluded_user_ids : null, accountability_type: bulkTransferForm.data.accountability_type, branch: bulkTransferForm.data.branch, department: bulkTransferForm.data.department },
+            { preserveScroll: true, onError: failed => bulkTransferForm.setError(failed), onSuccess: () => { closeBulkTransferModal(); setSelectedAssets([]); setShowOnlySelected(false); } }
         ); 
     };
     
@@ -610,11 +573,20 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setArchiveTargets(safeAssets.filter(asset => selectedAssets.includes(asset.id)));
     };
 
+    const handleRemoveFromSet = (asset) => {
+        triggerConfirm(
+            'Remove from set',
+            `Remove ${asset.name} (${asset.asset_tag}) from its set? It stays with the same holder.`,
+            () => router.post(route('admin.assets.set.remove'), { ids: [asset.id] }, { preserveScroll: true, onSuccess: closeViewModal, onError: failed => setAlertDialog({ isOpen: true, title: 'Not Removed', message: Object.values(failed)[0], type: 'error' }) }),
+            'danger'
+        );
+    };
+
     const handleUnassign = () => {
         triggerConfirm(
             'Unassign selected assets',
             `Unassign ${selectedAssets.length} selected asset(s) and move them to In Storage?`,
-            () => router.post(route('admin.assets.unassign'), { ids: selectedAssets }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); } }),
+            () => router.post(route('admin.assets.unassign'), { ids: selectedAssets }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); }, onError: failed => setAlertDialog({ isOpen: true, title: 'Assets Not Unassigned', message: Object.values(failed)[0], type: 'error' }) }),
             'danger'
         );
     };
@@ -747,6 +719,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         openAddModal();
     });
 
+    // How much of the form is sent, 0 to 100. Null when nothing is being saved.
+    const [sent, setSent] = useState(null);
+    const saving = sent !== null;
+    useLeaveWarning(saving);
     const closeModal = () => {
         setIsModalOpen(false);
         setImagePreview(null);
@@ -754,7 +730,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setPreviewTags([]);
         setUnitPreviews({});
         reset();
-        setActiveTab('overview');
+        // Editing stays on the tab it was opened from.
+        setActiveTab(tab => (tab === 'addAsset' ? 'overview' : tab));
     };
 
     // Keep the tag in step with the branch while adding a new asset.
@@ -819,6 +796,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     }, [qtyNumber, isModalOpen, isEditMode]);
 
     const unitValue = (field, fallback = '') => (isMulti ? (data.units?.[unitIndex]?.[field] ?? fallback) : (data[field] ?? fallback));
+    const hasNewPhoto = Boolean(data.image || data.units?.some(unit => unit.image));
     const setUnitValue = (field, value) => {
         if (isMulti) setData('units', (data.units || []).map((unit, i) => (i === unitIndex ? { ...unit, [field]: value } : unit)));
         else setData(field, value);
@@ -829,16 +807,19 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setIsAssetPhotoExpanded(false);
         setIsViewModalOpen(true);
     };
+    // A ticket links to its asset with ?view_asset=<id>.
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        const asset = safeAssets.find(item => String(item?.id) === url.searchParams.get('view_asset'));
+        if (!asset) return;
+        url.searchParams.delete('view_asset');
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        openViewModal(asset);
+    }, [safeAssets]);
     const closeViewModal = () => {
         setIsViewModalOpen(false);
         setIsAssetPhotoExpanded(false);
         setTimeout(() => setViewingAsset(null), 300);
-    };
-    const closeTransferModal = () => {
-        setIsTransferModalOpen(false);
-        setSharedEmployeeSearch('');
-        setIsSharedEmployeeDropdownOpen(false);
-        reset();
     };
     const closeAccountabilityModal = () => { setIsAccountabilityModalOpen(false); setSelectedAssetForAccountability(null); };
     const openAccountabilityModal = (asset) => { setSelectedAssetForAccountability(asset); setIsAccountabilityModalOpen(true); };
@@ -846,37 +827,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
     const openEditModal = (asset) => {
         setIsEditMode(true); clearErrors();
         setData({ 
-            ...asset, supplier_id: asset?.supplier_id || '', user_id: asset?.user_id || '', branch: getBranchValue(asset?.branch), image: null 
+            ...asset, supplier_id: asset?.supplier_id || '', user_id: asset?.user_id || '', branch: getBranchValue(asset?.branch), image: null, saved_condition: asset?.condition || ''
         });
         setImagePreview(assetPhotoUrl(asset));
         setIsModalOpen(true);
     };
 
-    const openTransferModal = (asset) => {
-        clearErrors();
-        const existingIds = asset?.accountableUsers?.map(user => Number(user.id)) || (asset?.user_id ? [Number(asset.user_id)] : []);
-        const type = asset?.accountability_type === 'shared' ? 'shared' : 'individual';
-        transferScopeRef.current = null;
-        setData({ ...asset, user_id: type === 'individual' ? (asset?.user_id || '') : '', user_ids: existingIds, team_leader_id: asset?.accountableUsers?.find(user => user.pivot?.is_team_leader)?.id || (type === 'individual' ? existingIds[0] || '' : ''), accountability_type: type, assigned_personnel: '', department: asset?.department || '', branch: getBranchValue(asset?.branch), area: asset?.area || '', asset_status: 'Assigned', supplier_id: asset?.supplier_id || '' });
-        setUserSearchTerm('');
-        setSharedEmployeeSearch('');
-        setIsSharedEmployeeDropdownOpen(false);
-        setIsTransferModalOpen(true);
-    };
-
-    const handleTransferSubmit = (e) => {
-        e.preventDefault();
-        const ids = data.accountability_type === 'shared'
-            ? [...new Set([...(data.user_ids || []).map(Number), ...(data.team_leader_id ? [Number(data.team_leader_id)] : [])])]
-            : [data.user_id].filter(Boolean);
-        router.post(route('admin.assets.accountability', data.id), { type: data.accountability_type, user_ids: ids, team_leader_id: data.accountability_type === 'shared' ? data.team_leader_id : data.user_id, branch: data.branch, department: data.department, area: data.area }, { preserveScroll: true, onSuccess: () => closeTransferModal() });
-    };
-
-    const unassignTransferAsset = () => {
-        if (!data.id) return;
-        router.post(route('admin.assets.accountability', data.id), { type: 'individual', user_ids: [], team_leader_id: null, branch: data.branch, department: data.department, area: data.area }, { preserveScroll: true, onSuccess: () => closeTransferModal() });
-    };
-    
     const handleSubmit = (e) => { 
         e.preventDefault(); 
         
@@ -890,11 +846,18 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         }
         clearErrors('warranty_expiration');
 
+        const options = {
+            forceFormData: true,
+            onStart: () => setSent(0),
+            onProgress: progress => setSent(progress?.percentage ?? 0),
+            onFinish: () => setSent(null),
+            onSuccess: () => closeModal(),
+        };
         if (isEditMode) {
-            router.post(route('admin.assets.update', data.id), { _method: 'put', ...data }, { forceFormData: true, onSuccess: () => closeModal() });
+            router.post(route('admin.assets.update', data.id), { _method: 'put', ...data }, { ...options, preserveScroll: true, onError: failed => setError(failed) });
         } else {
             transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [] }));
-            post(route('admin.assets.store'), { forceFormData: true, onSuccess: () => closeModal() });
+            post(route('admin.assets.store'), options);
         }
     };
     
@@ -903,8 +866,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         if (asset) setArchiveTargets([asset]);
     };
 
-    const openImportModal = () => { setImportFile(null); setImportError(''); setImportFallbackBranch(''); setIsImportModalOpen(true); };
-    const closeImportModal = () => { setIsImportModalOpen(false); setImportFile(null); setImportError(''); setImportFallbackBranch(''); setIsUploading(false); };
+    const openImportModal = () => setIsImportModalOpen(true);
+    const closeImportModal = () => setIsImportModalOpen(false);
 
     const loadSavedImports = async (page = savedImportsPage) => {
         const requestedPage = Math.max(1, Number(page) || 1);
@@ -957,99 +920,11 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         });
     };
 
-    const handleImportSubmit = (e) => {
-        e.preventDefault();
-        setImportError('');
-        if (!importFile) {
-            setAlertDialog({ isOpen: true, title: 'Upload Required', message: 'Please select a file to upload first.', type: 'error' });
-            return;
-        }
-
-        const proceedWithImport = () => {
-            setIsUploading(true);
-            const formData = new FormData();
-            formData.append('file', importFile);
-            if (importFallbackBranch) formData.append('fallback_branch', importFallbackBranch);
-
-            router.post(route('admin.assets.import-workbook'), formData, {
-                forceFormData: true, preserveScroll: true,
-                onSuccess: (page) => {
-                    closeImportModal();
-                    setAlertDialog({ isOpen: true, title: 'Import Complete', message: page?.props?.flash?.success || 'Your assets have been successfully imported!', type: 'success' });
-                },
-                onError: (err) => { setImportError(err.file || "Import failed."); setIsUploading(false); },
-                onFinish: () => setIsUploading(false)
-            });
-        };
-
-        // Only do CSV duplicate check for CSV files - xlsx is binary and will corrupt
-        const fileName = importFile.name.toLowerCase();
-        const isCSV = fileName.endsWith('.csv') || fileName.endsWith('.txt');
-
-        if (isCSV) {
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                try {
-                    const text = event.target.result;
-                    const lines = text.split(/\r?\n/).filter(line => line.trim() !== '');
-
-                    if (lines.length > 1) {
-                        const parseCSVLine = (line) => {
-                            const result = [];
-                            let cur = '';
-                            let inQuotes = false;
-                            for (let i = 0; i < line.length; i++) {
-                                if (line[i] === '"') inQuotes = !inQuotes;
-                                else if (line[i] === ',' && !inQuotes) { result.push(cur.trim()); cur = ''; }
-                                else cur += line[i];
-                            }
-                            result.push(cur.trim());
-                            return result;
-                        };
-
-                        const headers = parseCSVLine(lines[0]).map(h => h.toLowerCase().replace(/^"|"$/g, ''));
-                        const tagIndex = headers.findIndex(h => h === 'asset tag' || h === 'assettag');
-
-                        if (tagIndex !== -1) {
-                            let duplicateCount = 0;
-                            const existingTags = safeAssets.map(a => getSafeStr(a.asset_tag)).filter(Boolean);
-
-                            for (let i = 1; i < lines.length; i++) {
-                                const cols = parseCSVLine(lines[i]);
-                                if (cols.length > tagIndex) {
-                                    const tagVal = getSafeStr(cols[tagIndex].replace(/^"|"$/g, ''));
-                                    if (tagVal && existingTags.includes(tagVal)) {
-                                        duplicateCount++;
-                                    }
-                                }
-                            }
-
-                            if (duplicateCount > 0) {
-                                triggerConfirm(
-                                    'Duplicate Assets Detected',
-                                    `Warning: ${duplicateCount} duplicate asset(s) were found in your import file. Proceeding will update the existing records instead of creating new ones. Do you wish to continue?`,
-                                    () => proceedWithImport(),
-                                    'danger'
-                                );
-                                return;
-                            }
-                        }
-                    }
-                    proceedWithImport();
-                } catch (err) {
-                    proceedWithImport();
-                }
-            };
-            reader.onerror = () => proceedWithImport();
-            reader.readAsText(importFile);
-        } else {
-            // For xlsx/xls files, skip text parsing and proceed directly
-            proceedWithImport();
-        }
-    };
-
     // Asset Excel exports only the rows ticked in the table. The overview popup lists them before downloading.
-    const exportAssets = useMemo(() => safeAssets.filter(asset => selectedAssets.includes(asset.id)), [safeAssets, selectedAssets]);
+    const exportAssets = useMemo(() => {
+        const selected = new Set(selectedAssets);
+        return safeAssets.filter(asset => selected.has(asset.id));
+    }, [safeAssets, selectedAssets]);
 
     const handlePdfOutput = () => {
         if (exportAssets.length === 0) {
@@ -1059,26 +934,16 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         setIsExportOverviewOpen(true);
     };
 
-    // A normal form POST (not fetch), so the browser handles the file download itself, and a large selection
-    // never hits URL length limits.
-    const handleDownloadExcel = () => {
-        const form = document.createElement('form');
-        form.method = 'POST';
-        form.action = route('admin.assets.export-excel');
-        form.style.display = 'none';
-        const field = (name, value) => {
-            const input = document.createElement('input');
-            input.type = 'hidden';
-            input.name = name;
-            input.value = value;
-            form.appendChild(input);
-        };
-        field('_token', document.querySelector('meta[name="csrf-token"]')?.content || '');
-        exportAssets.forEach(asset => field('ids[]', asset.id));
-        document.body.appendChild(form);
-        form.submit();
-        setTimeout(() => form.remove(), 2000);
+    // The server builds the file in the background; the progress box offers the download when it is ready.
+    const handleDownloadExcel = async () => {
         setIsExportOverviewOpen(false);
+        const task = newTaskId();
+        try {
+            await axios.post(route('admin.assets.tasks.export'), { task, ids: exportAssets.map(asset => asset.id).join(',') });
+            trackTask(task);
+        } catch (error) {
+            setAlertDialog({ isOpen: true, title: 'Export Failed', message: error.response?.data?.message || 'The download could not be started. Try again.', type: 'error' });
+        }
     };
     const handleExport = () => {
         if (displayedAssets.length === 0) {
@@ -1121,6 +986,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
         }
     };
 
+    // Team leader first, then everyone else by name.
+    const viewingTeam = [...(viewingAsset?.accountable_users || [])].sort((a, b) => Number(b.pivot?.is_team_leader || 0) - Number(a.pivot?.is_team_leader || 0) || a.name.localeCompare(b.name));
+    // Bought together with its main item: there is no price of its own.
+    const includedInSet = asset => Boolean(asset?.set_main_id) && !Number(asset?.unit_value);
+    const viewingSet = viewingAsset ? setOf(viewingAsset, safeAssets).parts : [];
+    const viewingSetPrices = viewingSet.length ? setPrices(viewingAsset, viewingSet) : null;
     const viewingAssetPhoto = viewingAsset ? assetPhotoUrl(viewingAsset) : null;
     const isInlineAddMode = activeTab === 'addAsset' && isModalOpen && !isEditMode;
     const displayedAssetLinks = assetLinks.map(link => {
@@ -1136,7 +1007,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
     const AssetFormWrapper = isEditMode ? Modal : 'section';
     const assetFormWrapperProps = isEditMode
-        ? { show: true, onClose: closeModal, maxWidth: '5xl' }
+        ? { show: true, onClose: () => !saving && closeModal(), maxWidth: '5xl' }
         : {
             ref: assetFormRef,
             className: 'max-w-[100rem] mx-auto sm:px-6 lg:px-8 mt-0 mb-6 bg-white rounded-xl shadow-sm border border-gray-200',
@@ -1205,7 +1076,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     {activeTab !== 'addAsset' && (
                         <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-6 overflow-visible">
                             <div className="flex items-center gap-2 px-4 pt-3 border-b border-gray-200" role="tablist" aria-label="Asset views">
-                                <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { closeModal(); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'overview' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Overview</button>
+                                <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { closeModal(); setActiveTab('overview'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'overview' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Overview</button>
                                 <button type="button" role="tab" aria-selected={activeTab === 'assetList'} onClick={() => { closeModal(); setActiveTab('assetList'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'assetList' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Asset List</button>
                             </div>
                             <div className="p-4">
@@ -1215,15 +1086,16 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         </div>
                     )}
 
+                    {activeTab !== 'addAsset' && <AssetRowsNotice rows={assetRows} />}
                     {activeTab === 'overview' && <>
                     <div className="grid gap-6 mb-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg></div>
-                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words">{stats.totalRecords}</p>{stats.totalItems !== stats.totalRecords && <p className="text-[11px] font-bold text-gray-500">{stats.totalItems} units (counting quantity)</p>}</div>
+                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.totalRecords}</Figure></p>{!assetRows.loading && stats.totalItems !== stats.totalRecords && <p className="text-[11px] font-bold text-gray-500">{stats.totalItems} units (counting quantity)</p>}</div>
                         </div>
                         <div className="bg-white rounded-xl shadow-sm border border-emerald-50 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></div>
-                            <div><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Original Value</p><p className="text-xl font-black text-gray-900">₱ {stats.totalValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</p></div>
+                            <div><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Original Value</p><p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p></div>
                         </div>
 
                         <div className="bg-white rounded-xl shadow-sm border border-red-100 p-6 flex flex-wrap items-center gap-4 relative overflow-hidden min-w-0">
@@ -1232,28 +1104,28 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             </div>
                             <div className="z-10 min-w-0">
                                 <p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Acc. Depreciation</p>
-                                <p className="text-xl font-black text-gray-900">₱ {stats.totalAccumulatedDepreciation.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</p>
+                                <p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalAccumulatedDepreciation.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p>
                             </div>
                         </div>
                         
                         <div className="bg-white rounded-xl shadow-sm border border-emerald-300 p-6 flex flex-wrap items-center gap-4 relative overflow-hidden min-w-0">
                             <div className="absolute -right-4 -top-4 w-16 h-16 bg-emerald-50 rounded-full opacity-50"></div>
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg></div>
-                            <div className="z-10"><p className="text-[11px] font-black text-emerald-600 uppercase tracking-tighter">Current Book Value</p><p className="text-xl font-black text-gray-900">₱ {stats.totalCurrentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</p></div>
+                            <div className="z-10"><p className="text-[11px] font-black text-emerald-600 uppercase tracking-tighter">Current Book Value</p><p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalCurrentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p></div>
                         </div>
 
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.856-1.487M15 10a3 3 0 11-6 0 3 3 0 016 0zM16 16a5 5 0 10-10 0" /></svg></div>
-                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Assigned Personnel</p><p className="text-2xl font-black text-gray-900 break-words">{stats.assignedCount}</p></div>
+                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Assigned Personnel</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.assignedCount}</Figure></p></div>
                         </div>
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-col justify-center relative min-w-0">
                             <div className="flex flex-wrap items-center gap-4 mb-3">
                                 <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-red-50 flex items-center justify-center text-red-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg></div>
-                                <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Needs Action</p><p className="text-2xl font-black text-gray-900 break-words">{stats.needsMaintenance}</p></div>
+                                <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Needs Action</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.needsMaintenance}</Figure></p></div>
                             </div>
                             <div className="flex gap-3 text-[9px] font-black uppercase tracking-widest border-t border-gray-50 pt-2">
-                                <span className="text-red-500">Broken: {stats.conditionBreakdown?.['Broken'] || 0}</span>
-                                <span className="text-yellow-600">Repair: {stats.conditionBreakdown?.['For Repair'] || 0}</span>
+                                <span className="text-red-500">Broken: <Figure loading={assetRows.loading}>{stats.conditionBreakdown?.['Broken'] || 0}</Figure></span>
+                                <span className="text-yellow-600">Repair: <Figure loading={assetRows.loading}>{stats.conditionBreakdown?.['For Repair'] || 0}</Figure></span>
                             </div>
                         </div>
                     </div>
@@ -1271,10 +1143,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                             <span className="font-bold text-gray-700 text-sm truncate">{branch}</span>
                                         </div>
                                         <div className="flex justify-between items-end mt-1">
-                                            <div><span className="text-xs text-gray-500">Units: </span><span className="font-bold text-gray-900">{itemData.items}</span></div>
+                                            <div><span className="text-xs text-gray-500">Units: </span><span className="font-bold text-gray-900"><Figure loading={assetRows.loading}>{itemData.items}</Figure></span></div>
                                             <div className="text-right">
-                                                <span className="block text-[9px] text-gray-400 uppercase font-bold">Orig: ₱{itemData.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</span>
-                                                <span className="font-bold text-emerald-600 text-sm leading-none">₱{itemData.currentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</span>
+                                                <span className="block text-[9px] text-gray-400 uppercase font-bold">Orig: <Figure loading={assetRows.loading}>₱{itemData.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</Figure></span>
+                                                <span className="font-bold text-emerald-600 text-sm leading-none"><Figure loading={assetRows.loading}>₱{itemData.currentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</Figure></span>
                                             </div>
                                         </div>
                                     </div>
@@ -1292,9 +1164,9 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         <div key={cond} className="relative">
                                             <div className="flex justify-between text-xs mb-1">
                                                 <span className="font-bold text-gray-700">{cond}</span>
-                                                <span className="font-bold text-gray-700">{count} <span className="text-gray-400">({percent}%)</span></span>
+                                                <span className="font-bold text-gray-700"><Figure loading={assetRows.loading}>{count} <span className={assetRows.loading ? '' : 'text-gray-400'}>({percent}%)</span></Figure></span>
                                             </div>
-                                            <div className="w-full bg-gray-100 rounded-full h-2"><div className={`${colorClass} h-2 rounded-full`} style={{ width: `${percent}%` }}></div></div>
+                                            <div className="w-full bg-gray-100 rounded-full h-2"><div className={`${colorClass} h-2 rounded-full`} style={{ width: `${assetRows.loading ? 0 : percent}%` }}></div></div>
                                         </div>
                                     );
                                 })}
@@ -1304,10 +1176,10 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     </>}
 
                     {activeTab === 'assetList' && <>
-                    <div className="flex items-center gap-3 mb-6 mt-2 border-b border-gray-200 pb-4">
+                    <div className="flex flex-wrap items-center gap-3 mb-6 mt-2 border-b border-gray-200 pb-4">
                         {canSelectRows && (
                             <>
-                                <button type="button" onClick={handleToggleSelectAll} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200">
+                                <button type="button" onClick={handleToggleSelectAll} disabled={assetRows.loading} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200 disabled:opacity-50">
                                     {selectedAssets.length > 0 ? 'Deselect All' : 'Select All'}
                                 </button>
                                 <button
@@ -1319,27 +1191,31 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
                                     Asset Excel{selectedAssets.length > 0 ? ` (${selectedAssets.length})` : ''}
                                 </button>
-                                
-                                {selectedAssets.length > 0 && (
-                                    <button 
-                                        type="button" 
-                                        onClick={() => setShowOnlySelected(!showOnlySelected)} 
-                                        className={`ml-auto text-xs font-black uppercase tracking-wider px-5 py-2 rounded-lg shadow-sm border transition-all ${
-                                            showOnlySelected 
-                                            ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700' 
-                                            : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                        }`}
-                                    >
-                                        {showOnlySelected ? 'Show All Assets' : `Isolate Selected (${selectedAssets.length})`}
-                                    </button>
-                                )}
                             </>
+                        )}
+                        {canEdit && (
+                            <Link href={route('admin.assets.missing-details')} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200">
+                                Missing Details
+                            </Link>
+                        )}
+                        {canSelectRows && selectedAssets.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowOnlySelected(!showOnlySelected)}
+                                className={`ml-auto text-xs font-black uppercase tracking-wider px-5 py-2 rounded-lg shadow-sm border transition-all ${
+                                    showOnlySelected
+                                    ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+                                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                }`}
+                            >
+                                {showOnlySelected ? 'Show All Assets' : `Isolate Selected (${selectedAssets.length})`}
+                            </button>
                         )}
                     </div>
 
                     {canSelectRows && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
+                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canAssign && selectedAssets.length > 1 && selectedAssets.length <= 50 && <SecondaryButton onClick={() => setIsMakeSetOpen(true)} className="!py-1.5 !px-3 text-xs font-bold">Make a Set</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
                     )}
@@ -1347,47 +1223,47 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     {/* 🟢 FIXED-HEIGHT SCROLLABLE TABLE CONTAINER */}
                     <div className="bg-white rounded-lg shadow border border-gray-200 w-full flex flex-col mb-6 overflow-hidden">
                         <div className="overflow-auto max-h-[550px] w-full relative">
-                            <table className="min-w-full table-auto divide-y divide-gray-200 relative">
+                            <table className="asset-list-table min-w-full table-auto divide-y divide-gray-200 relative">
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
                                         {canSelectRows && (
-                                            <th className="sticky left-0 z-10 bg-gray-100 px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-200"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={paginatedAssets.length > 0 && paginatedAssets.every(asset => selectedAssets.includes(asset.id))} onChange={(e) => e.target.checked ? handleSelectVisible() : paginatedAssets.forEach(asset => setSelectedAssets(prev => prev.filter(id => id !== asset.id)))} /></th>
+                                            <th className="asset-list-main sticky left-0 z-10 bg-gray-100 px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-200"><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={paginatedAssets.length > 0 && paginatedAssets.every(asset => selectedAssets.includes(asset.id))} onChange={(e) => e.target.checked ? handleSelectVisible() : paginatedAssets.forEach(asset => setSelectedAssets(prev => prev.filter(id => id !== asset.id)))} /></th>
                                         )}
-                                        <th className={`sticky z-10 bg-gray-100 ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4 border-r border-gray-200`}>Asset Name</th>
-                                        {visibleColumns.assetTag && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag</th>}
-                                        {visibleColumns.photo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Photo</th>}
-                                        {visibleColumns.serialNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Serial No.</th>}
-                                        {visibleColumns.modelNo && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Model No.</th>}
-                                        {visibleColumns.color && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Color</th>}
-                                        {visibleColumns.category && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Category</th>}
-                                        {visibleColumns.status && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Status</th>}
-                                        {visibleColumns.condition && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Condition</th>}
-                                        {visibleColumns.assignedPersonnel && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Assigned Personnel</th>}
-                                        {acknowledgmentEnabled && visibleColumns.acknowledgment && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</th>}
-                                        {visibleColumns.department && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</th>}
-                                        {visibleColumns.branch && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</th>}
-                                        {visibleColumns.area && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Area</th>}
-                                        {visibleColumns.supplier && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Supplier</th>}
-                                        {visibleColumns.purchasedDate && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Purchased</th>}
-                                        {visibleColumns.warrantyExp && <th className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Warranty</th>}
-                                        {visibleColumns.depreciationMonths && <th className="px-4 py-4 text-center text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Depreciation (Months)</th>}
-                                        {visibleColumns.qty && <th className="px-4 py-4 text-center text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Qty</th>}
-                                        {visibleColumns.unitValue && <th className="px-4 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Unit Value</th>}
-                                        {visibleColumns.totalValue && <th className="px-4 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Total Value</th>}
+                                        <SortTh col="name" {...sorting} className={`asset-list-main sticky z-10 bg-gray-100 ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4 border-r border-gray-200`}>Asset Name</SortTh>
+                                        {visibleColumns.assetTag && <SortTh col="asset_tag" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag</SortTh>}
+                                        {visibleColumns.photo && <SortTh col="photo" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Photo</SortTh>}
+                                        {visibleColumns.serialNo && <SortTh col="serial_no" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Serial No.</SortTh>}
+                                        {visibleColumns.modelNo && <SortTh col="model_no" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Model No.</SortTh>}
+                                        {visibleColumns.color && <SortTh col="color" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Color</SortTh>}
+                                        {visibleColumns.category && <SortTh col="category" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Category</SortTh>}
+                                        {visibleColumns.status && <SortTh col="status" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Status</SortTh>}
+                                        {visibleColumns.condition && <SortTh col="condition" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Condition</SortTh>}
+                                        {visibleColumns.assignedPersonnel && <SortTh col="personnel" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Assigned Personnel</SortTh>}
+                                        {acknowledgmentEnabled && visibleColumns.acknowledgment && <SortTh col="acknowledgment_status" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Acknowledgment</SortTh>}
+                                        {visibleColumns.department && <SortTh col="department" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</SortTh>}
+                                        {visibleColumns.branch && <SortTh col="branch" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</SortTh>}
+                                        {visibleColumns.area && <SortTh col="area" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Area</SortTh>}
+                                        {visibleColumns.supplier && <SortTh col="supplier_name" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Supplier</SortTh>}
+                                        {visibleColumns.purchasedDate && <SortTh col="purchase_date" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Purchased</SortTh>}
+                                        {visibleColumns.warrantyExp && <SortTh col="warranty_expiration" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Warranty</SortTh>}
+                                        {visibleColumns.depreciationMonths && <SortTh col="months" {...sorting} className="px-4 py-4 text-center text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Depreciation (Months)</SortTh>}
+                                        {visibleColumns.qty && <SortTh col="qty" {...sorting} className="px-4 py-4 text-center text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Qty</SortTh>}
+                                        {visibleColumns.unitValue && <SortTh col="unit_value" {...sorting} className="px-4 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Unit Value</SortTh>}
+                                        {visibleColumns.totalValue && <SortTh col="total_value" {...sorting} className="px-4 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Total Value</SortTh>}
                                         
-                                        {visibleColumns.depreciation && <th className="px-4 py-4 text-right text-xs font-black text-red-500 uppercase tracking-tighter whitespace-nowrap">Acc. Depreciation</th>}
-                                        {visibleColumns.currentValue && <th className="px-4 py-4 text-right text-xs font-black text-emerald-600 uppercase tracking-tighter whitespace-nowrap bg-emerald-50 pr-4">Current Book Value</th>}
+                                        {visibleColumns.depreciation && <SortTh col="accumulated" {...sorting} className="px-4 py-4 text-right text-xs font-black text-red-500 uppercase tracking-tighter whitespace-nowrap">Acc. Depreciation</SortTh>}
+                                        {visibleColumns.currentValue && <SortTh col="current" {...sorting} className="px-4 py-4 text-right text-xs font-black text-emerald-600 uppercase tracking-tighter whitespace-nowrap bg-emerald-50 pr-4">Current Book Value</SortTh>}
 
                                         {canManageAssets && (
-                                            <th className="sticky right-0 z-10 px-6 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap bg-gray-100 border-l border-gray-200">Actions</th>
+                                            <th className="lg:sticky right-0 z-10 px-6 py-4 text-right text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap bg-gray-100 border-l border-gray-200">Actions</th>
                                         )}
                                     </tr>
                                 </thead>
                                 <tbody className="bg-white divide-y divide-gray-200">
                                     {(!Array.isArray(displayedAssets) || displayedAssets.length === 0) ? (
                                         <tr>
-                                            <td colSpan="24" className="px-4 py-12 text-center">
-                                                <p className="font-bold text-gray-700 text-lg mb-2">No assets found for the selected view configuration.</p>
+                                            <td colSpan="24" className="asset-list-main px-4 py-12 text-center">
+                                                <p className="font-bold text-gray-700 text-lg mb-2">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets found for the selected view configuration.'}</p>
                                             </td>
                                         </tr>
                                     ) : (
@@ -1398,20 +1274,39 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                             const isExpired = isWarrantyExpired(asset?.warranty_expiration);
                                             const isSelected = selectedAssets.includes(asset.id);
                                             // Pinned cells are opaque so scrolling columns slide underneath them.
+                                            const holder = asset?.accountable_users?.length ? (() => {
+                                                            const leader = asset.accountable_users.find(user => user.pivot?.is_team_leader) || asset.accountable_users[0];
+                                                            const others = Math.max(0, asset.accountable_users.length - 1);
+                                                            return <span title={asset.accountable_users.map(user => user.name).join(', ')}>
+                                                                {leader?.name || '-'}{asset.accountability_type === 'shared' && others > 0 ? <span className="ml-1 text-[10px] text-gray-500">+{others} shared</span> : null}
+                                                            </span>;
+                                                        })() : (asset?.user?.name ? <span>{asset.user.name}</span> : (asset?.assigned_personnel ? <span>{asset.assigned_personnel}</span> : <span className="text-gray-400">-</span>));
+                                            const actions = canManageAssets && <>
+                                                            {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
+                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
+                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
+                                            </>;
                                             const pinBg = isSelected ? 'bg-indigo-50' : 'bg-white group-hover:bg-indigo-50';
 
                                             return (
                                             <tr key={asset?.id || index} className={`group hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${isSelected ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
                                                 
                                                 {canSelectRows && (
-                                                    <td className={`sticky left-0 z-[5] ${pinBg} px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-100`}><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
+                                                    <td className={`asset-list-main sticky left-0 z-[5] ${pinBg} px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-100`}><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
                                                 )}
 
-                                                <td className={`sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 whitespace-nowrap pl-4 border-r border-gray-100`}><button type="button" onClick={() => openViewModal(asset)} className="font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button></td>
+                                                <td className={`asset-list-main sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 pl-4 border-r border-gray-100`}><button type="button" onClick={() => openViewModal(asset)} className="cell-text text-left font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button>
+                                                    {/* Phone: the other columns do not fit, so the main details sit under the name. Tapping the name shows the rest. */}
+                                                    <div className="mt-1 space-y-0.5 text-xs text-gray-600 sm:hidden">
+                                                        <p><span className="font-mono font-bold">{asset?.asset_tag}</span> · {asset?.condition || 'Unknown'} · {asset?.asset_status || 'New'}</p>
+                                                        <p>{[getBranchValue(asset?.branch), asset?.area].filter(Boolean).join(' · ') || 'No location'}</p>
+                                                        <p>Assigned to: {holder}</p>
+                                                        <div className="flex gap-5 pt-2">{actions}</div>
+                                                    </div></td>
                                                 {visibleColumns.assetTag && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.asset_tag}</td>}
                                                 {visibleColumns.photo && <td className="px-4 py-4 whitespace-nowrap">{String(asset?.image_path || '').trim() ? <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-emerald-50 text-emerald-700 border-emerald-200">With photo</span> : <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-gray-50 text-gray-500 border-gray-200">No photo</span>}</td>}
                                                 {visibleColumns.serialNo && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.serial_no || '-'}</td>}
-                                                {visibleColumns.modelNo && <td className="px-4 py-4 whitespace-nowrap">{asset?.model_no || '-'}</td>}
+                                                {visibleColumns.modelNo && <td className="px-4 py-4 whitespace-nowrap"><div className="cell-text">{asset?.model_no || '-'}</div></td>}
                                                 {visibleColumns.color && <td className="px-4 py-4 whitespace-nowrap">{asset?.color || '-'}</td>}
                                                 {visibleColumns.category && <td className="px-4 py-4 whitespace-nowrap">{asset?.category || '-'}</td>}
                                                 {visibleColumns.status && <th className="px-4 py-4 font-black whitespace-nowrap text-gray-900">{asset?.asset_status || 'New'}</th>}
@@ -1435,13 +1330,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                                                 {visibleColumns.assignedPersonnel && (
                                                     <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-700">
-                                                        {asset?.accountableUsers?.length ? (() => {
-                                                            const leader = asset.accountableUsers.find(user => user.pivot?.is_team_leader) || asset.accountableUsers[0];
-                                                            const others = Math.max(0, asset.accountableUsers.length - 1);
-                                                            return <span title={asset.accountableUsers.map(user => user.name).join(', ')}>
-                                                                {leader?.name || '-'}{asset.accountability_type === 'shared' && others > 0 ? <span className="ml-1 text-[10px] text-gray-500">+{others} shared</span> : null}
-                                                            </span>;
-                                                        })() : (asset?.user?.name ? <span>{asset.user.name}</span> : (asset?.assigned_personnel ? <span>{asset.assigned_personnel}</span> : <span className="text-gray-400">-</span>))}
+                                                        {holder}
                                                         <ClearanceBadges asset={asset} />
                                                     </td>
                                                 )}
@@ -1454,7 +1343,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                 {visibleColumns.department && <td className="px-4 py-4 whitespace-nowrap">{asset?.department || '-'}</td>}
                                                 {visibleColumns.branch && <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-600">{getBranchValue(asset?.branch) || '-'}</td>}
                                                 {visibleColumns.area && <td className="px-4 py-4 whitespace-nowrap">{asset?.area || '-'}</td>}
-                                                {visibleColumns.supplier && <td className="px-4 py-4 whitespace-nowrap">{asset?.supplier_name || '-'}</td>}
+                                                {visibleColumns.supplier && <td className="px-4 py-4 whitespace-nowrap"><div className="cell-text">{asset?.supplier_name || '-'}</div></td>}
 
                                                 {visibleColumns.purchasedDate && (
                                                     <td className="px-4 py-4 whitespace-nowrap text-gray-600">
@@ -1481,13 +1370,13 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                                                 {visibleColumns.unitValue && (
                                                     <td className="px-4 py-4 text-right font-black text-emerald-600 whitespace-nowrap">
-                                                        ₱{parseFloat(asset?.unit_value || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}
+                                                        {includedInSet(asset) ? <span className="text-xs font-bold text-gray-500">Included in set</span> : `₱${parseFloat(asset?.unit_value || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}`}
                                                     </td>
                                                 )}
 
                                                 {visibleColumns.totalValue && (
                                                     <td className="px-4 py-4 text-right font-black text-emerald-600 whitespace-nowrap">
-                                                        ₱{parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty) || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}
+                                                        {includedInSet(asset) ? <span className="text-xs font-bold text-gray-500">Included in set</span> : `₱${parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty) || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}`}
                                                     </td>
                                                 )}
 
@@ -1503,12 +1392,8 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                                 )}
                                                 
                                                 {canManageAssets && (
-                                                    <td className={`sticky right-0 z-[5] ${pinBg} px-6 py-4 whitespace-nowrap text-right font-medium border-l border-gray-100`}>
-                                                        <div className="flex justify-end items-center gap-3">
-                                                            {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
-                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
-                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
-                                                        </div>
+                                                    <td className={`lg:sticky right-0 z-[5] ${pinBg} px-6 py-4 whitespace-nowrap text-right font-medium border-l border-gray-100`}>
+                                                        <div className="flex justify-end items-center gap-3">{actions}</div>
                                                     </td>
                                                 )}
                                             </tr>
@@ -1520,13 +1405,28 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                         {/* 🟢 NEW: SCROLL FOOTER */}
                         <div className="bg-white px-5 py-3 border-t border-gray-200 flex flex-wrap gap-3 items-center justify-between">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                            {isFiltering && searchVersion === 'new' && (
+                                <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
+                                    {!showAllMatches && <span className="flex items-center gap-1">Rows <PageNumberInput label="Rows per page" value={searchRows} max={Math.max(10, safeAssets.length)} onChange={rows => { setSearchRows(rows); setCurrentPage(1); }} /></span>}
+                                    <button type="button" onClick={() => { setShowAllMatches(!showAllMatches); setCurrentPage(1); }} className="rounded border px-2 py-1 text-xs">{showAllMatches ? `Show ${searchRows} rows` : 'Show all matches'}</button>
+                                </div>
+                            )}
                             <p className="text-sm text-gray-500 font-medium">Showing <span className="font-bold text-gray-900">{displayedAssets.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, displayedAssets.length)}</span> of <span className="font-bold text-gray-900">{displayedAssets.length}</span> filtered result(s).</p>
+                            </div>
                             <div className="flex items-center gap-2">
                                 <button type="button" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Previous</button>
                                 <span className="flex items-center gap-1 text-xs font-bold text-gray-600">Page <PageNumberInput value={currentPage} max={totalPages} onChange={changePage} /> of {totalPages}</span>
                                 <button type="button" disabled={currentPage === totalPages} onClick={() => changePage(currentPage + 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Next</button>
                             </div>
                         </div>
+                    </div>
+
+                    <div role="group" aria-label="Asset search version" className="-mt-3 mb-6 flex items-center gap-2 text-xs font-bold text-gray-600">
+                        Search version
+                        {[['old', 'Old'], ['new', 'New-Miel']].map(([version, name]) => (
+                            <button key={version} type="button" aria-pressed={searchVersion === version} onClick={() => { setSearchVersion(version); setCurrentPage(1); }} className={`rounded border px-3 py-2 ${searchVersion === version ? 'border-indigo-600 bg-indigo-600 text-white' : ''}`}>{name}</button>
+                        ))}
                     </div>
                     </>}
                     
@@ -1608,6 +1508,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={unitValue('condition', 'Good') || 'Good'} onChange={e => setUnitValue('condition', e.target.value)}>
                                     {conditionOptionsFor(unitValue('condition', 'Good')).map(condition => <option key={condition} value={condition}>{condition}</option>)}
                                 </select>
+                                {isEditMode && becomesBroken(data.condition, data.saved_condition) && !data.image && <p role="status" className="mt-1 text-xs font-bold text-amber-700">Add a new photo below that shows it is broken. The old photo is kept in the Old Images folder.</p>}
                             </div>
                         </div>
 
@@ -1623,6 +1524,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.asset_status || 'New'} onChange={e => setData('asset_status', e.target.value)}>
                                     {statusOptionsFor(data.asset_status || 'New').map(status => <option key={status} value={status}>{status}</option>)}
                                 </select>
+                                {errors.asset_status && <InputError message={errors.asset_status} className="mt-1" />}
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div><InputLabel value="Quantity" /><TextInput type="number" min="1" max={isEditMode ? undefined : 50} className="w-full mt-1 text-sm text-center font-bold" value={data.qty || ''} onChange={e => setData('qty', isEditMode || e.target.value === '' ? e.target.value : Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))} /></div>
@@ -1666,15 +1568,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 )}
                             </div>}
 
+                            {!isEditMode && <AssetSetPicker assets={safeAssets} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
+
                             <div>
                                 <InputLabel value={isEditMode ? 'Branch' : 'Branch *'} />
-                                <select required={!isEditMode} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
+                                <select required={!isEditMode} disabled={!isEditMode && !!data.set_main_id} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
                                     <option value="">Select Branch</option>
                                     {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
                                 </select>
                             </div>
                             
-                            <div>
+                            {(isEditMode || !data.set_main_id) && <><div>
                                 <InputLabel value="Department" />
                                 <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.department || ''} onChange={e => setData('department', e.target.value)}>
                                     <option value="">Select Department</option>
@@ -1684,13 +1588,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                             {!isEditMode && (
                                 <AssetsAddAccountabilityFields
                                     users={safeUsers}
-                                    leaderUserIds={leaderUserIds}
                                     branch={data.branch}
                                     department={data.department}
                                     accountabilityType={data.accountability_type}
                                     userId={data.user_id}
-                                    userIds={data.user_ids}
                                     teamLeaderId={data.team_leader_id}
+                                    excludedIds={data.excluded_user_ids}
                                     errors={errors}
                                     onChange={changes => setData(current => ({ ...current, ...changes }))}
                                 />
@@ -1702,7 +1605,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     <option value="">Select Area</option>
                                     {areaOptionsFor(data.branch, data.area).map(area => <option key={area} value={area}>{area}</option>)}
                                 </select>
-                            </div>
+                            </div></>}
 
                             <div><InputLabel value="Supplier Name" /><TextInput className="w-full mt-1 text-sm font-bold" value={data.supplier_name || ''} onChange={e => setData('supplier_name', e.target.value)} placeholder="e.g. PC Express" /></div>
                             <div className="grid grid-cols-2 gap-4">
@@ -1718,7 +1621,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                     </div>
                     
                     <div className="mt-6 pt-6 border-t border-gray-100">
-                        <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + ' (Optional)' : 'Asset Image (Optional)'} className="mb-2" />
+                        <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + ' (Optional)' : isEditMode && becomesBroken(data.condition, data.saved_condition) ? 'New photo of the broken asset *' : 'Asset Image (Optional)'} className="mb-2" />
                         <div className="flex flex-col sm:flex-row gap-6 items-start">
                             <div className="w-full sm:w-1/3">
                                 <AssetImageSourceButtons onSelect={file => {
@@ -1749,10 +1652,17 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         </div>
                     </div>
                     
-                    <div className="mt-8 flex justify-end gap-3 border-t border-gray-100 pt-6">
-                        <SecondaryButton type="button" onClick={closeModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" disabled={processing} className="font-black uppercase tracking-wider text-xs bg-indigo-600 hover:bg-indigo-700">
-                            {isEditMode ? 'Update Asset Data' : 'Save New Asset'}
+                    {errors.asset && <p role="alert" className="mt-6 text-sm text-red-600">{errors.asset}</p>}
+                    <div className="mt-8 flex flex-wrap items-center justify-end gap-3 border-t border-gray-100 pt-6">
+                        {saving && (
+                            <div className="min-w-[12rem] flex-1">
+                                <p role="status" className="mb-1 text-sm font-semibold text-gray-700">{hasNewPhoto && sent < 100 ? 'Uploading photo…' : 'Saving…'}{hasNewPhoto && sent < 100 && <span aria-hidden="true" className="tabular-nums"> {Math.floor(sent)}%</span>}</p>
+                                <ProgressBar value={hasNewPhoto && sent < 100 ? sent : null} label="Saving the asset" />
+                            </div>
+                        )}
+                        <SecondaryButton type="button" disabled={saving} onClick={closeModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
+                        <PrimaryButton type="submit" disabled={saving || processing} className="font-black uppercase tracking-wider text-xs bg-indigo-600 hover:bg-indigo-700">
+                            {saving ? 'Saving…' : isEditMode ? 'Update Asset Data' : 'Save New Asset'}
                         </PrimaryButton>
                     </div>
                 </form>
@@ -1787,6 +1697,15 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 </span>
                             </div>
                         </div>
+
+                        <AssetSetField asset={viewingAsset} assets={safeAssets} onOpen={openViewModal}>
+                            {canAssign && viewingAsset.set_main_id && (
+                                <button type="button" onClick={() => handleRemoveFromSet(viewingAsset)} className="mt-2 rounded py-1 font-bold text-amber-700 underline underline-offset-2">
+                                    Remove from set{access.assignNeedsApproval ? ' (request)' : ''}
+                                </button>
+                            )}
+                            {canAssign && !viewingAsset.set_main_id && <AddToSet key={viewingAsset.id} main={viewingAsset} assets={safeAssets} needsApproval={access.assignNeedsApproval} />}
+                        </AssetSetField>
 
                         {viewingAssetPhoto && !assetPhotoLoadFailed ? (
                             <button
@@ -1843,15 +1762,26 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
                             <div className="asset-detail-assignment-panel space-y-4 bg-indigo-50/50 p-5 rounded-lg border border-indigo-50">
                                 <h4 className="text-[11px] font-black text-indigo-400 uppercase tracking-wider mb-2">Assignment Details</h4>
-                                <div className="flex justify-between border-b border-indigo-100 pb-2">
-                                    <span className="text-gray-500 font-bold text-xs">Assigned To:</span> 
-                                    <span className="font-black text-indigo-700 text-xs text-right">
-                                        {viewingAsset?.accountableUsers?.length ? (
-                                            <span className="flex flex-col items-end gap-1">
-                                                {viewingAsset.accountableUsers.map((user, index) => <span key={user.id}>{user.name}{user.pivot?.is_team_leader ? <span className="ml-1 text-[10px] text-indigo-500">(Team Leader)</span> : null}</span>)}
-                                            </span>
-                                        ) : (viewingAsset?.user ? viewingAsset?.user?.name : (viewingAsset?.assigned_personnel || '-'))}
-                                    </span>
+                                <div className="border-b border-indigo-100 pb-2">
+                                    <div className="flex justify-between gap-4">
+                                        <span className="shrink-0 text-gray-500 font-bold text-xs">Assigned To:</span>
+                                        <span className="min-w-0 break-words font-black text-indigo-700 text-xs text-right">
+                                            {viewingTeam.length
+                                                ? <>{viewingTeam[0].name}{viewingTeam[0].pivot?.is_team_leader ? ' (Team Leader)' : ''}</>
+                                                : (viewingAsset?.user?.name || viewingAsset?.assigned_personnel || '-')}
+                                        </span>
+                                    </div>
+                                    {viewingTeam.length > 1 && (
+                                        <details key={viewingAsset.id} className="group mt-1 text-xs">
+                                            <summary className="ml-auto w-fit cursor-pointer list-none rounded py-1 font-bold text-indigo-700 underline underline-offset-2 [&::-webkit-details-marker]:hidden">
+                                                <span className="group-open:hidden">See {viewingTeam.length - 1} more</span>
+                                                <span className="hidden group-open:inline">See less</span>
+                                            </summary>
+                                            <ul aria-label="Also assigned" className="mt-1 max-h-48 space-y-1.5 overflow-y-auto pr-1 text-right text-gray-800">
+                                                {viewingTeam.slice(1).map(user => <li key={user.id} className="break-words">{user.name}</li>)}
+                                            </ul>
+                                        </details>
+                                    )}
                                 </div>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Accountability:</span><span className="font-black text-gray-900 text-xs capitalize">{viewingAsset?.accountability_type === 'shared' ? 'Shared' : 'Individual'}</span></div>
                                 <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Branch:</span> <span className="font-black text-gray-900 text-xs">{getBranchValue(viewingAsset?.branch) || 'N/A'}</span></div>
@@ -1875,8 +1805,14 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         <span className="font-black text-gray-900 text-xs">{calculateDepreciationMonths(viewingAsset?.purchase_date)}</span>
                                     </div>
                                     
+                                    {includedInSet(viewingAsset) ? (
+                                        <div className="flex justify-between border-b border-emerald-100 pb-2 mt-2">
+                                            <span className="text-gray-500 font-bold text-xs">Price:</span>
+                                            <span className="font-black text-gray-900 text-xs">Included in {setOf(viewingAsset, safeAssets).main?.name || 'its set'}</span>
+                                        </div>
+                                    ) : (<>
                                     <div className="flex justify-between border-b border-emerald-100 pb-2 mt-2">
-                                        <span className="text-gray-500 font-bold text-xs">Original Value (Qty {viewingAsset?.qty || 1}):</span> 
+                                        <span className="text-gray-500 font-bold text-xs">{viewingSetPrices ? 'Price of the whole set:' : `Original Value (Qty ${viewingAsset?.qty || 1}):`}</span> 
                                         <span className="font-black text-gray-900 text-xs">₱{parseFloat(viewingAsset?.total_value || (viewingAsset?.unit_value * viewingAsset?.qty) || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
                                     </div>
                                     <div className="flex justify-between border-b border-emerald-100 pb-2">
@@ -1887,6 +1823,13 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                         <span className="text-emerald-800 font-black text-xs uppercase">Current Book Value:</span> 
                                         <span className="font-black text-emerald-700 text-sm">₱{getDepreciationData(viewingAsset).current.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
                                     </div>
+                                    {viewingSetPrices?.separate > 0 && (
+                                        <div className="flex justify-between border-b border-emerald-100 pb-2">
+                                            <span className="text-gray-500 font-bold text-xs">Bought separately / total spent:</span>
+                                            <span className="font-black text-gray-900 text-xs">₱{viewingSetPrices.separate.toLocaleString('en-US', {minimumFractionDigits: 2})} / ₱{viewingSetPrices.total.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
+                                        </div>
+                                    )}
+                                    </>)}
                                 </div>
                             </div>
                         </div>
@@ -1941,26 +1884,30 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 </div>
             </Modal>
 
+            <MakeSetModal
+                show={isMakeSetOpen}
+                assets={safeAssets.filter(asset => selectedAssets.includes(asset.id))}
+                allAssets={safeAssets}
+                needsApproval={access.assignNeedsApproval}
+                onClose={() => setIsMakeSetOpen(false)}
+                onSaved={() => { setIsMakeSetOpen(false); setSelectedAssets([]); setShowOnlySelected(false); }}
+            />
+
             <Modal show={isBulkTransferModalOpen} onClose={closeBulkTransferModal} maxWidth="md">
                 <form onSubmit={handleBulkTransferSubmit} className="p-6">
                     <h2 className="text-xl font-black text-gray-900 mb-6 uppercase tracking-wider">Bulk Transfer Assets</h2>
                     <div className="space-y-4">
                         <div className="flex gap-5 text-sm font-bold">
-                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'individual'} onChange={() => bulkTransferForm.setData({ accountability_type: 'individual', user_ids: [], team_leader_id: '' })} /> Individual</label>
-                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'shared'} onChange={() => bulkTransferForm.setData('accountability_type', 'shared')} /> Shared</label>
+                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'individual'} onChange={() => bulkTransferForm.setData(current => ({ ...current, accountability_type: 'individual', team_leader_id: '' }))} /> Individual</label>
+                            <label className="flex items-center gap-2"><input type="radio" checked={bulkTransferForm.data.accountability_type === 'shared'} onChange={() => bulkTransferForm.setData(current => ({ ...current, accountability_type: 'shared', user_id: '' }))} /> Shared</label>
                         </div>
-                        {bulkTransferForm.data.accountability_type === 'shared' && <div className="border rounded-md p-3 max-h-48 overflow-y-auto">
-                            <p className="text-xs text-gray-500 mb-2">Select all employees who will share these assets.</p>
-                            {safeUsers.map(user => <label key={user.id} className="flex items-center gap-2 py-1 text-sm"><input type="checkbox" checked={(bulkTransferForm.data.user_ids || []).map(Number).includes(Number(user.id))} onChange={() => { const ids = (bulkTransferForm.data.user_ids || []).map(Number); bulkTransferForm.setData('user_ids', ids.includes(Number(user.id)) ? ids.filter(id => id !== Number(user.id)) : [...ids, Number(user.id)]); }} />{user.name}</label>)}
-                            <select className="w-full mt-2 border-gray-300 rounded-md text-sm" value={bulkTransferForm.data.team_leader_id || ''} onChange={e => bulkTransferForm.setData('team_leader_id', e.target.value)}><option value="">Select team leader</option>{safeUsers.filter(user => (bulkTransferForm.data.user_ids || []).map(Number).includes(Number(user.id))).map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
-                        </div>}
-                        <div className="relative">
+                        {bulkTransferForm.data.accountability_type === 'individual' && <div className="relative">
                             <InputLabel value="New Assigned Personnel" className="font-black text-xs" />
                             <div className="relative mt-1">
                                 <input
                                     type="text"
                                     className="w-full border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm font-bold py-2 pl-3 pr-10 cursor-pointer bg-white"
-                                    placeholder="Search personnel..."
+                                    placeholder="Keep the current person"
                                     value={isUserDropdownOpen ? userSearchTerm : (getSelectedUserName(bulkTransferForm.data.user_id) || '')}
                                     onClick={() => { setIsUserDropdownOpen(true); setUserSearchTerm(''); }}
                                     onChange={(e) => { setUserSearchTerm(e.target.value); setIsUserDropdownOpen(true); }}
@@ -1975,7 +1922,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     <ul className="py-1 text-sm font-bold text-gray-700">
                                         <li className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${!bulkTransferForm.data.user_id ? 'bg-indigo-50 font-black text-indigo-700' : ''}`}
                                             onMouseDown={(e) => { e.preventDefault(); bulkTransferForm.setData('user_id', ''); setIsUserDropdownOpen(false); }}>
-                                            - None -
+                                            Keep the current person
                                         </li>
                                         {safeUsers.filter(u => u && u.id && getSafeStr(u.name).includes(getSafeStr(userSearchTerm))).map((u) => (
                                             <li key={u.id} className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${String(bulkTransferForm.data.user_id) === String(u.id) ? 'bg-indigo-50 font-black text-indigo-700' : ''}`}
@@ -1986,7 +1933,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                     </ul>
                                 </div>
                             )}
-                        </div>
+                        </div>}
 
                         <div>
                             <InputLabel value="New Branch" className="font-black text-xs" />
@@ -2003,58 +1950,39 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                                 {allDepartments.map((dept, idx) => <option key={idx} value={dept}>{dept}</option>)}
                             </select>
                         </div>
+                        {bulkTransferForm.data.accountability_type === 'shared' && (bulkTransferForm.data.branch && bulkTransferForm.data.department ? (
+                            <SharedTeamField
+                                branch={bulkTransferForm.data.branch}
+                                department={bulkTransferForm.data.department}
+                                leaderId={bulkTransferForm.data.team_leader_id}
+                                onLeaderChange={id => bulkTransferForm.setData('team_leader_id', id)}
+                                excludedIds={bulkTransferForm.data.excluded_user_ids}
+                                onExcludedChange={ids => bulkTransferForm.setData('excluded_user_ids', ids)}
+                            />
+                        ) : (
+                            <p className="text-xs text-gray-500">Each asset is shared with the whole department in its branch. Whatever is left empty above stays as it is on each asset.</p>
+                        ))}
+                        {Object.keys(bulkTransferForm.errors).length > 0 && <p role="alert" className="text-sm text-red-600">{Object.values(bulkTransferForm.errors)[0]}</p>}
                     </div>
                     <div className="mt-8 flex justify-end gap-3 border-t pt-4">
                         <SecondaryButton type="button" onClick={closeBulkTransferModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" disabled={bulkTransferForm.processing} className="font-black uppercase tracking-wider text-xs">Apply Action</PrimaryButton>
+                        <PrimaryButton type="submit" disabled={bulkTransferForm.processing || (bulkTransferForm.data.accountability_type === 'individual' && !bulkTransferForm.data.user_id && !bulkTransferForm.data.branch && !bulkTransferForm.data.department)} className="font-black uppercase tracking-wider text-xs">Apply Action</PrimaryButton>
                     </div>
                 </form>
             </Modal>
 
 
-            <Modal show={isImportModalOpen} onClose={closeImportModal} maxWidth="md">
-                <form onSubmit={handleImportSubmit} className="p-6">
-                    <h2 className="text-xl font-black text-gray-900 mb-2 uppercase tracking-wider">Upload Asset File</h2>
-                    <p className="text-sm font-bold text-gray-500 mb-4">Upload the original Excel workbook or a CSV copy. The original file is retained for audit and reversal.</p>
-                    
-                    {importError && (
-                        <div className="mb-4 bg-red-50 text-red-700 p-3 rounded-md text-sm border border-red-200">
-                            <strong>Upload Failed:</strong> {importError}
-                        </div>
-                    )}
-
-                    <div className="space-y-4">
-                        <div>
-                            <InputLabel value="Select Excel or CSV File" className="font-black text-xs" />
-                            <input 
-                                type="file" 
-                                className="w-full mt-2 block text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-bold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer border border-gray-300 rounded-md" 
-                                accept=".csv,.xlsx,.xls"
-                                onChange={e => setImportFile(e.target.files[0])} 
-                                required 
-                            />
-                        </div>
-                        <div>
-                            <InputLabel value="Fallback Branch (optional)" className="font-black text-xs" />
-                            <select value={importFallbackBranch} onChange={e => setImportFallbackBranch(e.target.value)} className="mt-2 block w-full rounded-md border-gray-300 text-sm font-bold">
-                                <option value="">Use workbook Branch value</option>
-                                {branchOptions.filter(branch => branch !== 'Unassigned').map(branch => {
-                                    const location = safeBranches.find(item => branchName(item) === branch);
-                                    return <option key={branch} value={branch}>{branchLabel(location) || branch}</option>;
-                                })}
-                            </select>
-                            <p className="mt-1 text-xs text-gray-500">Branch prefix wins first: GH, MKT, ALB, MPF, or MBO. If no prefix exists, the workbook value is used, then this fallback.</p>
-                        </div>
-                    </div>
-                    
-                    <div className="mt-8 flex justify-end gap-3 border-t pt-4">
-                        <SecondaryButton type="button" onClick={closeImportModal} className="font-black uppercase tracking-wider text-xs">Cancel</SecondaryButton>
-                        <PrimaryButton type="submit" disabled={isUploading} className="bg-emerald-600 hover:bg-emerald-700 font-black uppercase tracking-wider text-xs">
-                            {isUploading ? 'Uploading...' : 'Upload File'}
-                        </PrimaryButton>
-                    </div>
-                </form>
-            </Modal>
+            <ImportFilesModal
+                show={isImportModalOpen}
+                branches={branchOptions.filter(branch => branch !== 'Unassigned').map(branch => ({ value: branch, label: branchLabel(safeBranches.find(item => branchName(item) === branch)) || branch }))}
+                savedTags={() => safeAssets.map(asset => asset.asset_tag)}
+                needsApproval={access.importNeedsApproval}
+                onClose={closeImportModal}
+                onDone={(messages, failed) => {
+                    if (!failed) closeImportModal();
+                    if (messages.length) setAlertDialog({ isOpen: true, title: 'Import', message: messages.join(' '), type: 'success' });
+                }}
+            />
 
             <Modal show={isSavedImportsOpen} onClose={() => setIsSavedImportsOpen(false)} maxWidth="4xl">
                 <div className="p-6">
@@ -2065,12 +1993,12 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                         </div>
                         <SecondaryButton type="button" onClick={() => loadSavedImports(savedImportsPage)} disabled={savedImportsLoading}>Refresh</SecondaryButton>
                     </div>
-                    {savedImportsLoading ? (
-                        <div className="py-12 text-center text-sm font-bold text-gray-500">Loading import history...</div>
+                    {savedImportsLoading && savedImports.length === 0 ? (
+                        <div role="status" className="placeholder-late py-12 text-center text-sm text-gray-500">Loading import history…</div>
                     ) : savedImports.length === 0 ? (
                         <div className="py-12 text-center text-sm text-gray-500">No saved imports yet.</div>
                     ) : (
-                        <div className="mt-5 overflow-x-auto">
+                        <div aria-busy={savedImportsLoading} className={`mt-5 overflow-x-auto transition-opacity duration-150 ${savedImportsLoading ? 'opacity-60' : ''}`}>
                             <table className="min-w-full text-left text-sm">
                                 <thead className="bg-gray-50 text-[10px] uppercase tracking-wider text-gray-500">
                                     <tr><th className="px-3 py-3">Workbook</th><th className="px-3 py-3">Uploaded By</th><th className="px-3 py-3">Results</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Actions</th></tr>
@@ -2142,7 +2070,7 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
 
             {/* CUSTOM SYSTEM ALERT MODAL */}
             <Modal show={alertDialog.isOpen} onClose={closeAlert} maxWidth="sm">
-                <div className="p-6 text-center">
+                <div className="p-6 text-center" onMouseEnter={() => setAlertPaused(true)} onMouseLeave={() => setAlertPaused(false)}>
                     <div className={`mx-auto flex items-center justify-center h-12 w-12 rounded-full mb-4 ${alertDialog.type === 'success' ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600'}`}>
                         {alertDialog.type === 'success' ? (
                             <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" /></svg>
@@ -2175,7 +2103,6 @@ export default function Assets({ auth, assets, suppliers, branches, users, depar
                 onClose={closeAccountabilityModal}
                 asset={selectedAssetForAccountability}
                 users={safeUsers}
-                leaderUserIds={leaderUserIds}
                 branches={safeBranches.map(branch => ({ value: branchName(branch), label: branchLabel(branch) })).filter(item => item.value)}
                 departments={allDepartments}
                 areasByBranch={areasByBranch}

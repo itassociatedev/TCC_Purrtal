@@ -6,6 +6,7 @@ import TextInput from '@/Components/TextInput';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import AssetSetPicker from '@/Components/Assets/AssetSetPicker';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 
 // The "Register New Asset" form from Asset Overview (Ivan's layout), shown inline on
@@ -32,11 +33,11 @@ const blankAsset = branch => ({
     name: '', asset_tag: '', category: '', classification: '', department: '',
     branch, user_id: '', assigned_personnel: '', area: '', purchase_date: '', supplier_id: '', supplier_name: '',
     warranty_expiration: '', condition: 'Good', unit_value: 0, qty: 1, asset_status: 'New',
-    accountability_type: 'individual', user_ids: [], team_leader_id: '',
+    accountability_type: 'individual', user_ids: [], team_leader_id: '', set_main_id: '',
     model_no: '', serial_no: '', color: '', remarks: '', image: null, units: [],
 });
 
-export default function AssetRegisterForm({ assets = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [] }) {
+export default function AssetRegisterForm({ assets = [], departments = [], branches = [], assetOptions = {}, users = [] }) {
     const safeUsers = getArray(users);
     let safeBranches = getArray(branches);
     if (safeBranches.length === 0) safeBranches = ['Makati', 'Greenhills', 'Alabang'];
@@ -220,14 +221,15 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
 
                     <div className="space-y-4">
                         <h3 className="text-xs font-black text-amber-500 uppercase tracking-widest border-b border-amber-100 pb-2">Location & Records</h3>
+                        <AssetSetPicker assets={getArray(assets)} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />
                         <div>
                             <InputLabel value="Branch *" />
-                            <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
+                            <select required disabled={!!data.set_main_id} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
                                 <option value="">Select Branch</option>
                                 {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
                             </select>
                         </div>
-                        <div>
+                        {!data.set_main_id && <><div>
                             <InputLabel value="Department" />
                             <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.department || ''} onChange={e => setData('department', e.target.value)}>
                                 <option value="">Select Department</option>
@@ -236,12 +238,10 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                         </div>
                         <AssetsAddAccountabilityFields
                             users={safeUsers}
-                            leaderUserIds={leaderUserIds}
                             branch={data.branch}
                             department={data.department}
                             accountabilityType={data.accountability_type}
                             userId={data.user_id}
-                            userIds={data.user_ids}
                             teamLeaderId={data.team_leader_id}
                             errors={errors}
                             onChange={changes => setData(current => ({ ...current, ...changes }))}
@@ -252,7 +252,7 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                                 <option value="">Select Area</option>
                                 {areaOptionsFor(data.branch, data.area).map(area => <option key={area} value={area}>{area}</option>)}
                             </select>
-                        </div>
+                        </div></>}
                         <div><InputLabel value="Supplier Name" /><TextInput className="w-full mt-1 text-sm font-bold" value={data.supplier_name || ''} onChange={e => setData('supplier_name', e.target.value)} placeholder="e.g. PC Express" /></div>
                         <div className="grid grid-cols-2 gap-4">
                             <div className="col-span-1"><InputLabel value="Purchased Date" /><TextInput type="date" className="w-full mt-1 text-xs font-bold" value={data.purchase_date || ''} onChange={e => setData('purchase_date', e.target.value)} /></div>

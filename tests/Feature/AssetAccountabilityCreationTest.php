@@ -161,11 +161,15 @@ class AssetAccountabilityCreationTest extends TestCase
             ->assertInertia(fn ($page) => $page
                 ->component('Admin/AssetApprovals')
                 ->has('requests.data', 0)
-                ->has('myRequests.data', 1)
-                ->has('history.data', 1)
-                ->where('myRequests.data.0.id', $change->id)
-                ->where('myRequests.data.0.status', 'rejected')
-                ->where('history.data.0.status', 'rejected'));
+                ->where('myRequests', null)
+                ->where('history', null));
+        $this->get(route('admin.assets.approvals.index', ['view' => 'mine']))->assertInertia(fn ($page) => $page
+            ->has('myRequests.data', 1)
+            ->where('myRequests.data.0.id', $change->id)
+            ->where('myRequests.data.0.status', 'rejected'));
+        $this->get(route('admin.assets.approvals.index', ['view' => 'history']))->assertInertia(fn ($page) => $page
+            ->has('history.data', 1)
+            ->where('history.data.0.status', 'rejected'));
     }
 
     public function test_delegated_associate_can_approve_their_own_asset_change(): void
@@ -203,11 +207,11 @@ class AssetAccountabilityCreationTest extends TestCase
             'approved_for_id' => $supervisor->id,
         ]);
 
-        $this->actingAs($supervisor)->get(route('admin.assets.approvals.index'))
+        $this->actingAs($supervisor)->get(route('admin.assets.approvals.index', ['view' => 'history']))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->component('Admin/AssetApprovals')
-                ->has('requests.data', 0)
+                ->where('pendingTotal', 0)
                 ->has('history.data', 1)
                 ->where('history.data.0.status', 'approved'));
     }
@@ -414,6 +418,17 @@ class AssetAccountabilityCreationTest extends TestCase
         ])->assertSessionHasNoErrors();
         $submission = AssetPhotoSubmission::where('asset_id', $asset->id)->firstOrFail();
 
+        // Without internet the photo stays pending and is not lost.
+        $offline = \Mockery::mock(OneDriveAssetPhotoService::class);
+        $offline->shouldReceive('upload')->once()->andThrow(new \Illuminate\Http\Client\ConnectionException('Could not resolve host'));
+        $this->app->instance(OneDriveAssetPhotoService::class, $offline);
+        $this->actingAs($associate)
+            ->post(route('asset-photo-review.decide', $submission), ['decision' => 'approved'])
+            ->assertSessionHasErrors(['photo' => 'OneDrive cannot be reached. The photo is safe here and stays pending. Approve it again when the internet is back.']);
+        $this->assertSame('pending', $submission->fresh()->status);
+        Storage::disk('local')->assertExists($submission->temporary_path);
+        $this->app->instance(OneDriveAssetPhotoService::class, $upload);
+
         $this->actingAs($associate)
             ->post(route('asset-photo-review.decide', $submission), ['decision' => 'approved'])
             ->assertSessionHasNoErrors();
@@ -424,6 +439,8 @@ class AssetAccountabilityCreationTest extends TestCase
             'reviewed_by' => $associate->id,
             'reviewed_on_behalf_of_id' => $supervisor->id,
         ]);
+        // Nobody needs a message about a photo they approved themselves.
+        $this->assertSame(0, $associate->notifications()->count());
     }
 
 
@@ -453,15 +470,16 @@ class AssetAccountabilityCreationTest extends TestCase
         ]);
     }
 
-    public function test_shared_asset_creation_syncs_all_selected_employees_and_the_team_leader(): void
+    public function test_shared_asset_creation_syncs_the_whole_team_and_the_team_leader(): void
     {
         $admin = $this->adminUser();
-        $employee = User::factory()->create(['name' => 'Shared Employee']);
-        $leader = User::factory()->create(['name' => 'Shared Team Leader']);
+        $employee = User::factory()->create(['name' => 'Shared Employee', ...\Tests\Support\AssetTestPositions::team('Cashier', 'Makati', 'Cashier Assistant')]);
+        $leader = User::factory()->create(['name' => 'Shared Team Leader', ...\Tests\Support\AssetTestPositions::team('Cashier', 'Makati', 'Cashier Team Leader')]);
 
         $this->actingAs($admin)->post(route('admin.assets.store'), [
             'name' => 'Shared Asset',
             'branch' => 'Makati',
+            'department' => 'Cashier',
             'condition' => 'Good',
             'asset_status' => 'New',
             'accountability_type' => 'shared',
@@ -493,8 +511,8 @@ class AssetAccountabilityCreationTest extends TestCase
         config(['services.onedrive.enabled' => true]);
 
         $admin = $this->adminUser();
-        $employee = User::factory()->create(['name' => 'Pending Shared Employee']);
-        $leader = User::factory()->create(['name' => 'Pending Shared Leader']);
+        $employee = User::factory()->create(['name' => 'Pending Shared Employee', ...\Tests\Support\AssetTestPositions::team('Cashier', 'Makati', 'Cashier Assistant')]);
+        $leader = User::factory()->create(['name' => 'Pending Shared Leader', ...\Tests\Support\AssetTestPositions::team('Cashier', 'Makati', 'Cashier Team Leader')]);
         $it = Department::create(['name' => 'IT']);
         $reviewerRole = $this->positionNamed('IT Team Leader');
         $reviewer = User::factory()->create(['department_id' => $it->id, 'position_id' => $reviewerRole->id]);
@@ -502,6 +520,7 @@ class AssetAccountabilityCreationTest extends TestCase
         $this->actingAs($admin)->post(route('admin.assets.store'), [
             'name' => 'Photo Review Shared Asset',
             'branch' => 'Makati',
+            'department' => 'Cashier',
             'condition' => 'Good',
             'asset_status' => 'New',
             'accountability_type' => 'shared',

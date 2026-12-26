@@ -29,6 +29,21 @@ Get these from Nico or Miel through a private channel (direct message / in perso
 
 `ONEDRIVE_FOLDER_PATH` and the `ONEDRIVE_BRANCH_FOLDER_*` values in `.env.example` are already correct.
 
+When an asset is archived with a proof photo, the app keeps its local copy for the Archived Assets and Asset History
+screens and also uploads a permanent copy to the configured OneDrive branch folder. The filename starts with the asset
+tag and `-archive-proof-`; unique suffixes prevent overwriting earlier archive proofs. Archiving will stop with an
+error if OneDrive is disabled or its settings are wrong.
+
+If OneDrive cannot be reached (no internet, or Microsoft is busy or down), the asset is still archived. The photo is held
+on this server, listed in `held_archive_proofs`, and `assets:upload-held-proofs` uploads it when the connection returns.
+An archive that goes through an approval always holds its photo first, so the approval never waits for OneDrive.
+Laravel's scheduler runs that command every five minutes, so the server must run `php artisan schedule:run` every minute.
+On a development PC, run `php artisan assets:upload-held-proofs` yourself. Photo approvals are different: the photo stays
+pending and must be approved again.
+ Existing archived proof photos are not backfilled by this
+change and remain available from their existing local paths. There is no automatic 30-day deletion; these OneDrive
+copies are retained permanently.
+
 ## 3. Set the values that are different on every PC
 
 Do **not** copy these from someone else's `.env`. They are specific to each machine:

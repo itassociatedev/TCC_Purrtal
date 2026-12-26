@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use App\Models\User;
 use App\Models\Department;
 use App\Models\Position;
@@ -24,6 +25,7 @@ use App\Notifications\AdminPasswordReset;
 use Inertia\Inertia;
 use App\Models\SystemLog;
 use App\Services\AssetAccountabilityService;
+use App\Support\AccountabilityContext;
 use App\Support\HeldAssets;
 
 class EmployeeController extends Controller
@@ -74,6 +76,7 @@ class EmployeeController extends Controller
             'branch_ids' => 'required|array',
             'branch_ids.*' => 'exists:branches,id',
         ]);
+        $this->refusePrivilegeEscalation($request);
         
         try {
             // Check if the PERSON CREATING the user is an Admin
@@ -96,6 +99,7 @@ class EmployeeController extends Controller
             ]);
 
             $user->branches()->attach($request->branch_ids);
+            $this->refreshSharedAssets([$user->department_id]);
 
             return redirect()->back()->with('success', 'Employee added successfully.');
         } catch (\Exception $e) {
@@ -302,6 +306,7 @@ class EmployeeController extends Controller
             'branch_ids' => 'required|array|min:1',
             'branch_ids.*' => 'exists:branches,id',
         ]);
+        $this->refusePrivilegeEscalation($request, $user);
 
         try {
             $actorRole = Auth::user()->role ? strtolower(Auth::user()->role->name) : '';
@@ -322,14 +327,53 @@ class EmployeeController extends Controller
                 $updateData['device_limit'] = $request->device_limit;
             }
 
-            $user->update($updateData);
-
-            $user->branches()->sync($request->branch_ids);
+            $oldDepartmentId = $user->department_id;
+            DB::transaction(function () use ($request, $user, $updateData, $oldDepartmentId) {
+                $user->update($updateData);
+                $user->branches()->sync($request->branch_ids);
+                $this->refreshSharedAssets([$oldDepartmentId, $user->department_id]);
+            });
 
             return redirect()->back()->with('success', 'Employee updated successfully.');
         } catch (\Exception $e) {
             return redirect()->back()->with('error', 'An error occurred while updating the employee: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Roles decide ACL access and positions decide asset access, so nobody changes their own. Admin and any
+     * other role that opens Access Control can only be given, or edited, by someone who can edit Access Control
+     * (editing includes the email: changing it and sending a reset link would take the account over).
+     */
+    private function refusePrivilegeEscalation(Request $request, ?User $target = null): void
+    {
+        $actor = Auth::user();
+
+        if ($target?->is($actor)) {
+            foreach (['role_id' => 'role', 'position_id' => 'position'] as $field => $label) {
+                if ((int) $request->input($field) !== (int) $actor->$field) {
+                    throw ValidationException::withMessages([$field => "You cannot change your own {$label}. Ask another administrator."]);
+                }
+            }
+        }
+
+        if ($actor->canEditModule('access_control')) {
+            return;
+        }
+
+        $withNewRole = (new User)->setRelation('role', Role::find($request->input('role_id')));
+        if ($withNewRole->canAccessModule('access_control') || $target?->canAccessModule('access_control')) {
+            throw ValidationException::withMessages(['role_id' => 'Only someone who can edit Access Control can give this role or edit an account that has it.']);
+        }
+    }
+
+    /** A shared asset belongs to the whole department in its branch, so it follows staff who join, move or come back. */
+    private function refreshSharedAssets(array $departmentIds): void
+    {
+        app(AssetAccountabilityService::class)->refreshTeams(
+            Department::whereIn('id', $departmentIds)->pluck('name')->all(),
+            AccountabilityContext::fromRequest(request(), 'staff_change')
+        );
     }
 
     public function resetDevice(User $user)
@@ -402,7 +446,10 @@ class EmployeeController extends Controller
         $request->validate(['import_file' => 'required|mimes:xlsx|max:10240']);
         
         try {
-            Excel::import(new UsersImport(\App\Support\WorkbookLayout::headingRow($request->file('import_file')->getRealPath())), $request->file('import_file'));
+            DB::transaction(function () use ($request) {
+                Excel::import(new UsersImport(\App\Support\WorkbookLayout::headingRow($request->file('import_file')->getRealPath())), $request->file('import_file'));
+                app(AssetAccountabilityService::class)->refreshTeams(null, AccountabilityContext::fromRequest($request, 'staff_change'));
+            });
             
             return back()->with('success', 'Employees imported successfully.');
             
@@ -454,8 +501,13 @@ class EmployeeController extends Controller
                 $message = "Account disabled for {$user->name}.";
             }
             
-            $user->save();
-            
+            DB::transaction(function () use ($user) {
+                $user->save();
+                if ($user->status === 'Active') {
+                    $this->refreshSharedAssets([$user->department_id]);
+                }
+            });
+
             return back()->with('success', $message);
         } catch (\Exception $e) {
             return back()->with('error', 'Failed to change user status: ' . $e->getMessage());
@@ -569,10 +621,13 @@ class EmployeeController extends Controller
                 return $stop;
             }
 
-            foreach ($users as $user) {
-                $user->status = $user->status === 'Disabled' ? 'Active' : 'Disabled';
-                $user->save();
-            }
+            DB::transaction(function () use ($users) {
+                foreach ($users as $user) {
+                    $user->status = $user->status === 'Disabled' ? 'Active' : 'Disabled';
+                    $user->save();
+                }
+                $this->refreshSharedAssets($users->where('status', 'Active')->pluck('department_id')->all());
+            });
 
             return back()->with('success', 'Status toggled for ' . $users->count() . ' selected employees.');
         } catch (\Exception $e) {

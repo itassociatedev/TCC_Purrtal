@@ -1,6 +1,6 @@
 const key='tcc-display-preferences';
 export function normalizeDisplayPreferences(value={}){
- return {theme:['light','dark','system'].includes(value?.theme)?value.theme:'system',compatibility:value?.compatibility===true,appearance:value?.appearance==='original'?'original':'updated'};
+ return {theme:['light','dark','gray','system'].includes(value?.theme)?value.theme:'system',compatibility:value?.compatibility===true,appearance:value?.appearance==='original'?'original':'updated'};
 }
 const defaults=normalizeDisplayPreferences();
 let current=defaults;
@@ -9,10 +9,11 @@ const browser=typeof window!=='undefined';
 if(browser){try{const saved=localStorage.getItem(key);current=normalizeDisplayPreferences(saved?JSON.parse(saved):{appearance:localStorage.getItem('tcc-appearance')});}catch{}}
 function apply(){
  if(!browser)return;
- const dark=current.theme==='dark'||current.theme==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches;
+ const dark=['dark','gray'].includes(current.theme)||current.theme==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches;
  const root=document.documentElement;
  root.classList.toggle('dark',dark);
  root.dataset.clinicTheme=dark?'dark':'light';
+ root.dataset.clinicShade=current.theme==='gray'?'gray':'';
  root.dataset.clinicAppearance=current.appearance;
  root.dataset.clinicMotion=current.compatibility||window.matchMedia('(prefers-reduced-motion: reduce)').matches?'off':'on';
  root.dataset.clinicCompatibility=current.compatibility?'on':'off';

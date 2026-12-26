@@ -8,21 +8,24 @@ use Illuminate\Database\Eloquent\Builder;
 
 class TaskModuleAccess
 {
-    private array $rosterMatches = [];
+    // Static: the task page builds a new instance per call, once for every employee.
+    private static array $rosterMatches = [];
+    private static ?array $rosterRows = null;
 
     private function rosterReference(User $user): ?array
     {
-        if (array_key_exists($user->id, $this->rosterMatches)) return $this->rosterMatches[$user->id];
         $normalize = fn ($value) => trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower(\Illuminate\Support\Str::ascii($value))));
         $name = $normalize($user->name);
-        $rows = json_decode(file_get_contents(resource_path('js/Pages/Tasks/companyRosterReference.json')), true);
+        // Keyed by name, the only input to the match.
+        if (array_key_exists($name, self::$rosterMatches)) return self::$rosterMatches[$name];
+        $rows = self::$rosterRows ??= json_decode(file_get_contents(resource_path('js/Pages/Tasks/companyRosterReference.json')), true);
         $matches = array_values(array_filter($rows, function ($row) use ($normalize, $name) {
             $reference = $normalize($row['name']);
             if ($reference === $name) return true;
             $tokens = array_filter(explode(' ', $reference), fn ($token) => strlen($token) > 2 && !in_array($token, ['chrp','rpm']));
             return count($tokens) >= 2 && !array_diff($tokens, explode(' ', $name));
         }));
-        return $this->rosterMatches[$user->id] = count($matches) === 1 ? $matches[0] : null;
+        return self::$rosterMatches[$name] = count($matches) === 1 ? $matches[0] : null;
     }
 
     public function position(User $user): string
@@ -74,7 +77,10 @@ class TaskModuleAccess
         if ($role==='Admin') return $query;
         if ($role==='EVP') {
             $directReports=User::with(['position','role'])->get()->filter(fn($person)=>$this->active($person)&&in_array($this->role($person),['Operations Manager','Chief Vet','Corporate Services','Team Leader']))->pluck('id')->push($user->id);
-            return $query->where(fn($q)=>$q->whereIn('assignee_id',$directReports)->orWhere('payload->handover->recipientId',$user->id));
+            return $query->where(fn($q)=>$q->whereIn('assignee_id',$directReports)->orWhere('payload->handover->recipientId',$user->id)
+                // A designated reviewer must be able to open the work awaiting their decision,
+                // even when its assignee is outside the EVP's ordinary direct-report list.
+                ->orWhere('reviewer_id', $user->id));
         }
         if ($role === 'Corporate Services') {
             $teamIds = User::with(['position','department','branch','branches','role'])->get()

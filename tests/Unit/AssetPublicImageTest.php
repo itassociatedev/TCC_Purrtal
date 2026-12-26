@@ -15,9 +15,7 @@ it('serves a linked local image as image bytes without asset-page details', func
     Storage::disk('public')->put('asset-photos/photo.png', $image);
 
     $submissions = Mockery::mock(HasMany::class);
-    $submissions->shouldReceive('where')->with('status', 'approved')->once()->andReturnSelf();
-    $submissions->shouldReceive('whereNotNull')->with('onedrive_item_id')->once()->andReturnSelf();
-    $submissions->shouldReceive('latest')->with('reviewed_at')->once()->andReturnSelf();
+    $submissions->shouldReceive('current')->once()->andReturnSelf();
     $submissions->shouldReceive('first')->once()->andReturnNull();
 
     $asset = Mockery::mock(Asset::class)->makePartial();

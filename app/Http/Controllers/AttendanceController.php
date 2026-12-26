@@ -42,8 +42,7 @@ class AttendanceController extends Controller
         $branches = $branchesQuery->get();
 
         // Base Employee Query
-        // 🟢 FIXED: Added 'dutyMealParticipants.dutyMeal' to prevent massive N+1 query lag on initial load!
-        $query = User::with(['department', 'schedules', 'scheduleOverrides', 'branches', 'dutyMealParticipants.dutyMeal'])
+        $query = User::with(['department', 'schedules', 'scheduleOverrides', 'branches'])
             ->whereIn('status', ['Active', 'Password Reset']);
 
         // 🟢 GLOBAL BYPASS: Admin sees everyone across all branches
@@ -85,7 +84,16 @@ class AttendanceController extends Controller
     // 🟢 API MAPPER HELPER: Consolidated to ensure all views share the exact same logic
     private function mapEmployeeSchedules(Builder $query)
     {
-        return $query->get()->map(function ($user) {
+        $users = $query->get();
+        // Plain rows: thousands of duty meal models made this page several times slower.
+        $meals = \Illuminate\Support\Facades\DB::table('duty_meal_participants as p')
+            ->join('duty_meals as m', 'm.id', '=', 'p.duty_meal_id')
+            ->whereIn('p.user_id', $users->pluck('id'))
+            ->orderBy('p.id')
+            ->get(['p.user_id', 'm.duty_date', 'p.choice'])
+            ->groupBy('user_id');
+
+        return $users->map(function ($user) use ($meals) {
             return [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -119,9 +127,8 @@ class AttendanceController extends Controller
                         'was_modified' => $override->created_at && $override->updated_at && Carbon::parse($override->created_at)->ne(Carbon::parse($override->updated_at)),
                     ];
                 })->toArray(),
-                'duty_meals' => $user->dutyMealParticipants ? $user->dutyMealParticipants->mapWithKeys(function ($p) {
-                    return [Carbon::parse($p->dutyMeal->duty_date)->format('Y-m-d') => $p->choice];
-                })->toArray() : [],
+                'duty_meals' => $meals->get($user->id, collect())
+                    ->mapWithKeys(fn ($meal) => [substr($meal->duty_date, 0, 10) => $meal->choice])->toArray(),
             ];
         });
     }

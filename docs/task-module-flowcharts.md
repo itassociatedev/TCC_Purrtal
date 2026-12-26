@@ -1,6 +1,10 @@
 # Task Module — Current workflow
 
-Based on the local implementation reviewed on November 18, 2026. This describes the current rules, not a claim that every role has been tested. IT Ticketing is a separate project and appears here only as a navigation destination.
+Workflow reference updated November 21, 2026. See [Leaderboard scoring](task-module-scoring.md) for the versioned rubric, evidence, allocations and tests. This describes the current rules, not a claim that every role has been tested. IT Ticketing is a separate project and appears here only as a navigation destination.
+
+## 16 December 2026 verification and reviewer visibility
+
+An EVP can also read tasks explicitly assigned to them as reviewer, even when the assignee is outside their ordinary direct reports. Server-owned `_serverReviewerId` keeps the frontend filter consistent; client changes to the marker are discarded. Unrelated employee work remains excluded and existing decision permissions remain enforced. Collaborative creation permission does not imply eligibility as final approver: Chief Vets may create but are not final-owner choices. See the [module audit](../Documentation/MODULE_AUDIT_2026-12-16.md) for fixes and passing checks.
 
 ## 1. Module overview
 
@@ -206,7 +210,7 @@ flowchart TD
     Q --> R[Workbook table begins at B2 with gridlines hidden]
     S[Task events] --> T[Notifications, Activity and task History]
     S --> U[Admin System Logs]
-    V[Completed eligible tasks] --> W[Leaderboard counts and completed-task drill-down]
+    V[Completed eligible tasks] --> W[Leaderboard points, separate completion counts and score breakdown]
     X[Overdue unfinished tasks] --> Y[Overdue counts and task drill-down]
     Z[Calendar] --> AA[Group work by deadline and show overdue work]
     AB[Admin Workspace Setup] --> AC[Maintain task options, people overrides, task IDs and sounds]
@@ -229,3 +233,30 @@ Recurring tasks create separate records; they do not erase the previous period's
 ## Interface wording (20 November 2026)
 
 Decorative dashboard greetings, taglines, task-form introductions and cat-themed list/leaderboard phrases were removed or replaced with plain headings and empty-state messages. Functional workflow instructions, counts, filters and permission rules remain unchanged.
+
+
+24 November 2026: The scoring rubric now uses raw Time (0-2) + Priority (0/2/4/7) + Returns (0/0.5/1) points, maximum 10. The user confirmed full final-completer allocation after handovers, superseding the former 50% shared pool. Low can earn up to 3 points. See task-module-scoring.md for rules, policy migration, examples and tests. Role preview remains restored for local testing.
+
+### Default notification audio (26 November 2026)
+Task notification defaults use the supplied Edited SFX files in public/sounds/tasks: created/requested and started → create-task.wav; submitted → task-submitted.wav; approved/completed/accepted → accepted.wav; denied → denied.wav; returned/revision → send_back.wav; overdue → overdue.mp3; follow-up → follow-up.mp3; pings/reminders/acknowledgements and other handover updates → ping.wav. Follow-ups now have a separate sound setting. The centralized event mapping also powers the compatibility filename helper, preventing divergent defaults. Existing mute, volume, uploads and HTTPS overrides are preserved. Browser interaction is still required to unlock playback; silent failures never block notifications. This changes Task Module defaults; it does not add a new Ticketing audio delivery mechanism.
+
+### Best Interns Special Mode
+Admin Workspace Setup → Sounds includes Notification Sounds and Best Interns Special Mode. The special profile is disabled by default and uses the same per-event audio upload/HTTPS-link/enable controls and volume slider. After normal mute and browser-interaction rules pass, a configured special sound replaces the normal sound with independent probability 1/1000 (0.1%) per audible notification batch. This is not a guarantee of one replacement every thousand events. Default or missing special audio falls back to the normal configured sound; special mode cannot unmute a disabled normal event. Play previews directly without waiting for a random hit. Profiles are stored separately under the existing browser-local settings key; saving either preserves the other. Normal server permissions, notification delivery and other modules are unchanged. No special audio is bundled: administrators choose it in the new sub-tab.
+
+The Best Interns Special Mode sub-tab includes the supplied bestInterns.jpg photo, served as public/images/best-interns.jpg. Its responsive panel preserves the complete portrait and appears only in the special-mode tab; sound controls and playback are unchanged.
+
+The Special Mode navigation button sits at the far right and reveals when its own area is hovered or keyboard-focused. It remains visible on devices without hover support so touch users can reach the settings.
+
+### Special Mode sound pool update
+Best Interns Special Mode now uses a single named list of uploaded/HTTPS sounds rather than event-specific settings. Administrators can add, preview, enable/disable and remove entries. One 1/1000 roll is made per audible notification batch; on a hit, one valid enabled entry is chosen uniformly from the pool, independent of notification type. Empty pools retain normal sounds. Earlier per-event special uploads/links are migrated into a deduplicated list on reading, preserving existing audio. Saving the pool keeps normal settings intact. Normal mute and browser unlock rules still apply to Task and Ticketing alerts. The photo panel and hidden far-right navigation are unchanged.
+
+### Special Mode test chance
+The Special Mode page includes **Test Mode — 50/50 Chance**, disabled by default. Save Special Sounds persists this browser-local checkbox: enabled uses a 50% trigger probability, disabled restores 1/1000 (0.1%). Both Task and Ticketing use this shared setting. It changes the override trigger only; random pool selection, normal mute, Special Mode activation, and valid enabled sound requirements remain unchanged. Unsaved edits do not affect playback. Tests verify both threshold boundaries and restoring the original rate.
+
+### Bundled Special Mode assets
+The ten configured special sounds (FAHH, Vine Boom, AHHH, Sad Trombone Fail, Gong, no, Huh, Taco bell, anime wow, happy happy happy) are copied to `public/sounds/special/` and registered in `bundledSpecialSounds.mjs`. Fresh browsers load this default list without uploads. Special Mode and its 50/50 test switch still default to off. Existing saved lists/uploads and activation settings remain unchanged. **Restore Bundled Sounds**, followed by Save Special Sounds, replaces the local list with these project defaults. Each entry can select a bundled sound, upload or HTTPS link. Only allowlisted bundled asset URLs resolve. The project files transfer with Git; later browser uploads and local settings still do not. Audio was supplied from the user's configured local files; source/redistribution permission remains with the project owner.
+
+Special Mode now defaults to enabled for fresh browser profiles with the bundled sound pool and the original 1/1000 chance. Test Mode still defaults off. Explicit existing enabled/disabled preferences remain unchanged.
+
+## Live preparation — 11 December 2026
+Removed Task role-preview controls and stored-preview identity support, preview activity route, simulated leaderboard controls, sample generators/reset UI and developer testing commands/seeders. Navigation and Task actions now use the signed-in account; legacy notification impersonation parameters return 403 in every environment. Best Interns Special Mode remains, but 50/50 testing is removed and ignored even for old browser settings. Its fixed probability is 1/1000. Actual task permissions, approvals, reviews and scores are unchanged. Automated tests and development-only fixtures remain. Database cleanup was explicitly excluded: local demo records/accounts remain pending a separate production data decision.

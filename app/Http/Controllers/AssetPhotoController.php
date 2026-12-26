@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\Asset;
+use App\Models\AssetAssignment;
 use App\Models\AssetApprovalHandoff;
 use App\Models\AssetPhotoSubmission;
 use App\Support\AssetAudit;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Services\AssetAccountabilityService;
+use App\Services\AssetChangeApprovalService;
 use App\Services\ImageOptimizer;
 use App\Support\AccountabilityContext;
 use App\Services\OneDriveAssetPhotoService;
@@ -19,6 +21,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class AssetPhotoController extends Controller
@@ -55,9 +58,12 @@ class AssetPhotoController extends Controller
         $contents = $this->compressedJpeg($photo);
         $path = $this->storePendingPhoto($photo, $contents);
         AssetPhotoSubmission::create(['asset_id' => $data['asset_id'], 'submission_type' => 'photo_update', 'submitted_by' => $request->user()->id, 'temporary_path' => $path]);
+        AssetChangeApprovalService::notifyApprovers($user, 'sent an asset photo for review.', (string) Asset::find($data['asset_id'])?->name, 'photos');
 
         return back()->with('success', 'Photo submitted for IT review.');
     }
+
+    private const ONEDRIVE_UNREACHABLE = 'OneDrive cannot be reached. The photo is safe here and stays pending. Approve it again when the internet is back.';
 
     public function decide(Request $request, AssetPhotoSubmission $submission)
     {
@@ -68,7 +74,8 @@ class AssetPhotoController extends Controller
             'decision' => ['required', 'in:approved,rejected'],
             'reason' => ['required_if:decision,rejected', 'nullable', 'string', 'max:1000'],
         ]);
-        abort_if($submission->status !== 'pending', 422, 'Only pending photos can be reviewed.');
+        // A second click, or someone else was first: a normal message, not an error page.
+        throw_if($submission->status !== 'pending', ValidationException::withMessages(['photo' => "This photo was already {$submission->status}."]));
         $onBehalfOf = AssetAccess::decidingOnBehalfOf($user, $submission);
         $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, $onBehalfOf);
         if ($error) {
@@ -105,6 +112,9 @@ class AssetPhotoController extends Controller
             $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, AssetAccess::decidingOnBehalfOf($user, $submission));
             if ($error) {
                 $failed[] = $label.': '.$error;
+                if ($error === self::ONEDRIVE_UNREACHABLE) {
+                    break; // The rest would each wait for the same timeout.
+                }
             } else {
                 $this->closeHandoffs($submission, $data['decision']);
                 $processed++;
@@ -160,7 +170,7 @@ class AssetPhotoController extends Controller
         }
 
         $uploaded = null;
-        $oldItemId = null;
+        $oldSubmission = null;
         $oldImagePath = null;
         try {
             $extension = pathinfo($submission->temporary_path, PATHINFO_EXTENSION) ?: 'jpg';
@@ -168,17 +178,20 @@ class AssetPhotoController extends Controller
             $imageInfo = @getimagesizefromstring($contents);
             $mimeType = $imageInfo['mime'] ?? 'image/jpeg';
             $oldSubmission = $submission->asset_id
-                ? AssetPhotoSubmission::where('asset_id', $submission->asset_id)->where('status', 'approved')->latest('reviewed_at')->first()
+                ? AssetPhotoSubmission::current()->where('asset_id', $submission->asset_id)->whereNotNull('onedrive_item_id')->first()
                 : null;
-            $oldItemId = $oldSubmission?->onedrive_item_id;
 
-            DB::transaction(function () use ($submission, $contents, $mimeType, $extension, $reviewerId, $reviewedOnBehalfOfId, &$uploaded, &$oldImagePath) {
+            // Upload before the transaction: a slow upload must not keep the asset locked for everyone else.
+            $uploaded = app(OneDriveAssetPhotoService::class)->upload($this->assetForUpload($submission), $contents, $mimeType, $extension, $submission->id);
+
+            DB::transaction(function () use ($submission, $uploaded, $reviewerId, $reviewedOnBehalfOfId, &$oldImagePath) {
                 $locked = AssetPhotoSubmission::whereKey($submission->id)->lockForUpdate()->first();
                 if (! $locked || $locked->status !== 'pending') {
-                    throw new \RuntimeException('This photo submission has already been reviewed.');
+                    throw ValidationException::withMessages(['photo' => 'This photo submission has already been reviewed.']);
                 }
 
                 if ($locked->submission_type === 'new_asset') {
+                    $this->refuseTakenTag($locked);
                     $asset = new Asset;
                     $assetData = $locked->asset_data ?? [];
                     $accountability = $assetData['_accountability'] ?? null;
@@ -193,20 +206,25 @@ class AssetPhotoController extends Controller
                     $teamLeaderId = $accountabilityType === 'shared'
                         ? (isset($accountability['team_leader_id']) ? (int) $accountability['team_leader_id'] : null)
                         : ($accountableIds[0] ?? null);
-                    if ($accountabilityType === 'shared' && (!$teamLeaderId || !in_array($teamLeaderId, $accountableIds, true))) {
-                        throw new \RuntimeException('The pending asset is missing a valid shared-accountability team leader.');
-                    }
 
                     // Holder columns are written by AssetAccountabilityService once the asset exists.
-                    unset($assetData['_accountability'], $assetData['user_id'], $assetData['accountability_type']);
-                    if ($accountableIds) {
+                    // The main item may have been archived while the photo waited; the asset is then added on its own.
+                    $setMainId = $assetData['_set_main_id'] ?? null;
+                    $setMain = $setMainId ? Asset::active()->find($setMainId) : null;
+                    unset($assetData['_accountability'], $assetData['_set_main_id'], $assetData['user_id'], $assetData['accountability_type']);
+                    if ($accountableIds || $setMainId) {
                         unset($assetData['assigned_personnel']);
                     }
                     $asset->fill($assetData);
                     $this->applyDerivedAssetFields($asset);
                     $asset->save();
 
-                    if ($accountableIds) {
+                    if ($setMain) {
+                        app(AssetAccountabilityService::class)->addToSet($setMain, [$asset->id], $this->photoAccountabilityContext($locked));
+                    } elseif ($accountabilityType === 'shared') {
+                        // The team as it is now; people may have moved while the photo waited.
+                        app(AssetAccountabilityService::class)->assignTeam($asset, $teamLeaderId, $this->photoAccountabilityContext($locked), $accountability['excluded_user_ids'] ?? null);
+                    } elseif ($accountableIds) {
                         app(AssetAccountabilityService::class)->assign(
                             $asset,
                             $accountabilityType,
@@ -218,11 +236,19 @@ class AssetPhotoController extends Controller
                 } else {
                     $asset = Asset::lockForUpdate()->find($locked->asset_id);
                     if (! $asset) {
-                        throw new \RuntimeException('The related asset no longer exists.');
+                        throw ValidationException::withMessages(['photo' => self::ASSET_GONE]);
                     }
                     $oldImagePath = $asset->image_path;
                     if ($locked->submission_type === 'asset_update') {
                         $assetData = $locked->asset_data ?? [];
+                        // Submissions made before 2026-12-19 hold a copy of the whole asset (it has an id), not only what
+                        // changed. If the asset was handed over since, that copy must not bring the old holder back.
+                        if (isset($assetData['id']) && AssetAssignment::where('asset_id', $asset->id)
+                            ->where(fn ($query) => $query->where('assigned_at', '>=', $locked->created_at)->orWhere('released_at', '>=', $locked->created_at))
+                            ->exists()) {
+                            unset($assetData['user_id'], $assetData['assigned_personnel'], $assetData['asset_status'],
+                                $assetData['branch'], $assetData['department'], $assetData['area']);
+                        }
                         unset($assetData['image_path'], $assetData['photo_path'], $assetData['id'], $assetData['created_at'], $assetData['updated_at']);
                         // Same rule as AssetController::update(): only a different user_id changes the holder,
                         // and that is refused on shared assets. Imported free-text names stay as they are.
@@ -233,7 +259,7 @@ class AssetPhotoController extends Controller
                             $changesHolder = $newHolderId !== ($asset->user_id ? (int) $asset->user_id : null);
                         }
                         if ($changesHolder && $asset->accountability_type === 'shared') {
-                            throw new \RuntimeException('This asset now has shared accountability. Change its holders in the Accountability editor.');
+                            throw ValidationException::withMessages(['photo' => 'This asset now has shared accountability. Change its holders in the Accountability editor, then reject this photo.']);
                         }
                         unset($assetData['user_id'], $assetData['accountability_type']);
                         if ($asset->user_id || $changesHolder) {
@@ -241,7 +267,11 @@ class AssetPhotoController extends Controller
                         }
                         $asset->fill($assetData);
                         $this->applyDerivedAssetFields($asset);
+                        $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
                         $asset->save();
+                        if ($movesTeam) {
+                            app(AssetAccountabilityService::class)->assignTeam($asset, $asset->user_id, $this->photoAccountabilityContext($locked));
+                        }
                         if ($changesHolder) {
                             app(AssetAccountabilityService::class)->assign(
                                 $asset,
@@ -254,8 +284,8 @@ class AssetPhotoController extends Controller
                     }
                 }
 
-                $uploaded = app(OneDriveAssetPhotoService::class)->upload($asset, $contents, $mimeType, $extension, $locked->id);
-                $photoEndpoint = route('assets.photo.show', $asset->id, false);
+                // The number makes browsers load the new picture instead of the one they remember.
+                $photoEndpoint = route('assets.photo.show', ['asset' => $asset->id, 'v' => $locked->id], false);
                 $asset->update(['image_path' => $photoEndpoint, 'photo_path' => $photoEndpoint]);
                 $locked->update([
                     'asset_id' => $asset->id,
@@ -268,7 +298,8 @@ class AssetPhotoController extends Controller
                 ]);
             });
         } catch (\Throwable $e) {
-            if ($uploaded['item_id'] ?? null) {
+            // When two people approve at once, both uploads are the same file, and the one who saved first is using it.
+            if (($uploaded['item_id'] ?? null) && ! AssetPhotoSubmission::where('onedrive_item_id', $uploaded['item_id'])->exists()) {
                 try {
                     app(OneDriveAssetPhotoService::class)->delete($uploaded['item_id']);
                 } catch (\Throwable $cleanupError) {
@@ -277,15 +308,21 @@ class AssetPhotoController extends Controller
             }
             Log::warning('Asset photo approval failed.', ['submission_id' => $submission->id, 'exception' => $e->getMessage()]);
 
-            return 'The photo was not uploaded to OneDrive and remains pending.';
+            if ($e instanceof ValidationException) {
+                return $e->getMessage();
+            }
+
+            if ($uploaded) {
+                return 'The photo could not be saved and remains pending. Please try again.';
+            }
+
+            return OneDriveAssetPhotoService::isTemporaryFailure($e)
+                ? self::ONEDRIVE_UNREACHABLE
+                : 'The photo was not uploaded to OneDrive and remains pending.';
         }
 
-        if ($oldItemId && $oldItemId !== ($uploaded['item_id'] ?? null)) {
-            try {
-                app(OneDriveAssetPhotoService::class)->delete($oldItemId);
-            } catch (\Throwable $e) {
-                Log::warning('Previous OneDrive asset photo could not be removed after replacement.', ['submission_id' => $submission->id]);
-            }
+        if ($oldSubmission && $oldSubmission->onedrive_item_id !== ($uploaded['item_id'] ?? null)) {
+            app(OneDriveAssetPhotoService::class)->moveToOldImages($oldSubmission->asset, $oldSubmission);
         }
         if ($oldImagePath && str_starts_with($oldImagePath, '/storage/')) {
             Storage::disk('public')->delete(substr($oldImagePath, strlen('/storage/')));
@@ -297,8 +334,40 @@ class AssetPhotoController extends Controller
                 Log::warning('Approved asset photo temporary copy could not be deleted.', ['submission_id' => $submission->id]);
             }
         }
+        if ((int) $submission->submitted_by !== $reviewerId) {
+            $asset = Asset::find($submission->fresh()->asset_id);
+            $submission->submitter?->notify(new AssetReviewFeedback(
+                'Your asset photo submission was approved.',
+                $asset ? "{$asset->asset_tag} — {$asset->name}" : '',
+                route('admin.assets.entry')
+            ));
+        }
 
         return null;
+    }
+
+    private const ASSET_GONE = 'This asset is no longer in the asset list (it may have been archived). Reject this photo.';
+
+    /** The asset as approving will leave it, not saved: its tag and branch decide the file name and folder. */
+    private function assetForUpload(AssetPhotoSubmission $submission): Asset
+    {
+        if ($submission->submission_type === 'new_asset') {
+            $this->refuseTakenTag($submission);
+        }
+        $asset = $submission->submission_type === 'new_asset' ? new Asset : Asset::find($submission->asset_id);
+        if (! $asset) {
+            throw ValidationException::withMessages(['photo' => self::ASSET_GONE]);
+        }
+
+        return $asset->fill(array_intersect_key($submission->asset_data ?? [], ['asset_tag' => 1, 'branch' => 1]));
+    }
+
+    private function refuseTakenTag(AssetPhotoSubmission $submission): void
+    {
+        $tag = (string) ($submission->asset_data['asset_tag'] ?? '');
+        if (Asset::where('asset_tag', $tag)->exists()) {
+            throw ValidationException::withMessages(['photo' => "Asset tag {$tag} now belongs to another asset. Reject this photo, and add the asset again to get a new tag."]);
+        }
     }
 
     private function attachDraftAssetData($submissions): void
@@ -373,11 +442,7 @@ class AssetPhotoController extends Controller
         $isAccountable = (int) $asset->user_id === (int) $user->id
             || $asset->accountableUsers()->where('users.id', $user->id)->exists();
         abort_unless($isAccountable || AssetAccess::canSeeAsset($user, $asset), 403);
-        $submission = $asset->photoSubmissions()
-            ->where('status', 'approved')
-            ->whereNotNull('onedrive_item_id')
-            ->latest('reviewed_at')
-            ->first();
+        $submission = $asset->photoSubmissions()->current()->first();
         abort_unless($submission, 404);
 
         return $this->approvedImageResponse($submission, 'private, max-age=300');
@@ -390,6 +455,13 @@ class AssetPhotoController extends Controller
             ->firstOrFail();
 
         return $this->showPublicAsset($asset);
+    }
+
+    /** Only the picture, for the photo links in the Excel masterlist. */
+    public function showPublicPhotoByQrCode(string $code)
+    {
+        // shortcut: every view downloads from OneDrive, cache the file once the masterlist has hundreds of photos.
+        return $this->showPublicImageFile(Asset::query()->where('qr_code', \App\Support\AssetQrCode::normalize($code))->firstOrFail());
     }
 
     public function showPublicAsset(Asset $asset)
@@ -415,11 +487,7 @@ class AssetPhotoController extends Controller
 
     public function showPublicImageFile(Asset $asset)
     {
-        $submission = $asset->photoSubmissions()
-            ->where('status', 'approved')
-            ->whereNotNull('onedrive_item_id')
-            ->latest('reviewed_at')
-            ->first();
+        $submission = $asset->photoSubmissions()->current()->first();
 
         if ($submission) {
             return $this->approvedImageResponse($submission, 'public, max-age=300', true);
@@ -450,7 +518,13 @@ class AssetPhotoController extends Controller
 
     private function approvedImageResponse(AssetPhotoSubmission $submission, string $cacheControl, bool $public = false)
     {
-        $file = app(OneDriveAssetPhotoService::class)->download($submission->onedrive_item_id);
+        if (filled($submission->onedrive_item_id)) {
+            $file = app(OneDriveAssetPhotoService::class)->download($submission->onedrive_item_id);
+        } else {
+            // Not in OneDrive yet.
+            $contents = Storage::disk('local')->get($submission->temporary_path) ?? abort(404);
+            $file = ['contents' => $contents, 'content_type' => @getimagesizefromstring($contents)['mime'] ?? ''];
+        }
         $contentType = strtolower(trim(explode(';', $file['content_type'])[0]));
         abort_unless(in_array($contentType, ['image/jpeg', 'image/png', 'image/webp'], true), 502, 'OneDrive returned an unsupported asset image.');
 

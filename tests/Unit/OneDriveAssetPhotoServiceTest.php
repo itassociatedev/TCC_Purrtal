@@ -58,6 +58,44 @@ it('uses the asset tag branch code if the branch name is missing', function () {
     Http::assertSent(fn ($request) => str_contains($request->url(), 'Asset%20management/Makati/MKT-00045-92.jpg:/content'));
 });
 
+it('archives proof photos as unique files in the asset branch folder', function () {
+    Http::fake([
+        'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']),
+        'https://graph.microsoft.com/v1.0/*' => Http::response(['id' => 'drive-item-46', 'webUrl' => 'https://onedrive.example.test/proof']),
+    ]);
+    $asset = new Asset(['branch' => 'Greenhills', 'asset_tag' => 'GH-00046']);
+    $asset->id = 46;
+    $imageBytes = 'proof-image-bytes';
+
+    $result = app(OneDriveAssetPhotoService::class)->archiveProof($asset, $imageBytes, 'image/jpeg', 'jpg');
+
+    expect($result['item_id'])->toBe('drive-item-46')
+        ->and($result['filename'])->toStartWith('GH-00046-archive-proof-')
+        ->and($result['branch_code'])->toBe('GH');
+
+    Http::assertSent(fn ($request) => $request->method() === 'PUT'
+        && str_contains($request->url(), 'Asset%20management/Greenhills/GH-00046-archive-proof-')
+        && $request->body() === $imageBytes
+        && $request->hasHeader('Content-Type', 'image/jpeg')
+        && $request->hasHeader('Authorization', 'Bearer test-token'));
+});
+
+it('answers 503 instead of crashing when a photo is opened without internet', function () {
+    Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('Could not resolve host'));
+
+    expect(fn () => app(OneDriveAssetPhotoService::class)->download('drive-item-47'))
+        ->toThrow(fn (\Symfony\Component\HttpKernel\Exception\HttpException $e) => expect($e->getStatusCode())->toBe(503));
+});
+
+it('does not archive proof photos when OneDrive is disabled', function () {
+    config()->set('services.onedrive.enabled', false);
+    $asset = new Asset(['branch' => 'Greenhills', 'asset_tag' => 'GH-00047']);
+    $asset->id = 47;
+
+    expect(fn () => app(OneDriveAssetPhotoService::class)->archiveProof($asset, 'proof', 'image/jpeg', 'jpg'))
+        ->toThrow(RuntimeException::class, 'OneDrive is not enabled for asset archive proof storage.');
+});
+
 it('archives a masterlist in the removed masterlists folder without altering its contents', function () {
     Http::fake([
         'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token']),
@@ -107,4 +145,26 @@ it('can read approved image bytes through the selected site drive endpoint', fun
     expect($file['contents'])->toBe('image-bytes')->and($file['content_type'])->toBe('image/jpeg');
     Http::assertSent(fn ($request) => $request->method() === 'GET'
         && str_contains($request->url(), '/sites/tenant.sharepoint.com%2Csite-guid%2Cweb-guid/drive/items/drive-item-47/content'));
+});
+
+it('reuses the Microsoft sign-in until it is about to end, and not after the settings change', function () {
+    Http::fake([
+        'https://login.microsoftonline.com/*' => Http::response(['access_token' => 'test-token', 'expires_in' => 3599]),
+        'https://graph.microsoft.com/v1.0/*' => Http::response('bytes'),
+    ]);
+    $signIns = fn () => Http::recorded(fn ($request) => str_contains($request->url(), 'login.microsoftonline.com'))->count();
+    $read = fn () => app(OneDriveAssetPhotoService::class)->download('item');
+
+    $read();
+    $read();
+    expect($signIns())->toBe(1);
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'graph.microsoft.com') && $request->hasHeader('Authorization', 'Bearer test-token'));
+
+    $this->travel(56)->minutes();
+    $read();
+    expect($signIns())->toBe(2);
+
+    config()->set('services.onedrive.client_secret', 'new-secret');
+    $read();
+    expect($signIns())->toBe(3);
 });

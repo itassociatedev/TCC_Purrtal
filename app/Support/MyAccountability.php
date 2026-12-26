@@ -7,6 +7,7 @@ use App\Models\AssetAssignment;
 use App\Models\AssetStaffRequest;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What one employee is accountable for, read from the accountability ledger (open asset_assignments rows).
@@ -56,7 +57,7 @@ final class MyAccountability
 
         $requests = $assetIds === []
             ? collect()
-            : AssetStaffRequest::where('user_id', $userId)->whereIn('asset_id', $assetIds)->latest()->get()->groupBy('asset_id');
+            : AssetStaffRequest::with('ticket')->where('user_id', $userId)->whereIn('asset_id', $assetIds)->latest()->get()->groupBy('asset_id');
 
         $this->assets = $assets->each(function (Asset $asset) use ($userId, $coHolders, $history, $requests) {
             /** @var AssetAssignment $row */
@@ -88,6 +89,7 @@ final class MyAccountability
                     'status' => $request->status,
                     'created_at' => $request->created_at?->toIso8601String(),
                     'resolution_note' => $request->resolution_note,
+                    'ticket' => $request->ticket?->only(['id', 'ticket_code']),
                 ])->values()->all(),
                 'has_open_issue' => $assetRequests->contains(fn ($request) => $request->kind === 'issue' && in_array($request->status, ['open', 'in_progress'], true)),
                 'has_open_return' => $assetRequests->contains(fn ($request) => $request->kind === 'return' && in_array($request->status, ['open', 'in_progress'], true)),
@@ -137,8 +139,10 @@ final class MyAccountability
     /** The My Assets section of Profile: the list, plus what its details dialog shows. */
     public function forProfile(): array
     {
+        $mains = DB::table('asset_set_items')->whereIn('asset_id', $this->assets->pluck('id'))->pluck('main_asset_id', 'asset_id');
         $row = fn (Asset $asset) => [
             'id' => $asset->id,
+            'set_main_id' => $mains->get($asset->id),
             'name' => $asset->name,
             'asset_tag' => $asset->asset_tag,
             'category' => $asset->category,

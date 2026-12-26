@@ -37,7 +37,7 @@ class MyAssetController extends Controller
 
     public function accountabilityPdf()
     {
-        $user = Auth::user()->load(['department', 'branches']);
+        $user = Auth::user()->load(['department', 'branch', 'branches']);
         $mine = MyAccountability::for($user);
         $pdf = app(AccountabilityPdfService::class)->render(
             $user,

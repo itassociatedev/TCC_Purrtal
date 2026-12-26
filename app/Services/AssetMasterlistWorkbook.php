@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\AssetQrCode;
 use Illuminate\Support\Collection;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
@@ -52,11 +53,12 @@ class AssetMasterlistWorkbook
         'classification' => ['Q', 'Asset Classification', 24],
         'model' => ['R', 'Model No.', 21],
         'serial' => ['S', 'Serial No.', 23],
-        'color' => ['T', 'Color', 14],
-        'status' => ['U', 'Status', 14],
-        'accountability' => ['V', 'Accountability Form', 17],
-        'remarks' => ['W', 'Remarks', 32],
-        'photo' => ['X', 'Photo/Info Link', 24],
+        'sticker' => ['T', 'Sticker Code', 16],
+        'color' => ['U', 'Color', 14],
+        'status' => ['V', 'Status', 14],
+        'accountability' => ['W', 'Individual or Shared', 17],
+        'remarks' => ['X', 'Remarks', 32],
+        'photo' => ['Y', 'Photo', 24],
     ];
 
     /** Group label => [first column key, last column key]. */
@@ -102,6 +104,9 @@ class AssetMasterlistWorkbook
 
     public function download(Collection $assets, string $filename): \Symfony\Component\HttpFoundation\StreamedResponse
     {
+        // 2,600 assets need about 120 MB and 8,000 about 205 MB and 32 seconds; PHP's defaults are 128 MB and 30 seconds.
+        ini_set('memory_limit', '512M');
+        set_time_limit(300);
         $spreadsheet = $this->build($assets);
 
         return response()->streamDownload(function () use ($spreadsheet) {
@@ -226,6 +231,7 @@ class AssetMasterlistWorkbook
             $this->text($sheet, $this->col('classification').$row, $asset->classification);
             $this->text($sheet, $this->col('model').$row, $asset->model_no);
             $this->text($sheet, $this->col('serial').$row, $asset->serial_no);
+            $this->text($sheet, $this->col('sticker').$row, $asset->sticker_code);
             $this->text($sheet, $this->col('color').$row, $asset->color);
             $this->text($sheet, $this->col('status').$row, $asset->asset_status);
             $this->text($sheet, $this->col('accountability').$row, $asset->accountability_type ? ucfirst($asset->accountability_type) : '');
@@ -267,6 +273,7 @@ class AssetMasterlistWorkbook
         }
     }
 
+    /** Opens only the picture, without a login. A link, not a picture in the cell: those make a long list slow and tall. */
     private function photoLink($sheet, string $cell, $asset): void
     {
         $approved = $asset->relationLoaded('photoSubmissions')
@@ -274,16 +281,20 @@ class AssetMasterlistWorkbook
         if (! $approved && ! $asset->image_path) {
             return;
         }
-        $url = $approved ? route('assets.photo.show', $asset->id) : (str_starts_with((string) $asset->image_path, 'http') ? $asset->image_path : url($asset->image_path));
+        $external = ! $approved && str_starts_with((string) $asset->image_path, 'http');
+        $url = $external ? $asset->image_path : AssetQrCode::url($asset, 'assets.qr.photo');
         $sheet->setCellValue($cell, 'View photo');
         $sheet->getCell($cell)->getHyperlink()->setUrl($url);
         $sheet->getStyle($cell)->getFont()->getColor()->setRGB('1D4ED8');
         $sheet->getStyle($cell)->getFont()->setUnderline(true);
     }
 
+    /** A shared asset belongs to the whole department, but only the leader shown for it is listed. */
     private function personnel($asset): string
     {
-        $people = $asset->relationLoaded('accountableUsers') ? $asset->accountableUsers->pluck('name')->filter()->values() : collect();
+        $people = $asset->accountability_type !== 'shared' && $asset->relationLoaded('accountableUsers')
+            ? $asset->accountableUsers->pluck('name')->filter()->values()
+            : collect();
         if ($people->isNotEmpty()) {
             return $people->implode(', ');
         }

@@ -1,9 +1,11 @@
+import useTicketNotificationSounds from '@/Components/useTicketNotificationSounds';
 import { mergeNotificationList } from '@/Components/notificationList.mjs';
+import { newNotices } from '@/Components/noticePopups.mjs';
 import DisplaySettings from '@/Components/DisplaySettings';
 import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown from '@/Components/Dropdown';
+import DevAccountSwitcher from '@/Components/DevAccountSwitcher';
 import FlashMessage from '@/Components/FlashMessage';
-import { readRolePreview, rolePreviewStorageKey } from '@/Components/rolePreview.mjs';
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { cloneElement, useEffect, useRef, useState } from 'react';
@@ -17,7 +19,7 @@ export default function SidebarLayout({
     activeSidebarLinkLabel = null,
     headerClassName = '',
     notificationSlot = null,
-    previewProfile = null,
+    onTriggerAddModal = null,
 }) {
 
     const formatTimeAgo = (dateString) => {
@@ -36,7 +38,7 @@ export default function SidebarLayout({
     return date.toLocaleDateString();
     };
 
-    const { auth, taskPreviewEnabled = false, devAccountSwitcher } = usePage().props;
+    const { auth, devAccountSwitcher } = usePage().props;
     const [settingsOpen,setSettingsOpen]=useState(false);
     const [installPrompt, setInstallPrompt] = useState(null);
     const [supportsHomeScreenInstall, setSupportsHomeScreenInstall] = useState(false);
@@ -80,25 +82,8 @@ export default function SidebarLayout({
             window.alert('In the Share menu, choose “Add to Home Screen,” then confirm.');
         }
     };
-    const [storedRolePreview, setGlobalRolePreview] = useState(() => readRolePreview(auth.user?.id));
-    const globalRolePreview = taskPreviewEnabled ? storedRolePreview : null;
-    const previewKey = rolePreviewStorageKey(auth.user?.id);
-    useEffect(() => {
-        const syncPreview = event => setGlobalRolePreview(event?.detail ?? readRolePreview(auth.user?.id));
-        window.addEventListener('tcc-role-preview-change', syncPreview);
-        window.addEventListener('storage', syncPreview);
-        return () => {
-            window.removeEventListener('tcc-role-preview-change', syncPreview);
-            window.removeEventListener('storage', syncPreview);
-        };
-    }, [previewKey, auth.user?.id]);
-    const displayedProfile = globalRolePreview?.active ? globalRolePreview : taskPreviewEnabled ? previewProfile : null;
-    const moduleDepartment = displayedProfile?.department?.name || displayedProfile?.department || auth.user?.department?.name;
-    // Actual IT navigation follows the server's position classifier; task previews retain their department context.
-    const isItUser = globalRolePreview?.active
-        ? ['it', 'information technology'].includes(String(moduleDepartment || '').trim().toLowerCase())
-        : ['leader', 'member'].includes(auth.user?.ticketing_role);
-
+    // Navigation and notification recipients always follow the signed-in account.
+    const isItUser = ['leader', 'member'].includes(auth.user?.ticketing_role);
 
     const safeSidebarLinks = Array.isArray(sidebarLinks) ? sidebarLinks : [];
     const safeNotifications = Array.isArray(auth?.notifications) ? auth.notifications : [];
@@ -194,8 +179,18 @@ export default function SidebarLayout({
     // Ignore polling responses started before a notification mutation.
     const ticketFeedRevision = useRef(0);
     const pendingNotificationReads = useRef(new Set());
-    const ticketPreviewPerson = userRole === 'admin' && displayedProfile?.active ? displayedProfile.name : null;
+    const ticketPreviewPerson = null;
     const ticketFeedParams = ticketPreviewPerson ? { preview_person: ticketPreviewPerson } : {};
+    const showPortalNotifications = ({ notifications, unread, total }) => {
+        // Refresh newest alerts without duplicating IDs or dropping already loaded older rows.
+        setLocalNotifications(prev => mergeNotificationList(prev, notifications, { total, refresh: true }));
+        setLocalUnreadCount(unread);
+        setTotalNotificationsCount(total);
+    };
+    const popUpNew = notices => {
+        const fresh = newNotices(auth.user.id, notices);
+        if (fresh.length) window.dispatchEvent(new CustomEvent('new-notices', { detail: fresh }));
+    };
     useEffect(() => {
         setTicketFeed(null);
         if (!auth?.user?.id) return;
@@ -205,7 +200,10 @@ export default function SidebarLayout({
             try {
                 const revision = ticketFeedRevision.current;
                 const response = await axios.get(route('notifications.ticketing-feed'), { params: ticketFeedParams });
-                if (!stopped && revision === ticketFeedRevision.current) setTicketFeed(response.data);
+                if (stopped || revision !== ticketFeedRevision.current) return;
+                setTicketFeed(response.data);
+                showPortalNotifications(response.data.portal);
+                popUpNew([...response.data.portal.notifications, ...response.data.notifications]);
             } catch (error) { console.error('Unable to refresh IT notifications', error); }
         };
         refresh();
@@ -215,6 +213,7 @@ export default function SidebarLayout({
     }, [isItUser, auth?.user?.id, ticketPreviewPerson]);
     // Ticket notifications never enter the regular portal list or badge.
     const itNotifications = ticketFeed?.notifications || (ticketPreviewPerson ? [] : auth.ticketNotifications) || [];
+    useTicketNotificationSounds(itNotifications, `${auth?.user?.id}:${ticketPreviewPerson || 'self'}`, ticketFeed !== null);
     const itUnreadCount = ticketFeed?.unread ?? (ticketPreviewPerson ? 0 : auth.ticketUnreadNotificationsCount) ?? itNotifications.filter(item => !item.read_at).length;
 
     // 🟢 Calculate hasMore dynamically
@@ -242,12 +241,12 @@ export default function SidebarLayout({
     };
 
     useEffect(() => {
-        // Refresh newest alerts without duplicating IDs or dropping already loaded older rows.
-        setLocalNotifications(prev => mergeNotificationList(prev, auth.notifications || [], {
-            total: auth.totalNotificationsCount ?? (auth.notifications || []).length, refresh: true,
-        }));
-        setLocalUnreadCount(auth.unreadNotificationsCount || 0);
-        setTotalNotificationsCount(auth.totalNotificationsCount || 0);
+        showPortalNotifications({
+            notifications: safeNotifications,
+            unread: auth?.unreadNotificationsCount || 0,
+            total: auth?.totalNotificationsCount ?? safeNotifications.length,
+        });
+        if (auth?.user) popUpNew([...safeNotifications, ...(auth.ticketNotifications || [])]);
     }, [auth.notifications, auth.unreadNotificationsCount, auth.totalNotificationsCount]);
 
     const markAsRead = async (notificationId, url) => {
@@ -291,51 +290,6 @@ export default function SidebarLayout({
 
     const user = auth?.user;
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-    const [showDevSwitcher, setShowDevSwitcher] = useState(false);
-    const [devSearch, setDevSearch] = useState('');
-    const [devUsers, setDevUsers] = useState([]);
-
-    useEffect(() => {
-        if (!showDevSwitcher || !devAccountSwitcher?.enabled) return;
-        const timer = setTimeout(async () => {
-            try {
-                const response = await axios.get(route('dev.account-switcher.users'), { params: { search: devSearch } });
-                setDevUsers(Array.isArray(response.data?.data) ? response.data.data : []);
-            } catch (error) {
-                setDevUsers([]);
-            }
-        }, 200);
-        return () => clearTimeout(timer);
-    }, [showDevSwitcher, devSearch, devAccountSwitcher?.enabled]);
-
-    const switchDevelopmentAccount = (targetId) => {
-        router.post(route('dev.account-switcher.switch', targetId), {}, { preserveScroll: true });
-    };
-
-    const restoreDevelopmentAccount = () => {
-        router.post(route('dev.account-switcher.restore'), {}, { preserveScroll: true });
-    };
-
-    const getDevelopmentGroups = () => {
-        const groups = { 'EVP / Higher Positions': [], 'Team Leaders': [], 'IT Department': [], 'IT Interns': [], 'Regular Employees': [] };
-        devUsers.forEach((target) => {
-            const role = String(target.role?.name || '').toLowerCase();
-            const position = String(target.position?.name || '').toLowerCase();
-            const directoryPosition = String(target.directory_position || '').toLowerCase();
-            const directoryBranch = String(target.directory_branch || '').toLowerCase();
-            const department = String(target.department?.name || '').toLowerCase();
-            const leadershipText = role + ' ' + position + ' ' + directoryPosition;
-            const isIntern = (department.includes('it') || role.includes('it') || position.includes('it') || directoryBranch.includes('it department')) && (leadershipText.includes('intern') || leadershipText.includes('trainee'));
-            const isHigher = directoryPosition.includes('executive vice president') || directoryPosition.includes('president') || directoryPosition.includes('chairman') || directoryPosition.includes('chief') || leadershipText.includes('evp') || leadershipText.includes('director') || leadershipText.includes('vice president');
-            const isTeamLeader = directoryPosition.includes('team leader') || leadershipText.includes('team leader') || leadershipText.includes('team lead') || leadershipText.includes('supervisor') || leadershipText.includes('manager') || leadershipText.includes('department head') || leadershipText.includes(' tl');
-            if (isIntern) groups['IT Interns'].push(target);
-            else if (isHigher) groups['EVP / Higher Positions'].push(target);
-            else if (isTeamLeader) groups['Team Leaders'].push(target);
-            else if (department.includes('it') || role.includes('it') || position.includes('it') || directoryBranch.includes('it department') || directoryPosition.includes('it ')) groups['IT Department'].push(target);
-            else groups['Regular Employees'].push(target);
-        });
-        return groups;
-    };
 
     // 🟢 CHECK: Identify which Quick Links the user has access to
     const showDocumentQuickLink = canViewModuleCard(auth, 'documents');
@@ -365,8 +319,7 @@ export default function SidebarLayout({
     };
 
     const routeToDutyMeal = getFirstDutyMealRoute();
-    const canShowAdminModule = hasAnyAdminPermission()
-        && (!globalRolePreview?.active || globalRolePreview.showAdminAccess === true);
+    const canShowAdminModule = hasAnyAdminPermission();
     const hasHrModule = hasHRModuleAccess(auth);
     const hasPrpoModule = moduleHasAccess(auth, 'prpo_');
     const hasAttendanceModule = moduleHasAccess(auth, 'attendance');
@@ -840,26 +793,7 @@ export default function SidebarLayout({
                     <div className="clinic-workspace-label"><span>The Cat Clinic</span><strong>{activeModule==='General'?'Staff portal':activeModule}</strong></div>
                     {/* Right Side Header Items - Reduced gap on mobile */}
                     <div className="flex flex-1 items-center justify-end gap-1.5 sm:gap-3">
-                        {devAccountSwitcher?.enabled && (
-                            <Dropdown>
-                                <Dropdown.Trigger>
-                                    <button type="button" onClick={() => setShowDevSwitcher(value => !value)} className="inline-flex h-[36px] sm:h-[42px] items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 sm:px-3 text-[10px] sm:text-xs font-black uppercase tracking-wide text-amber-800 shadow-sm hover:bg-amber-100" aria-label="Development account switcher">
-                                        <span>DEV</span>
-                                        <svg className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293 1.414 1.414-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
-                                    </button>
-                                </Dropdown.Trigger>
-                                <Dropdown.Content align="right" width="96">
-                                    <div className="w-[min(24rem,90vw)] p-3" onClick={event => event.stopPropagation()}>
-                                        <div className="flex items-center justify-between gap-2"><div><p className="text-xs font-black uppercase tracking-wide text-amber-800">Development accounts</p><p className="text-[10px] text-gray-500">{devAccountSwitcher.currentUser?.name}</p></div>{devAccountSwitcher.isImpersonating && <button type="button" onClick={restoreDevelopmentAccount} className="text-[10px] font-bold text-indigo-700 hover:underline">Return</button>}</div>
-                                        <input value={devSearch} onChange={event => setDevSearch(event.target.value)} placeholder="Search name, position, department..." className="mt-3 w-full rounded border-gray-300 text-xs" />
-                                        <div className="mt-2 max-h-[min(28rem,65vh)] overflow-y-auto rounded border border-gray-200 bg-white">
-                                            {Object.entries(getDevelopmentGroups()).map(([groupName, targets]) => targets.length > 0 && <div key={groupName}><div className="sticky top-0 border-b border-gray-100 bg-gray-50 px-2 py-1 text-[10px] font-black uppercase tracking-wide text-gray-500">{groupName}</div>{targets.map(target => <button type="button" key={target.id} onClick={() => switchDevelopmentAccount(target.id)} className="block w-full border-b border-gray-50 px-2 py-2 text-left text-xs hover:bg-amber-50"><span className="block font-bold text-gray-800">{target.name}</span><span className="block text-gray-500">{target.position?.name || 'No position'} · {target.department?.name || 'No department'}</span></button>)}</div>)}
-                                            {!devUsers.length && <p className="px-2 py-3 text-xs text-gray-500">No matching users.</p>}
-                                        </div>
-                                    </div>
-                                </Dropdown.Content>
-                            </Dropdown>
-                        )}
+                        {devAccountSwitcher?.enabled && <DevAccountSwitcher {...devAccountSwitcher} />}
 
                         {/* 🔽 Wrapped Notifications Dropdown 🔽 */}
                         <div className="mobile-notification-fix">
@@ -973,7 +907,7 @@ export default function SidebarLayout({
                                 <button className="inline-flex min-h-[36px] sm:min-h-[42px] items-center gap-1 sm:gap-2 rounded-full border border-slate-200 bg-white/90 px-2.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-all duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none">
 
                                     {/* Hide text on mobile, truncate if it gets too long on desktop */}
-                                    <span className="hidden sm:block max-w-[100px] lg:max-w-[150px] truncate">{displayedProfile?.name || user?.name}</span>
+                                    <span className="hidden sm:block max-w-[100px] lg:max-w-[150px] truncate">{user?.name}</span>
 
                                     {/* Show simple user icon on mobile instead */}
                                     <svg className="h-4 w-4 sm:hidden text-slate-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">

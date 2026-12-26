@@ -7,10 +7,14 @@ import AssetRegisterForm from '@/Pages/Admin/AssetRegisterForm';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import PaginationControls from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
+import { Figure } from '@/Components/Assets/ProgressBar';
+import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 
-export default function AssetEntry({ assets = [], suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], leaderUserIds = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
+export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
+    const assetRows = useAssetRows('entry', firstAssets, assetIds);
+    const assets = assetRows.rows;
     // Tier flags from App\Support\AssetAccess; the server checks every action again.
     const access = auth?.user?.asset_access || {};
     const branchOptions = useMemo(() => {
@@ -90,7 +94,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
         const rows = assets.filter(asset => sameBranch(asset, name));
         const submitted = rows.filter(asset => hasPhoto(asset) || asset.has_pending_photo).length;
         return { name, total: rows.length, needed: rows.length - submitted, percent: rows.length ? Math.round((submitted / rows.length) * 100) : 0 };
-    }).filter(branch => branch.total > 0), [assets, branchOptions]);
+    }).filter(branch => assetRows.loading || branch.total > 0), [assets, branchOptions, assetRows.loading]);
 
     const choosePhoto = file => {
         form.setData('photo', file);
@@ -154,7 +158,6 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                         branches={branches}
                         assetOptions={assetOptions}
                         users={users}
-                        leaderUserIds={leaderUserIds}
                     />
                 </div>
             )}
@@ -168,30 +171,33 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                     </div>
                     {successMessage && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{successMessage}</div>}
 
+                    <AssetRowsNotice rows={assetRows} className="" />
+
                     {/* Progress: what still needs a photo, for the chosen branch (or all). Tap a branch below to work on it. */}
                     <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
                         <div className="flex flex-wrap items-end justify-between gap-2">
                             <div>
                                 <p className="text-xs font-black uppercase tracking-wide text-gray-500">Photo progress · {photoBranch || 'All branches'}</p>
-                                <p className="mt-1 text-2xl font-black text-gray-900">{progress.needed} <span className="text-sm font-bold text-gray-500">still need a photo</span></p>
+                                <p className="mt-1 text-2xl font-black text-gray-900"><Figure loading={assetRows.loading}>{progress.needed}</Figure> <span className="text-sm font-bold text-gray-500">still need a photo</span></p>
                             </div>
-                            <p className="text-sm font-bold text-gray-700">{progress.withPhoto + progress.pending} of {progress.total} done ({progress.percent}%)</p>
+                            <p className="text-sm font-bold text-gray-700"><Figure loading={assetRows.loading}>{progress.withPhoto + progress.pending} of {progress.total} done ({progress.percent}%)</Figure></p>
                         </div>
                         <div
                             role="progressbar"
+                            aria-hidden={assetRows.loading}
                             aria-label="Assets with a photo"
                             aria-valuemin={0}
                             aria-valuemax={progress.total}
                             aria-valuenow={progress.withPhoto + progress.pending}
                             className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-gray-200"
                         >
-                            <div className="h-full bg-emerald-500" style={{ width: `${progress.total ? (progress.withPhoto / progress.total) * 100 : 0}%` }} />
-                            <div className="h-full bg-amber-400" style={{ width: `${progress.total ? (progress.pending / progress.total) * 100 : 0}%` }} />
+                            <div className="h-full bg-emerald-500" style={{ width: `${progress.total && !assetRows.loading ? (progress.withPhoto / progress.total) * 100 : 0}%` }} />
+                            <div className="h-full bg-amber-400" style={{ width: `${progress.total && !assetRows.loading ? (progress.pending / progress.total) * 100 : 0}%` }} />
                         </div>
                         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-bold text-gray-600">
-                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />With photo {progress.withPhoto}</span>
-                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-400" />Waiting for IT review {progress.pending}</span>
-                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-gray-300" />Still needed {progress.needed}</span>
+                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />With photo <Figure loading={assetRows.loading}>{progress.withPhoto}</Figure></span>
+                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-400" />Waiting for IT review <Figure loading={assetRows.loading}>{progress.pending}</Figure></span>
+                            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-gray-300" />Still needed <Figure loading={assetRows.loading}>{progress.needed}</Figure></span>
                         </div>
                         {!photoBranch && branchProgress.length > 1 && (
                             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -202,8 +208,8 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                                         onClick={() => { setPhotoBranch(branch.name); form.setData('asset_id', ''); }}
                                         className="rounded-lg border border-gray-200 bg-white p-3 text-left hover:border-indigo-300 hover:bg-indigo-50"
                                     >
-                                        <span className="flex items-center justify-between gap-2 text-sm font-black text-gray-900"><span>{branch.name}</span><span className="text-xs font-bold text-gray-500">{branch.needed} left</span></span>
-                                        <span className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-gray-200"><span className="block h-full bg-indigo-500" style={{ width: `${branch.percent}%` }} /></span>
+                                        <span className="flex items-center justify-between gap-2 text-sm font-black text-gray-900"><span>{branch.name}</span><span className="text-xs font-bold text-gray-500"><Figure loading={assetRows.loading}>{branch.needed} left</Figure></span></span>
+                                        <span className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-gray-200"><span className="block h-full bg-indigo-500" style={{ width: `${assetRows.loading ? 0 : branch.percent}%` }} /></span>
                                     </button>
                                 ))}
                             </div>
@@ -242,7 +248,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                                     className={`flex min-h-[3.5rem] w-full items-center justify-between gap-3 border-b border-gray-100 px-3 py-3 text-left text-sm last:border-b-0 hover:bg-indigo-50 ${String(form.data.asset_id) === String(asset.id) ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-500' : ''}`}
                                 >
                                     <span className="min-w-0">
-                                        <span className="block truncate font-black text-gray-900">{asset.name}</span>
+                                        <span className="block break-words font-black text-gray-900">{asset.name}</span>
                                         <span className="block truncate text-xs text-gray-500"><span className="font-mono font-bold">{asset.asset_tag}</span>{asset.branch ? ` · ${asset.branch}` : ''}</span>
                                     </span>
                                     {String(form.data.asset_id) === String(asset.id) && <span className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-black text-white">Selected</span>}
@@ -250,7 +256,7 @@ export default function AssetEntry({ assets = [], suppliers = [], departments = 
                             ))}
                             {matches.length === 0 && (
                                 <div className="px-3 py-2 text-sm text-gray-500">
-                                    {photoEligibleAssets.length === 0
+                                    {assetRows.loading ? 'No match in the assets loaded so far.' : photoEligibleAssets.length === 0
                                         ? 'All assets already have a photo or are waiting for photo review.'
                                         : (search || photoBranch)
                                             ? 'No matching assets without a submitted photo were found.'

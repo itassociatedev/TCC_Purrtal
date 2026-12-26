@@ -65,6 +65,9 @@ class AssetAcknowledgmentController extends Controller
                     'photo_path' => $request->hasFile('photo') ? ImageOptimizer::store($request->file('photo'), 'asset-staff-requests') : null,
                     'status' => 'open',
                 ]);
+                if ($asset = $row->asset) {
+                    app(\App\Services\AssetTickets::class)->open($issue, $asset, $request->user());
+                }
             }
         });
 

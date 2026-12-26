@@ -8,8 +8,10 @@ use App\Support\AccountabilityContext;
 use App\Support\AssetAudit;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 /**
  * Archive, never delete: moves an asset into archived_assets with its accountability, photo history
@@ -33,14 +35,82 @@ class AssetArchiver
         return $path;
     }
 
-    /** Call inside a transaction, with the asset row locked. */
+    /** Returns ['held' => true] when OneDrive cannot be reached; archive() then keeps the photo for a later upload. */
+    public function uploadProof(Asset $asset, string $proofPath): array
+    {
+        if (!Storage::disk('local')->exists($proofPath)) {
+            throw new RuntimeException('The local archive proof could not be found.');
+        }
+
+        $contents = Storage::disk('local')->get($proofPath);
+        $imageInfo = @getimagesizefromstring($contents);
+        $mimeType = $imageInfo['mime'] ?? null;
+        if (!in_array($mimeType, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+            throw new RuntimeException('The archive proof is not a supported image.');
+        }
+
+        try {
+            return app(OneDriveAssetPhotoService::class)->archiveProof(
+                $asset,
+                $contents,
+                $mimeType,
+                pathinfo($proofPath, PATHINFO_EXTENSION) ?: 'jpg',
+                // Same name on every try, so a retry after a lost reply replaces the file instead of doubling it.
+                pathinfo($proofPath, PATHINFO_FILENAME)
+            );
+        } catch (\Throwable $exception) {
+            if (!OneDriveAssetPhotoService::isTemporaryFailure($exception)) {
+                throw $exception;
+            }
+            Log::warning('OneDrive could not be reached; the archive proof is held on this server.', [
+                'asset_tag' => $asset->asset_tag,
+                'exception' => $exception->getMessage(),
+            ]);
+
+            return ['held' => true];
+        }
+    }
+
+    public function deleteProofUpload(?array $upload): void
+    {
+        $itemId = $upload['item_id'] ?? null;
+        if (blank($itemId)) {
+            return;
+        }
+
+        try {
+            app(OneDriveAssetPhotoService::class)->delete($itemId);
+        } catch (\Throwable $exception) {
+            Log::error('An uncommitted archive proof could not be removed from OneDrive.', [
+                'onedrive_item_id' => $itemId,
+                'exception' => $exception->getMessage(),
+            ]);
+        }
+    }
+
+    /** Call inside a transaction, with the asset row locked. ['held' => true] keeps the photo here until assets:upload-held-proofs uploads it. */
     public function archive(
         Asset $asset,
         ?int $archivedBy,
         ?string $proofPath,
         string $reason = self::REASON_ARCHIVED,
         ?int $requestedBy = null,
+        ?array $proofUpload = null,
     ): ArchivedAsset {
+        $held = $proofUpload['held'] ?? false;
+        if (filled($proofPath) && !$held && blank($proofUpload['item_id'] ?? null)) {
+            throw new RuntimeException('The archive proof must be saved to OneDrive before the asset can be archived.');
+        }
+        if ($held) {
+            DB::table('held_archive_proofs')->insert([
+                'proof_path' => $proofPath,
+                'source_asset_id' => $asset->id,
+                'asset_tag' => $asset->asset_tag,
+                'branch' => $asset->branch,
+                'created_at' => now(),
+            ]);
+        }
+
         $attributes = $asset->getAttributes();
         unset($attributes['id']);
 
@@ -50,10 +120,13 @@ class AssetArchiver
         $attributes['archive_requested_by'] = $requestedBy;
         $attributes['archive_reason'] = $reason;
         $attributes['archive_proof_path'] = $proofPath;
+        $attributes['archive_proof_onedrive_item_id'] = $proofUpload['item_id'] ?? null;
+        $attributes['archive_proof_onedrive_url'] = $proofUpload['url'] ?? null;
+        $excluded = AssetAccountabilityService::excludedIds($asset);
         $attributes['accountability_snapshot'] = DB::table('asset_user')
             ->where('asset_id', $asset->id)
             ->get()
-            ->map(fn ($row) => (array) $row)
+            ->map(fn ($row) => (array) $row + ['excluded_user_ids' => $excluded])
             ->all();
         // Taken after the snapshot, so restore can rebuild the holders. Closes the assignment history
         // rows; the archived row keeps the holder columns as they were.

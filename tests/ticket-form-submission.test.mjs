@@ -56,14 +56,13 @@ try {
         } }],
     });
     writeFileSync(bundlePath, output.outputFiles[0].text);
-    const { TicketEditor, TicketScreen } = await import(pathToFileURL(bundlePath).href);
+    const { TicketEditor, TicketScreen, TicketRowActions } = await import(pathToFileURL(bundlePath).href);
     const base = { id: 42, creator_id: 1, assigned_to: 3, subject: 'Test issue', employee_name: 'Requester',
         description: 'Description', category: 'Hardware', status: 'in_progress', priority: 'medium',
         sla: { enabled: true }, sla_state: {}, activities: [] };
     const cases = [
         ['save', 'leader', {}, { priority: 'high', priority_reason: 'Service impact increased', assigned_to: 7 }, { action: 'save', priority: 'high', assigned_to: 7 }],
         ['acknowledge', 'member', {}, { assessment: 'Checked service', next_steps: 'Investigate' }, { action: 'acknowledge', assessment: 'Checked service' }],
-        ['resume', 'member', { sla: { enabled: true, paused: true } }, { note: 'Vendor available' }, { action: 'resume', note: 'Vendor available' }],
         ['update', 'member', {}, { note: 'Investigating', vendor: 'Sample vendor' }, { action: 'update', vendor: 'Sample vendor' }],
         ['delay', 'member', {}, { delay_reason: 'Parts', actions_taken: 'Contacted vendor', assistance_required: 'Delivery', next_update_at: '2026-10-28T16:00' }, { action: 'delay', delay_reason: 'Parts' }],
         ['restore', 'member', {}, { workaround: 'Backup service', recovery_plan: 'Repair primary' }, { action: 'restore', workaround: 'Backup service' }],
@@ -83,6 +82,7 @@ try {
         const tree = capture(TicketEditor, { ticket: { ...base, ...ticketOverrides }, role,
             members: [{ id: 3, name: 'Member' }, { id: 7, name: 'Other member' }], actor,
             ticketRoute: () => '/tickets/preview/42?preview_user=1', onClose: () => { closed = true; } });
+        assert.ok(!nodes(tree, node => node.type === 'option').some(node => ['pause', 'resume'].includes(node.props.value)), 'Retired timer actions are not offered');
         if (action === 'delay') {
             const textareas = nodes(tree, node => node.type === 'textarea');
             assert.equal(textareas.length, 3, 'Delay requires one reason plus actions and assistance, without a duplicate message');
@@ -93,7 +93,8 @@ try {
         form.props.onSubmit({ preventDefault() { prevented = true; } });
         assert.ok(prevented);
         assert.equal(requests.length, 1, `${action}: exactly one request is sent`);
-        assert.equal(requests[0].method, 'patch');
+        // A picture of a broken asset can only be sent with a POST.
+        assert.deepEqual([requests[0].method, requests[0].data._method], ['post', 'patch']);
         assert.equal(requests[0].url, '/tickets/preview/42?preview_user=1');
         for (const [key, value] of Object.entries(expected)) assert.equal(requests[0].data[key], value, `${action}: ${key}`);
         if (role !== 'leader') {
@@ -106,6 +107,30 @@ try {
         console.log(`PASS: ${action} submits through the installed Inertia hook`);
     }
 
+    state.input = {}; state.page = {};
+    for (const eligible of [true, false]) {
+        let opened=0,reviewed=null;
+        const ticket={...base,status:'closed',can_submit_feedback:eligible};
+        const tree=capture(TicketRowActions,{ticket,action:'View',onOpen:()=>opened++,onReview:t=>reviewed=t.id});
+        const buttons=nodes(tree,n=>n.type==='button');
+        assert.equal(buttons[0].props.children,'View');buttons[0].props.onClick();assert.equal(opened,1);
+        const reviews=buttons.filter(n=>n.props.children==='Leave A Review');
+        assert.equal(reviews.length,eligible?1:0);
+        if(eligible){assert.equal(buttons[1],reviews[0]);reviews[0].props.onClick();assert.equal(reviewed,42);}
+        const editor=capture(TicketEditor,{ticket,role:'employee',members:[],actor:{id:1},ticketRoute:()=>'/tickets/42',onClose(){}});
+        assert.equal(nodes(editor,n=>n.type==='button'&&n.props.children==='Leave A Review').length,0);
+    }
+    console.log('PASS: review sits beside View only for eligible tickets and is absent from ticket details');
+
+    for (const status of ['rejected','closed']) {
+        state.input={};
+        const editor=capture(TicketEditor,{ticket:{...base,status,member_submission:true},role:'leader',members:[],actor:{id:2},ticketRoute:()=>'/tickets/42',onClose(){}});
+        const actions=nodes(editor,node=>node.type==='option').map(node=>node.props.value);
+        assert.ok(!actions.includes('reject'),`${status} ticket cannot be rejected again`);
+        assert.ok(!actions.includes('send_back'),`${status} ticket cannot be sent back`);
+        assert.ok(!actions.includes('restore'),`${status} ticket cannot restore service`);
+    }
+    console.log('PASS: rejected and closed ticket actions match their stored statuses');
     for (const creationRole of ['employee', 'member', 'leader']) {
     requests.length = 0;
     state.page = { auth: { user: { id: 1, name: 'Requester', branch_id: 1 } } };
@@ -129,6 +154,14 @@ try {
     console.log(`PASS: new ${creationRole} ticket submits without removed reporting fields`);
     }
     state.input = {};
+    // Render list pages too: successful bundling does not catch removed runtime variables.
+    for (const [role,view,title] of [['employee','all','All My Tickets'],['member','all','All Tickets'],['member','assigned','Assigned To Me'],['member','revisions','Pending Revisions'],['leader','all','All Tickets'],['leader','assigned','Assigned To Me']]) {
+        const list=capture(TicketScreen,{ticketRole:role,
+            tickets:{total:0,data:[],links:[],last_page:1},filters:{view,search:'',per_page:'10'},
+            categories:['Hardware'],branches:[{id:1,name:'Makati'}],members:[],reports:null,ticketUser:state.page.auth.user});
+        assert.ok(nodes(list,node=>node.type==='h2'&&node.props.children===title).length,`${role} ${view} list renders its heading`);
+    }
+    console.log('PASS: employee, member and supervisor ticket lists render without runtime errors');
     const evpScreen = capture(TicketScreen, { ticketRole: 'employee', canViewLeaderboard: true,
         tickets: { total: 0, data: [], links: [], last_page: 1 }, filters: { view: 'leaderboard', search: '', per_page: '10' },
         categories: ['Hardware'], branches: [{ id: 1, name: 'Makati' }], members: [], reports: null,

@@ -1,9 +1,13 @@
+import {ticketSidebarNavigation} from '@/Components/ticketSidebarNavigation.jsx';
+import TicketFaqChat from '@/Components/TicketFaqChat';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
+import TicketAssetPanel, { AssetFindings } from '@/Components/TicketAssetPanel';
+import { becomesBroken, reportedCondition, statusFor } from '@/Utils/assetFindings.mjs';
 import TicketSubmissionAcknowledgement from '@/Components/TicketSubmissionAcknowledgement';
-import TicketFeedbackQueue from '@/Components/TicketFeedbackQueue';
+import TicketFeedbackQueue, { TicketRatingDialog } from '@/Components/TicketFeedbackQueue';
 import TicketLeaderboard from '@/Components/TicketLeaderboard';
 import TicketWorkbookControls from '@/Components/TicketWorkbookControls';
 import TicketSlaPerformance from '@/Components/TicketSlaPerformance';
@@ -19,29 +23,17 @@ const ticketColumns = [
     ['priority', 'Priority', 7], ['branch', 'Branch', 6], ['creator', 'Ticket Creator', 8], ['assignee', 'Assigned To', 8],
 ];
 
-const labels = { not_started: 'Not started', in_progress: 'In progress', resolved: 'Resolved', closed: 'Closed', revision_requested: 'Pending revision', rejected: 'Denied' };
+const labels = { not_started: 'Not started', in_progress: 'In progress', resolved: 'Resolved', closed: 'Closed', revision_requested: 'Pending revision', rejected: 'Rejected' };
 
-// Thin outline icons match the reference: muted blue normally, black when active.
-// Inline SVG stays crisp at sidebar size and needs no image or icon dependency.
-function TicketSidebarIcon({ kind, active }) {
-    const paths = {
-        admin: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6',
-        handover: 'M3 8h16m-4-4 4 4-4 4M21 16H5m4-4-4 4 4 4',
-        // Spiral notebook and pencil from the Pending revisions reference.
-        revisions: 'M5.5 4.5H5A2 2 0 0 0 3 6.5v13A2 2 0 0 0 5 21.5h10a2 2 0 0 0 2-2V16m0-4.5v-5a2 2 0 0 0-2-2h-.5M6.5 4.5H8m1 0h2m1 0h1.5M5.5 5V3.5a.5.5 0 0 1 1 0V5a.5.5 0 0 1-1 0Zm2.5 0V3.5a.5.5 0 0 1 1 0V5a.5.5 0 0 1-1 0Zm3 0V3.5a.5.5 0 0 1 1 0V5a.5.5 0 0 1-1 0Zm2.5 0V3.5a.5.5 0 0 1 1 0V5a.5.5 0 0 1-1 0ZM5.8 8.5h8.4m-8.4 3h8.4m-8.4 3h6m-6 3h5m2.7.2.5-2.2 6-6a1 1 0 0 1 1.4 0l.4.4a1 1 0 0 1 0 1.4l-6 6-2.3.4Zm.5-2.2 1.8 1.8m3.3-6.8 1.8 1.8',
-        locations: 'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0ZM12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
-        leaderboard: 'M8 3h8v7a4 4 0 0 1-8 0V3ZM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v5m-4 2h8',
-        dashboard: 'M3 10 12 3l9 7v11h-7v-7h-4v7H3V10Z',
-        create: 'M12 5H5v16h14v-7M15 3l6 6M10 14l2-5 6-6 3 3-6 6-5 2Z',
-        all: 'm3 6 1 1 2-3M9 6h12M3 12l1 1 2-3M9 12h12M3 18l1 1 2-3M9 18h12',
-        open: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
-        closed: 'M3 3h18v5H3V3Zm2 5v13h14V8M9 12h6',
-        assigned: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
-    };
-    return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" style={{ color: active ? '#111111' : '#5262a1', flexShrink: 0 }}><path d={paths[kind] || paths.all} /></svg>;
+// Shared actions keep desktop rows and mobile tiles aligned with the same review eligibility.
+export function TicketRowActions({ticket,action,onOpen,onReview}) {
+    return <div className="ticket-row-actions">
+        <button type="button" className="ticket-edit" aria-label={`${action} ticket: ${ticket.subject}`} onClick={onOpen}>{action}</button>
+        {ticket.can_submit_feedback && <button type="button" className="ticket-edit" onClick={()=>onReview(ticket)}>Leave A Review</button>}
+    </div>;
 }
 
-function TicketTile({ ticket, action, onOpen }) {
+function TicketTile({ ticket, action, onOpen, onReview }) {
     const priorityLabels = usePage().props.priorityLabels || defaultPriorityLabels;
     const assignee = ticket.assignee?.name || 'Unassigned';
     const initials = assignee.split(/\s+/).slice(0, 2).map(part => part[0]).join('');
@@ -74,7 +66,7 @@ function TicketTile({ ticket, action, onOpen }) {
         </dl>
         <footer>
             <span className={`ticket-status ${ticket.status}`}>{labels[ticket.status]}</span>
-            <button type="button" className="ticket-edit" aria-label={`${action} ticket: ${ticket.subject}`} onClick={onOpen}>{action}</button>
+            <TicketRowActions ticket={ticket} action={action} onOpen={onOpen} onReview={onReview} />
         </footer>
     </article>;
 }
@@ -174,7 +166,7 @@ function TicketSlaSummary({ ticket }) {
             {sla.response_deadline && <small>Due {new Date(sla.response_deadline).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT</small>}</div>
         <div className={`ticket-sla-state ${sla.resolution_status.toLowerCase().replaceAll(' ', '-')}`}><strong>Resolution · {sla.resolution_status}</strong><p>{sla.resolution_complete ? `Completed in ${supportDuration(sla.resolution_elapsed)}` : sla.resolution_remaining == null ? 'Awaiting priority classification' : `${supportDuration(sla.resolution_remaining)}${sla.resolution_remaining >= 0 ? ' support time left' : ''}`}</p>
             {sla.resolution_deadline && <small>Due {new Date(sla.resolution_deadline).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT</small>}
-            {sla.paused && <small>Waiting: {sla.pause_reason?.replaceAll('_', ' ')}</small>}</div>
+        </div>
         {(sla.response_ever_breached || sla.resolution_ever_breached) && <small>A previous SLA breach is recorded in the history.</small>}
     </div>;
 }
@@ -196,9 +188,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
             ['update', 'Send Progress Update / Vendor Details'],
             ['delay', 'Document SLA Risk / Delay And Revised Estimate'],
             ...(ticket.sla_state?.workaround_accepted_at ? [['reopen', 'Resume Original Timer After Failed Workaround']] : []),
-            // Existing paused tickets can resume, but no role may create a new pause.
-            ...(ticket.sla?.paused && !ticket.sla?.resolution_complete ? [['resume', 'Resume Resolution Timer']] : []),
-            ...(!['resolved', 'Closed'].includes(ticket.status) ? [['restore', 'Restore Service Temporarily'], ...(role === 'leader' && ticket.priority === 'critical' ? [['approve_workaround', 'Accept P1 Workaround And Recovery Plan']] : [])] : []),
+            ...(!['resolved', 'closed'].includes(ticket.status) ? [['restore', 'Restore Service Temporarily'], ...(role === 'leader' && ticket.priority === 'critical' ? [['approve_workaround', 'Accept P1 Workaround And Recovery Plan']] : [])] : []),
         ] : []),
         ...(ticket.status !== 'resolved' ? [['resolve', 'Resolve Ticket']] : [['reopen', 'Reopen For Further Work'], ...(role === 'leader' ? [['close', 'Close Ticket']] : [])]),
     ]) : [];
@@ -208,17 +198,24 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
         if (saveIndex !== -1) actions.splice(saveIndex, 1);
         actions.unshift(['handover_assign', 'Assign / Priority / Status']);
     }
-    if (role === 'leader' && ticket.member_submission && !['closed', 'Rejected'].includes(ticket.status)) {
+    if (role === 'leader' && ticket.member_submission && !['closed', 'rejected'].includes(ticket.status)) {
         if (!onReviewHold) actions.push(['send_back', 'Send Back For Revision']);
         actions.push(['reject', 'Reject Ticket']);
     }
     if (requester && !onReviewHold) actions.push(['reply', 'Reply / Report A Continuing Issue'], ...(ticket.status === 'resolved' ? [['confirm', 'Confirm Service Is Working']] : []));
     // Only fields relevant to the selected action are sent. Server authorization
     // independently checks role, assignment, and live/preview boundaries.
+    // IT's finding on a reported asset. Acknowledging starts from the report; resolving asks, because the repair decides it.
+    const { assetConditions = [], assetStatuses = [] } = usePage().props;
+    const asksFindings = value => Boolean(ticket.asset?.can_update) && ['acknowledge', 'resolve'].includes(value);
+    const findingsFor = value => {
+        const condition = asksFindings(value) && value === 'acknowledge' ? reportedCondition(ticket.asset, assetConditions) : '';
+        return { asset_condition: condition, asset_status: condition ? statusFor(condition, ticket.asset, assetStatuses) : '' };
+    };
     const form = useForm({ action: actions[0]?.[0] || 'save', priority: ticket.priority || 'low', assigned_to: ticket.assigned_to || '', status: '',
         priority_reason: '', note: '', assessment: '', next_steps: '',
         delay_reason: '', actions_taken: '', assistance_required: '',
-        findings: '', troubleshooting_performed: '', corrective_actions: '', resolution_details: '',
+        ...findingsFor(actions[0]?.[0]), broken_photo: null, findings: '', troubleshooting_performed: '', corrective_actions: '', resolution_details: '',
         workaround: '', recovery_plan: '', vendor: '', vendor_reference: '', vendor_notified_at: '', next_update_at: '', linked_ticket_id: '', rating: 5 });
     const action = form.data.action;
     const errorSummary = useRef(null);
@@ -239,10 +236,10 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
         form.transform(data => {
             const payload = { action: ['resolve', 'close'].includes(data.action) ? 'save' : data.action };
             const fields = {
-                acknowledge: ['assessment', 'next_steps'], resume: ['note'],
+                acknowledge: ['assessment', 'next_steps', 'asset_condition', 'asset_status'],
                 update: ['note', 'vendor', 'vendor_reference', 'vendor_notified_at', 'next_update_at', 'linked_ticket_id'],
                 restore: ['workaround', 'recovery_plan'], approve_workaround: ['workaround', 'recovery_plan'],
-                resolve: ['findings', 'resolution_details'],
+                resolve: ['findings', 'resolution_details', 'asset_condition', 'asset_status'],
                 send_back: ['note'], reject: ['note'], close: ['note'], reopen: ['note'], reply: ['note'], confirm: ['note'], feedback: ['note', 'rating'], save: ['priority_reason', 'note'],
                 delay: ['delay_reason', 'actions_taken', 'assistance_required', 'next_update_at'],
             };
@@ -253,14 +250,16 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
                 if (role === 'leader' && data.assigned_to && Number(data.assigned_to) !== ticket.assigned_to) payload.assigned_to = Number(data.assigned_to);
                 if (data.status) payload.status = data.status;
             }
+            if (asksFindings(data.action) && data.broken_photo && becomesBroken(data.asset_condition, ticket.asset.condition)) payload.broken_photo = data.broken_photo;
             if (data.action === 'resolve') payload.status = 'resolved';
             if (data.action === 'close') payload.status = 'closed';
             if (data.action === 'reopen') payload.status = 'in_progress';
-            return payload;
+            // PHP reads an uploaded file only from a POST.
+            return { ...payload, _method: 'patch' };
         });
         // Inertia's React transform() returns void. Register the transformer
         // first, then submit separately; chaining prevents every action from sending.
-        form.patch(ticketRoute('update', { ticket: ticket.id }), {
+        form.post(ticketRoute('update', { ticket: ticket.id }), {
             preserveScroll: true, onSuccess: onClose,
             onError: () => errorSummary.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }),
         });
@@ -272,10 +271,11 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
             <div className="ticket-dialog-intake"><TicketSlaSummary ticket={ticket} /></div>
             <p className="ticket-description">{ticket.description}</p>
             <div className="ticket-dialog-intake"><TicketIntakeDetails ticket={ticket} /></div>
+            {ticket.asset && <TicketAssetPanel asset={ticket.asset} staff={role !== 'employee'} ticketDone={['resolved', 'closed', 'rejected'].includes(ticket.status)} onDone={onClose} />}
             {/* Native validation otherwise stops submission before Inertia can
                 display errors. Surface its message beside the save controls too. */}
             {actions.length > 0 && <form onSubmit={submit} onInvalidCapture={e => form.setError('validation', e.target.validationMessage)}>
-                <label>Action<select value={action} onChange={e => { form.clearErrors(); form.setData('action', e.target.value); }}>{actions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                <label>Action<select value={action} onChange={e => { form.clearErrors(); form.setData(data => ({ ...data, ...findingsFor(e.target.value), action: e.target.value })); }}>{actions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                 {action === 'handover_assign' && <><label>Assign to an IT member
                     <select value={handoverMembers.some(person => Number(person.id) === Number(form.data.assigned_to)) ? form.data.assigned_to : ''} onChange={e => form.setData('assigned_to', e.target.value)}>
                         <option value="">Keep current assignment</option>
@@ -295,7 +295,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
                 </>}
                 {action === 'acknowledge' && <>{field('assessment', 'Initial assessment', true)}{field('next_steps', 'Next steps to communicate to requester', true)}</>}
 
-                {['resume', 'update', 'close', 'reopen', 'reply', 'confirm', 'feedback'].includes(action) && field('note', action === 'feedback' ? 'Feedback comments (optional)' : action === 'close' ? 'Closure reason and requester follow-up' : action === 'reopen' ? 'Reason for reopening' : 'Message / reason / findings / next steps', !['confirm', 'feedback'].includes(action))}
+                {['update', 'close', 'reopen', 'reply', 'confirm', 'feedback'].includes(action) && field('note', action === 'feedback' ? 'Feedback comments (optional)' : action === 'close' ? 'Closure reason and requester follow-up' : action === 'reopen' ? 'Reason for reopening' : 'Message / reason / findings / next steps', !['confirm', 'feedback'].includes(action))}
                 {action === 'send_back' && field('note', 'Explain what the creator needs to revise', true)}
                 {action === 'reject' && field('note', 'Rejection reason (optional)')}
                 {/* One required explanation replaces the overlapping generic message and delay reason. */}
@@ -307,13 +307,16 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
                 </>}
                 {/* One fix summary includes actions and verification instead of three overlapping fields. */}
                 {action === 'resolve' && <><p className="ticket-form-note">The underlying issue is fixed. Resolving stops the resolution timer and asks the requester to verify; closure remains a separate leader action.</p>{field('findings', 'Issue found', tracked)}{field('resolution_details', 'Fix applied and verification', tracked)}</>}
+                {asksFindings(action) && <AssetFindings asset={ticket.asset} condition={form.data.asset_condition} status={form.data.asset_status}
+                    photo={form.data.broken_photo} onPhoto={file => form.setData('broken_photo', file)} error={form.errors.broken_photo}
+                    onChange={(asset_condition, asset_status) => form.setData(data => ({ ...data, asset_condition, asset_status }))} />}
                 {action === 'update' && <>
                     <div className="ticket-field-row"><label>Vendor (optional)<input maxLength={255} value={form.data.vendor} onChange={e => form.setData('vendor', e.target.value)} /></label><label>Vendor reference (optional)<input maxLength={255} value={form.data.vendor_reference} onChange={e => form.setData('vendor_reference', e.target.value)} /></label></div>
                     <div className="ticket-field-row"><label>Vendor notified at<input type="datetime-local" value={form.data.vendor_notified_at} onChange={e => form.setData('vendor_notified_at', e.target.value)} /></label><label>Next update / estimate<input type="datetime-local" value={form.data.next_update_at} onChange={e => form.setData('next_update_at', e.target.value)} /></label></div>
                     <label>Related / follow-up ticket ID (optional)<input type="text" maxLength={24} value={form.data.linked_ticket_id} onChange={e => form.setData('linked_ticket_id', e.target.value)} /></label>
                 </>}
                 {action === 'feedback' && <label>Support rating<select value={form.data.rating} onChange={e => form.setData('rating', e.target.value)}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n} / 5</option>)}</select></label>}
-                <div ref={errorSummary} aria-live="polite">{Object.entries(form.errors).map(([key, error]) => <p className="ticket-error" role="alert" key={key}>{error}</p>)}</div>
+                <div ref={errorSummary} aria-live="polite">{Object.entries(form.errors).filter(([key]) => key !== 'broken_photo').map(([key, error]) => <p className="ticket-error" role="alert" key={key}>{error}</p>)}</div>
                 <div className="ticket-dialog-actions"><button type="button" className="ticket-secondary" onClick={onClose}>Cancel</button><button type="submit" className="ticket-primary" disabled={form.processing}>{form.processing ? 'Saving…' : 'Save and notify'}</button></div>
             </form>}
             <section className="ticket-activity"><h3>Ticket history</h3>{history.length ? history.map(event => <article key={event.id}><strong>{event.type.replaceAll('_', ' ')} · {event.actor?.name || 'SLA scheduler'}</strong><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.message}</p>{Object.entries(event.details || {}).filter(([key, value]) => value != null && (key !== 'linked_ticket_id' || !event.details.linked_ticket_code)).map(([key, value]) => <p key={key}><span>{key.replaceAll('_', ' ')}:</span> {typeof value === 'object' ? JSON.stringify(value) : String(value)}</p>)}</article>) : <p>No activity recorded for this existing ticket.</p>}</section>
@@ -357,7 +360,7 @@ function TicketLocations({ branches, branchCodes, locations }) {
                     <tr>
                         <td data-label="New location"><input aria-label="New location name" required maxLength={120} value={form.data.name} onChange={e => form.setData('name', e.target.value)} />
                             {form.errors.name && <p className="ticket-error" role="alert">{form.errors.name}</p>}</td>
-                        <td data-label="Code"><input aria-label="New location code" title="Enter exactly three letters or digits" required minLength={3} maxLength={3} pattern="[A-Za-z0-9]{3}" value={form.data.code} onChange={e => form.setData('code', e.target.value.toUpperCase())} />
+                        <td data-label="Code"><input aria-label="New location code" title="Enter exactly three letters" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}" value={form.data.code} onChange={e => form.setData('code', e.target.value.toUpperCase())} />
                             {form.errors.code && <p className="ticket-error" role="alert">{form.errors.code}</p>}</td>
                         <td />
                     </tr>
@@ -448,7 +451,7 @@ function TicketHandover({ members, handovers, today }) {
     </section>;
 }
 
-export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null, priorityLabels = defaultPriorityLabels, selectablePriorityLabels = priorityLabels, prioritySettings = [], submissionAcknowledgement = null, prioritySummary = null, pendingFeedback = [], leaderboard = null, pendingImport = null, leaderSummary = null, memberRating = null, memberSummary = null, employeeSummary = null, creationPage = false, departments = [], filterBranches = [], ticketLocations = [], branchCodes = {}, ticketRole, tickets, filters, categories, branches, members, reports, memberWorkloads = [], slaReport, slaPolicy, ticketUser, canAssignDuringHandover = false, handoverMembers = [], handovers = [], handoverToday = null }) {
+export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null, priorityDescriptions = {}, priorityLabels = defaultPriorityLabels, selectablePriorityLabels = priorityLabels, prioritySettings = [], submissionAcknowledgement = null, prioritySummary = null, pendingFeedback = [], leaderboard = null, pendingImport = null, leaderSummary = null, memberRating = null, memberSummary = null, employeeSummary = null, creationPage = false, departments = [], filterBranches = [], ticketLocations = [], branchCodes = {}, ticketRole, tickets, filters, categories, branches, members, reports, memberWorkloads = [], slaReport, slaPolicy, ticketUser, canAssignDuringHandover = false, handoverMembers = [], handovers = [], handoverToday = null }) {
     const { auth } = usePage().props;
     // Module content uses the test identity; SidebarLayout keeps the real admin session.
     const actor = ticketUser || auth.user;
@@ -481,6 +484,16 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
     const dateErrors = usePage().props.errors || {};
     const [search, setSearch] = useState(filters.search);
     const [selected, setSelected] = useState(selectedTicket);
+    const [reviewTicket,setReviewTicket]=useState(null);
+    const [manualFeedbackDone,setManualFeedbackDone]=useState([]);
+    const finishManualReview=id=>{
+        setManualFeedbackDone(ids=>ids.includes(id)?ids:[...ids,id]);
+        setReviewTicket(null);
+    };
+    const skipManualReview=id=>{
+        finishManualReview(id);
+        router.patch(ticketRoute('update',{ticket:id}),{action:'dismiss_feedback'},{preserveScroll:true,preserveState:true});
+    };
     // Notification navigation can select a record outside the current table page.
     useEffect(() => { setSelected(selectedTicket); }, [selectedTicket]);
     const [filtersOpen, setFiltersOpen] = useState(false);
@@ -498,19 +511,24 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
         if (revisions) window.scrollTo(0, 0);
     };
     // Creation has its own route; the list never contains the intake form.
-    useEffect(() => { if (creationPage || ['admin', 'locations', 'handover', 'sla_settings'].includes(filters.view)) return; const timer = setInterval(() => { if (!selected && !document.hidden) router.reload({ only: ['canAssignDuringHandover', 'handoverMembers', 'handovers', 'handoverToday', 'tickets', 'slaReport', 'reports', 'memberWorkloads', 'employeeSummary', 'memberSummary', 'leaderSummary', 'memberRating', 'leaderboard', 'pendingFeedback', 'prioritySummary', 'priorityLabels', 'selectablePriorityLabels', 'slaPolicy'] }); }, 60000); return () => clearInterval(timer); }, [selected, creationPage, filters.view]);
+    useEffect(() => { if (creationPage || ['admin', 'locations', 'handover', 'sla_settings'].includes(filters.view)) return; const timer = setInterval(() => { if (!selected && !reviewTicket && !document.hidden) router.reload({ only: ['canAssignDuringHandover', 'handoverMembers', 'handovers', 'handoverToday', 'tickets', 'slaReport', 'reports', 'memberWorkloads', 'employeeSummary', 'memberSummary', 'leaderSummary', 'memberRating', 'leaderboard', 'pendingFeedback', 'prioritySummary', 'priorityLabels', 'selectablePriorityLabels', 'slaPolicy'] }); }, 60000); return () => clearInterval(timer); }, [selected, reviewTicket, creationPage, filters.view]);
     // Build the form for this role; Laravel independently validates every submitted field.
-    const form = useForm({ branch_id: branches.find(b => b.id === actor.branch_id)?.id || branches[0]?.id || (ticketLocations.length ? `location:${ticketLocations[0].id}` : ''), subject: '', description: '', category: '', priority: '',
-        employee_department: actor.department || '', affected_asset: '', operational_impact: '',
+    const faqQuestions = usePage().props.faqQuestions || [];
+    const faqPrefill = usePage().props.faqPrefill || {};
+    const myAssets = usePage().props.myAssets || [];
+    const form = useForm({ branch_id: branches.find(b => b.id === actor.branch_id)?.id || branches[0]?.id || (ticketLocations.length ? `location:${ticketLocations[0].id}` : ''), subject: faqPrefill.subject || '', description: faqPrefill.description || '', category: faqPrefill.category || '', asset_id: '', priority: '',
+        employee_department: actor.department || '', affected_asset: faqPrefill.affected_asset || '', operational_impact: '',
         supporting_links: '' });
+    useEffect(() => { if (creationPage && faqPrefill.subject) form.setData(data => ({...data, ...faqPrefill})); }, [creationPage, faqPrefill.subject, faqPrefill.category, faqPrefill.affected_asset, faqPrefill.description]);
     const submitTicket = e => {
         e.preventDefault();
         // One URL per line becomes a validated JSON array. No image upload occurs.
         form.transform(data => {
-            const { branch_id, ...intake } = data;
+            const { branch_id, asset_id, ...intake } = data;
             const location = String(branch_id).startsWith('location:');
             // The server supplies creation time; no client timestamp is submitted.
             return { ...intake, ...(location ? { ticket_location_id: branch_id.slice(9) } : { branch_id }),
+            ...(data.category === 'asset' && { asset_id }),
             supporting_links: data.supporting_links.split(/\r?\n/).map(url => url.trim()).filter(Boolean),
         }; });
         form.post(ticketRoute('store'), { preserveScroll: true, onSuccess: () => {
@@ -545,16 +563,15 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
             preserveState: true, preserveScroll: true, only: ['tickets', 'filters'],
         });
     };
-    // Show only the views allowed by the flowchart; backend checks enforce the same boundary.
-    // Sidebar page labels use a capital first letter for every word.
-    const views = employee ? [['dashboard', 'Dashboard'], ...(canViewLeaderboard ? [['leaderboard', 'Leaderboard']] : []), ['all', 'All My Tickets']] : ticketRole === 'leader' ? [['dashboard', 'Dashboard'], ['leaderboard', 'Leaderboard'], ['admin', 'Admin'], ['all', 'All Tickets'], ['assigned', 'Assigned To Me']] : [['dashboard', 'Dashboard'], ['assigned', 'Assigned To Me'], ['revisions', 'Pending Revisions'], ['all', 'All Tickets']];
+    // Main ticket and FAQ pages use one position-specific sidebar definition and icon set.
     const adminView = ['admin', 'locations', 'handover', 'sla_settings'].includes(filters.view);
-    // Creation links to its own page.
-    const sidebarLinks = views.map(([view, label]) => {
-        const active = !creationPage && (view === 'admin' ? adminView : filters.view === view);
-        return { label, href: ticketRoute('index', { view, branch_filter: '', location_filter: '', assignee_filter: '', status_filter: 'all', closed_period: '' }), active, icon: () => <TicketSidebarIcon kind={view} active={active} /> };
+    const sidebarLinks = ticketSidebarNavigation({
+        role: ticketRole, canViewLeaderboard,
+        active: creationPage ? 'create' : adminView ? 'admin' : filters.view,
+        href: (view, name) => view === 'create' ? ticketRoute('create')
+            : ['faq', 'faq_approvals'].includes(view) ? route(name)
+            : ticketRoute('index', {view, branch_filter:'', location_filter:'', assignee_filter:'', status_filter:'all', closed_period:''}),
     });
-    if (employee || member || leader) sidebarLinks.splice(1, 0, { label: employee ? 'Create Ticket' : 'Create Ticket', href: ticketRoute('create'), active: creationPage, icon: () => <TicketSidebarIcon kind="create" active={creationPage} /> });
     // Both groups use the same denominator and authorized drill-down scope.
     const renderDashboardCards = cards => <div className="employee-ticket-stats">{cards.map(([key, label, color, caption, reportCount]) => {
         const count = reportCount ?? dashboardSummary?.[key] ?? 0;
@@ -583,7 +600,8 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                     ? <TicketHandover members={handoverMembers} handovers={handovers} today={handoverToday} />
                     : <TicketLocations branches={filterBranches} branchCodes={branchCodes} locations={ticketLocations} />}
             </main>
-        </SidebarLayout>;
+            <TicketFaqChat questions={faqQuestions}/>
+    </SidebarLayout>;
     }
 
     return <SidebarLayout activeModule="IT Ticketing Module" sidebarLinks={sidebarLinks}>
@@ -619,9 +637,18 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                     </dl></div>}
                     {(member || leader) && <section className="ticket-priority-dashboard" aria-labelledby="priority-dashboard-title">
                     <h3 id="priority-dashboard-title">Tickets by priority</h3><p>{member ? 'All tickets assigned to you' : 'All team tickets'} · Select a priority to view matching tickets.</p>
-                    <div className="ticket-priority-grid">{Object.entries(priorityLabels).map(([value, label]) => [value, label, ({ critical: 'red', high: 'yellow', medium: 'blue', low: 'green' })[value] || 'blue']).map(([value, label, color]) =>
-                        <Link key={value} className={`ticket-stat employee-stat-${color}`} href={ticketRoute('index', { view: member ? 'assigned' : 'all', priority_filter: value, branch_filter: '', location_filter: '', status_filter: 'all', closed_period: '', date_from: '', date_to: '' })}><span className="ticket-stat-label">{label}</span><strong>{prioritySummary?.[value] ?? 0}</strong></Link>
-                    )}</div>
+                    {/* Active choices and historical-only priorities stay separate, using the same live server props. */}
+                    {[['active', 'Active Priorities'], ['archived', 'Archived Priorities']].map(([group, title]) => {
+                        const entries = Object.entries(priorityLabels).filter(([key]) => (Object.hasOwn(selectablePriorityLabels, key)) === (group === 'active'));
+                        if (!entries.length) return null;
+                        return <section key={group} className="ticket-priority-group" aria-labelledby={`priority-${group}-title`}>
+                            <h4 id={`priority-${group}-title`}>{title}</h4>
+                            <div className="ticket-priority-grid">{entries.map(([value, label]) => {
+                                const color = group === 'archived' ? 'gray' : (({ critical: 'red', high: 'yellow', medium: 'blue', low: 'green' })[value] || 'blue');
+                                return <Link key={value} className={`ticket-stat employee-stat-${color}`} href={ticketRoute('index', { view: member ? 'assigned' : 'all', priority_filter: value, branch_filter: '', location_filter: '', status_filter: 'all', closed_period: '', date_from: '', date_to: '' })}><span className="ticket-stat-label">{label}</span><strong>{prioritySummary?.[value] ?? 0}</strong></Link>;
+                            })}</div>
+                        </section>;
+                    })}
                 </section>}
                 </section>
                 <section className="ticket-dashboard-group" aria-labelledby="dashboard-open-tickets">
@@ -629,7 +656,7 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                     {renderDashboardCards([
                         ['open', 'Open tickets', 'blue'], ['not_started', 'Not started', 'red'], ['in_progress', 'In progress', 'yellow'],
                         ['resolved', 'Resolved', 'green', 'Awaiting closure'],
-                        ...(leader ? [['unassigned', 'Unassigned active', 'blue', 'Not started or in progress', reports?.['Unassigned active']]] : []),
+                        ...(leader ? [['revision_requested', 'Pending revision', 'gray', 'Awaiting creator corrections'], ['unassigned', 'Unassigned active', 'blue', 'Not started or in progress', reports?.['Unassigned active']]] : []),
                     ])}
                 </section>
                 {member && <div className="ticket-member-own-rating" aria-label="Your resolver rating">
@@ -660,10 +687,13 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                     <label>Ticket subject<input required maxLength={180} value={form.data.subject} onChange={e => form.setData('subject', e.target.value)} /></label>
                     
                     
-                    <label>Affected system, equipment, application or service<input required maxLength={255} value={form.data.affected_asset} onChange={e => form.setData('affected_asset', e.target.value)} /></label>
-                    <label>Ticket category<select required value={form.data.category} onChange={e => form.setData('category', e.target.value)}><option value="" disabled>Select category</option>{categories.map(c => <option key={c} value={c}>{c}{categoryExamples[c] ? ` (e.g. ${categoryExamples[c]})` : ''}</option>)}</select></label>
+                    <label>Ticket category<select required value={form.data.category} onChange={e => form.setData('category', e.target.value)}><option value="" disabled>Select category</option><option value="asset" disabled={!myAssets.length}>Report an asset ({myAssets.length ? 'an item assigned to you' : 'no assets assigned to you'})</option>{categories.map(c => <option key={c} value={c}>{c}{categoryExamples[c] ? ` (e.g. ${categoryExamples[c]})` : ''}</option>)}</select></label>
+                    {/* An asset report is saved as a Hardware ticket linked to the chosen asset. */}
+                    {form.data.category === 'asset'
+                        ? <label>Your asset<select required value={form.data.asset_id} onChange={e => form.setData('asset_id', e.target.value)}><option value="" disabled>Select your asset</option>{myAssets.map(asset => <option key={asset.id} value={asset.id} disabled={asset.reported}>{asset.asset_tag} — {asset.name}{asset.reported ? ' (already reported)' : ''}</option>)}</select></label>
+                        : <label>Affected system, equipment, application or service<input required maxLength={255} value={form.data.affected_asset} onChange={e => form.setData('affected_asset', e.target.value)} /></label>}
                     {/* Initial priority starts the SLA target immediately; leadership can reclassify without resetting time. */}
-                    <label>Initial priority<select required value={form.data.priority} onChange={e => form.setData('priority', e.target.value)}><option value="" disabled>Select priority</option>{Object.entries(selectablePriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                    <label>Initial priority<select required value={form.data.priority} onChange={e => form.setData('priority', e.target.value)}><option value="" disabled>Select priority</option>{Object.entries(selectablePriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}{priorityDescriptions[value] ? ` - ${priorityDescriptions[value]}` : ''}</option>)}</select></label>
                     <label>Details of issue<textarea required rows={5} maxLength={10000} placeholder="Describe what happened or the service you need…" value={form.data.description} onChange={e => form.setData('description', e.target.value)} /></label>
                     
                     
@@ -679,7 +709,7 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                 {revisions && selected && <TicketRevisionForm key={selected.id} ticket={selected} onClose={() => setSelected(null)} />}
                 {!creationPage && !dashboard && !ranking && <section className="ticket-card ticket-list">
                     <div className="ticket-card-heading ticket-list-heading">
-                        <div><h2>{views.find(([v]) => v === filters.view)?.[1]}</h2><p>{`${tickets.total} request${tickets.total === 1 ? '' : 's'} · Track and review support tickets`}</p></div>
+                        <div><h2>{sidebarLinks.find(link => link.active)?.label || 'Tickets'}</h2><p>{`${tickets.total} request${tickets.total === 1 ? '' : 's'} · Track and review support tickets`}</p></div>
                         {(member || leader) && <TicketWorkbookControls leader={leader} pending={pendingImport} ticketRoute={ticketRoute} view={filters.view} search={search} />}
                     </div>
                     <>
@@ -690,7 +720,7 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                             <form className="ticket-search" onSubmit={e => { e.preventDefault(); router.get(ticketRoute('index', { view: filters.view, search }), {}, { preserveState: true }); }}><input aria-label="Search tickets" placeholder="Search ticket ID, subject or description…" maxLength={180} value={search} onChange={e => setSearch(e.target.value)} /><button className="ticket-secondary">Search</button></form>
                             {/* Dashboard cards and this selector share the same server-side filter. */}
                             {!revisions && <label className="ticket-page-size">Ticket status<select value={filters.status_filter || 'all'} onChange={e => router.get(ticketRoute('index', { view: filters.view, search, status_filter: e.target.value, closed_period: '' }), {}, { preserveState: true, preserveScroll: true })}>
-                                {Object.entries({ all: 'All statuses', open: 'Open tickets', closed: 'Closed tickets', not_started: 'Not started', in_progress: 'In progress', resolved: 'Resolved', ...(!employee ? { revision_requested: 'Pending revision', rejected: 'Denied' } : {}), ...(leader ? { unassigned: 'Unassigned active' } : {}) }).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                {Object.entries({ all: 'All statuses', open: 'Open tickets', closed: 'Closed tickets', not_started: 'Not started', in_progress: 'In progress', resolved: 'Resolved', ...(!employee ? { revision_requested: 'Pending revision', rejected: 'Rejected' } : {}), ...(leader ? { unassigned: 'Unassigned active' } : {}) }).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                             </select></label>}
                             <label className="ticket-page-size">Priority<select value={filters.priority_filter || 'all'} onChange={e => router.get(ticketRoute('index', { view: filters.view, search, priority_filter: e.target.value }), {}, { preserveState: true, preserveScroll: true })}>
                                 {Object.entries({ all: 'All priorities', ...priorityLabels }).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -741,7 +771,7 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                         </div>
                         </div>
                         <div className="ticket-tile-grid" aria-label="Tickets">
-                            {tickets.data.map(ticket => <TicketTile key={ticket.id} ticket={ticket} action={actionForTicket(ticket)} onOpen={() => openTicket(ticket)} />)}
+                            {tickets.data.map(ticket => <TicketTile key={ticket.id} ticket={ticket} action={actionForTicket(ticket)} onOpen={() => openTicket(ticket)} onReview={setReviewTicket} />)}
                         </div>
                         <div className="ticket-list-table-wrap">
                             <table className="ticket-list-table" role="table" aria-label="Tickets">
@@ -755,7 +785,7 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
                                     const action = actionForTicket(t);
                                     const openRow = () => openTicket(t);
                                     return <tr role="row" key={t.id}>
-                                        <td role="cell" data-label="Ticket subject" className="ticket-subject-cell"><span className="ticket-number">#{t.ticket_code}</span><strong><button type="button" className="ticket-subject-trigger" onClick={openRow}>{t.subject}</button></strong><button type="button" className="ticket-edit" aria-label={`${action} ticket: ${t.subject}`} onClick={openRow}>{action}</button></td>
+                                        <td role="cell" data-label="Ticket subject" className="ticket-subject-cell"><span className="ticket-number">#{t.ticket_code}</span><strong><button type="button" className="ticket-subject-trigger" onClick={openRow}>{t.subject}</button></strong><TicketRowActions ticket={t} action={action} onOpen={openRow} onReview={setReviewTicket} /></td>
                                         <td role="cell" data-label="Ticket description" className="ticket-description-cell"><p className="ticket-description">{t.description}</p><details className="ticket-intake-expand"><summary>Request details</summary><TicketIntakeDetails ticket={t} /></details></td>
                                         <td role="cell" data-label="Category"><span className="ticket-category">{t.category}</span></td>
                                         <td role="cell" data-label="Status"><span className={`ticket-status ${t.status}`}>{labels[t.status]}</span></td>
@@ -780,7 +810,9 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
             </div>
         </main>
         {receipt && <TicketSubmissionAcknowledgement ticket={receipt} supportHours={slaPolicy} onClose={() => setReceipt(null)} />}
-        {!receipt && !selected && !creationPage && <TicketFeedbackQueue key={`${actor.id}`} tickets={pendingFeedback} ticketRoute={ticketRoute} />}
+        {!receipt && !selected && !reviewTicket && !creationPage && <TicketFeedbackQueue key={`${actor.id}`} tickets={pendingFeedback.filter(ticket=>!manualFeedbackDone.includes(ticket.id))} ticketRoute={ticketRoute} />}
+        {reviewTicket && <TicketRatingDialog key={reviewTicket.id} ticket={reviewTicket} remaining={1} ticketRoute={ticketRoute} onSkip={skipManualReview} onDone={finishManualReview} />}
         {selected && !revisions && <TicketEditor key={selected.id} ticket={selected} role={ticketRole} members={members} canAssignDuringHandover={canAssignDuringHandover} handoverMembers={handoverMembers} actor={actor} ticketRoute={ticketRoute} onClose={() => setSelected(null)} />}
+        <TicketFaqChat questions={faqQuestions}/>
     </SidebarLayout>;
 }

@@ -63,12 +63,26 @@ Route::get('/a/{code}', [\App\Http\Controllers\AssetPhotoController::class, 'sho
     ->middleware('throttle:60,1')
     ->name('assets.qr');
 
+// The picture alone. Excel loads every photo in a masterlist at once, so it has its own, higher limit.
+Route::get('/a/{code}/photo', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicPhotoByQrCode'])
+    ->where('code', '[A-Za-z0-9]{6,16}')
+    ->middleware('throttle:1200,1,asset-photo')
+    ->name('assets.qr.photo');
+
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/notifications/ticketing-feed', function (Request $request) {
         $query = NotificationController::ticketRecipient($request)->notifications()->where('type', \App\Notifications\TicketNotification::class);
         return response()->json([
             'notifications' => (clone $query)->latest()->limit(30)->get(),
             'unread' => (clone $query)->whereNull('read_at')->count(),
+            // The regular bell, in the same check so the page does not have to ask twice.
+            'portal' => [
+                'notifications' => NotificationController::portalNotifications($request->user())->latest()->limit(20)->get(),
+                // One query for both numbers: every open page asks this every 10 seconds.
+                ...NotificationController::portalNotifications($request->user())->reorder()->toBase()
+                    ->selectRaw('COUNT(*) AS total, COUNT(*) - COUNT(read_at) AS unread')->get()
+                    ->map(fn ($row) => ['unread' => (int) $row->unread, 'total' => (int) $row->total])->first(),
+            ],
         ]);
     })->middleware('throttle:30,1')->name('notifications.ticketing-feed');
 
@@ -82,15 +96,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/spreadsheet-import/read', [\App\Http\Controllers\SpreadsheetImportController::class, 'read'])->middleware('throttle:20,1');
     Route::post('/spreadsheet-import/template', [\App\Http\Controllers\SpreadsheetImportController::class, 'template'])->middleware('throttle:20,1');
 
-    Route::post('/task-module/preview-activity', function (Request $request) {
-        abort_unless(app()->environment(['local','testing']) && config('task_module.preview_enabled') && strtolower(trim($request->user()->role?->name ?? ''))==='admin',403);
-        $data=$request->validate(['person'=>'required|string|max:255','events'=>'required|array|max:30','events.*.action'=>'required|string|max:255','events.*.title'=>'required|string|max:255']);
-        foreach($data['events'] as $event) \App\Services\LoggerService::log('Task Module','Preview: '.$event['action'],'[Admin preview as '.$data['person'].'] '.$event['title']);
-        return response()->noContent();
-    })->middleware('throttle:60,1')->name('tasks.preview-activity');
     Route::get('/task-module/settings/task-ids', [\App\Http\Controllers\TaskIdSettingsController::class,'show'])->name('tasks.ids.show');
     Route::post('/task-module/settings/task-ids', [\App\Http\Controllers\TaskIdSettingsController::class,'update'])->name('tasks.ids.update');
     Route::get('/task-module/records', [\App\Http\Controllers\TaskModuleController::class, 'index'])->name('tasks.records.index');
+    Route::get('/task-module/settings/scoring', [\App\Http\Controllers\TaskScoringController::class,'show'])->name('tasks.scoring.show');
+    Route::post('/task-module/settings/scoring', [\App\Http\Controllers\TaskScoringController::class,'update'])->name('tasks.scoring.update');
     Route::get('/task-module/leaderboard', [\App\Http\Controllers\TaskModuleController::class, 'leaderboard'])->middleware('throttle:30,1')->name('tasks.records.leaderboard');
     Route::post('/task-module/records', [\App\Http\Controllers\TaskModuleController::class, 'store'])->middleware('throttle:60,1')->name('tasks.records.store');
     Route::post('/task-module/turnover-batch', [\App\Http\Controllers\TaskModuleController::class, 'turnoverBatch'])->middleware('throttle:20,1')->name('tasks.turnover.batch');
@@ -106,7 +116,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         $serverReady = config('task_module.server_enabled') && \Illuminate\Support\Facades\Schema::hasTable('task_module_records') && \Illuminate\Support\Facades\Schema::hasTable('task_module_events');
         abort_if(app()->environment('production') && !$serverReady, 503, 'Shared Task Module storage must be configured before use.');
         abort_if($request->query('view') === 'Workspace Setup' && !$isTaskAdmin, 403);
+        abort_if($request->query('view') === 'Team Progress' && !\App\Services\TaskScoring::canView($request->user()),403);
         return Inertia::render('Tasks/Index', [
+            'taskLeaderboardAllowed' => \App\Services\TaskScoring::canView($request->user()),
             'taskIdFormat' => \App\Services\TaskIdSettings::current(),
             'taskAdmin' => $isTaskAdmin,
             'taskViewer' => [
@@ -140,6 +152,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
     })->name('tasks.index');
 
     Route::prefix('tickets')->name('tickets.')->group(function () {
+        Route::get('/faq/{faq}', [\App\Http\Controllers\TicketFaqController::class, 'show'])->whereNumber('faq')->name('faq.show');
+        Route::get('/admin/faqs', [\App\Http\Controllers\TicketFaqController::class, 'index'])->name('faq.admin');
+        Route::get('/admin/faqs/approvals', [\App\Http\Controllers\TicketFaqController::class, 'approvals'])->name('faq.approvals');
+        Route::patch('/admin/faqs/approvals/{edit}', [\App\Http\Controllers\TicketFaqController::class, 'review'])->whereNumber('edit')->name('faq.review');
+        Route::delete('/admin/faqs/{faq}', [\App\Http\Controllers\TicketFaqController::class, 'destroy'])->whereNumber('faq')->name('faq.destroy');
+        Route::post('/admin/faqs', [\App\Http\Controllers\TicketFaqController::class, 'store'])->name('faq.store');
+        Route::patch('/admin/faqs/{faq}', [\App\Http\Controllers\TicketFaqController::class, 'update'])->whereNumber('faq')->name('faq.update');
+
         // Record IDs are numeric: unknown text paths must not match write-only endpoints.
         // Named screen paths share the existing role and filter checks.
         foreach (['dashboard', 'all', 'open', 'closed', 'assigned', 'leaderboard', 'locations', 'revisions', 'handover', 'admin'] as $view) {
@@ -351,8 +371,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/notifications/clear', [NotificationController::class, 'clear'])->name('notifications.clear');
     Route::get('/notifications/load-more', [NotificationController::class, 'loadMore'])->name('notifications.load-more');
     Route::get('/admin/asset-masterlist', [\App\Http\Controllers\Admin\AssetController::class, 'masterlist'])->name('admin.asset-masterlist');
-    Route::get('/asset-masterlist/export', [\App\Http\Controllers\Admin\AssetController::class, 'export'])->name('masterlist.export');
-    Route::get('/asset-masterlist/pdf', [\App\Http\Controllers\Admin\AssetController::class, 'pdf'])->name('masterlist.pdf');
+    Route::get('/asset-masterlist/pdf', [\App\Http\Controllers\Admin\AssetExportController::class, 'pdf'])->name('masterlist.pdf');
 });
 
 
@@ -473,18 +492,24 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/history', [\App\Http\Controllers\Admin\AssetHistoryController::class, 'index'])->name('.assets.history');
 
     Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-transfer');
-    Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
+    Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
     Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.unassign');
+    Route::post('/assets/set', [\App\Http\Controllers\Admin\AssetSetController::class, 'store'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.set');
+    Route::post('/assets/set/remove', [\App\Http\Controllers\Admin\AssetSetController::class, 'remove'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.set.remove');
     Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.accountability');
-    Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetController::class, 'import'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import');
-    Route::post('/assets/import-workbook', [\App\Http\Controllers\Admin\AssetController::class, 'importSpreadsheet'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-workbook');
+    Route::post('/assets/export-tasks', [\App\Http\Controllers\Admin\AssetTaskController::class, 'export'])->name('.assets.tasks.export');
+    Route::get('/assets/tasks/{task}', [\App\Http\Controllers\Admin\AssetTaskController::class, 'show'])->name('.assets.tasks.show');
+    Route::get('/assets/tasks/{task}/download', [\App\Http\Controllers\Admin\AssetTaskController::class, 'download'])->name('.assets.tasks.download');
+    Route::post('/assets/import-workbook', [\App\Http\Controllers\Admin\AssetImportController::class, 'importSpreadsheet'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-workbook');
     Route::get('/assets/import-batches', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'index'])->name('.assets.import-batches');
     Route::get('/assets/import-batches/{batch}/download', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'download'])->name('.assets.import-batches.download');
     Route::post('/assets/import-batches/{batch}/reverse', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'reverse'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-batches.reverse');
-    Route::post('/assets/log-template', [\App\Http\Controllers\Admin\AssetController::class, 'logTemplateDownload'])->name('.assets.log-template');
-    Route::get('/assets/import-template', [\App\Http\Controllers\Admin\AssetController::class, 'downloadTemplate'])->name('.assets.template');
-    Route::post('/assets/log-export', [\App\Http\Controllers\Admin\AssetController::class, 'logExport'])->name('.assets.log-export');
+    Route::post('/assets/log-template', [\App\Http\Controllers\Admin\AssetImportController::class, 'logTemplateDownload'])->name('.assets.log-template');
+    Route::get('/assets/import-template', [\App\Http\Controllers\Admin\AssetImportController::class, 'downloadTemplate'])->name('.assets.template');
+    Route::post('/assets/log-export', [\App\Http\Controllers\Admin\AssetExportController::class, 'logExport'])->name('.assets.log-export');
 
+    Route::get('/assets/missing-details', [\App\Http\Controllers\Admin\AssetMissingDetailsController::class, 'index'])->name('.assets.missing-details');
+    Route::post('/assets/missing-details', [\App\Http\Controllers\Admin\AssetMissingDetailsController::class, 'fill'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.missing-details.fill');
     Route::get('/assets/settings', [AssetSettingsController::class, 'index'])->name('.assets.settings');
     Route::post('/assets/settings/options', [AssetSettingsController::class, 'storeOption'])->name('.assets.settings.options.store');
     Route::put('/assets/settings/options/{option}', [AssetSettingsController::class, 'updateOption'])->name('.assets.settings.options.update');
@@ -494,7 +519,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::delete('/assets/settings/locations/{location}', [AssetSettingsController::class, 'destroyLocation'])->name('.assets.settings.locations.destroy');
     Route::put('/assets/settings/branches/{branch}/tag-prefix', [AssetSettingsController::class, 'updateBranchPrefix'])->name('.assets.settings.branch-prefixes.update');
 
-    Route::get('/assets/{asset}/sticker', [\App\Http\Controllers\Admin\AssetController::class, 'sticker'])->name('.assets.sticker');
+    Route::get('/assets/{asset}/sticker', [\App\Http\Controllers\Admin\AssetExportController::class, 'sticker'])->name('.assets.sticker');
     Route::get('/assets/{asset}/accountability-history', [\App\Http\Controllers\Admin\AssetController::class, 'accountabilityHistory'])->name('.assets.accountability-history');
     // Paper acknowledgments record a fact without changing holders, so they are not queued for approval.
     Route::post('/assets/assignments/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paperBulk'])->name('.assets.assignments.acknowledge-paper-bulk');
@@ -503,15 +528,17 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/staff-requests/{staffRequest}/confirm-return', [\App\Http\Controllers\Admin\AssetStaffRequestController::class, 'confirmReturn'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.confirm-return');
     Route::post('/assets/assignments/{assignment}/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paper'])->name('.assets.assignments.acknowledge-paper');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
-    Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetController::class, 'archived'])->name('.assets.archived');
-    Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
-    Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive');
-    Route::get('/assets/archived/{archivedAsset}/proof', [\App\Http\Controllers\Admin\AssetController::class, 'archivedProof'])->name('.assets.archived.proof');
-    Route::post('/assets/archived/{archivedAsset}/restore', [\App\Http\Controllers\Admin\AssetController::class, 'restore'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archived.restore');
-    Route::get('/assets/stickers', [\App\Http\Controllers\Admin\AssetController::class, 'stickers'])->name('.assets.stickers');
-    Route::get('/assets/stickers/pdf', [\App\Http\Controllers\Admin\AssetController::class, 'stickerPdf'])->name('.assets.stickers.pdf');
+    Route::post('/assets/rows/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'rows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.rows');
+    Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archived'])->name('.assets.archived');
+    Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
+    Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive');
+    Route::get('/assets/archived/{archivedAsset}/proof', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archivedProof'])->name('.assets.archived.proof');
+    Route::post('/assets/archived/{archivedAsset}/restore', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'restore'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archived.restore');
+    Route::get('/assets/stickers', [\App\Http\Controllers\Admin\AssetExportController::class, 'stickers'])->name('.assets.stickers');
+    Route::get('/assets/stickers/pdf', [\App\Http\Controllers\Admin\AssetExportController::class, 'stickerPdf'])->name('.assets.stickers.pdf');
     Route::get('/asset-entry', [\App\Http\Controllers\Admin\AssetController::class, 'entry'])->name('.assets.entry');
-    Route::match(['get', 'post'], '/assets/export-excel', [\App\Http\Controllers\Admin\AssetController::class, 'exportExcel'])->name('.assets.export-excel');
+    Route::match(['get', 'post'], '/assets/export-excel', [\App\Http\Controllers\Admin\AssetExportController::class, 'exportExcel'])->name('.assets.export-excel');
+    Route::get('/assets/shared-team', [\App\Http\Controllers\Admin\AssetController::class, 'sharedTeam'])->name('.assets.shared-team');
     Route::get('/assets/next-tag', [\App\Http\Controllers\Admin\AssetController::class, 'nextTag'])->name('.assets.next-tag');
     Route::post('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'store'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.store');
     Route::put('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'update'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.update');

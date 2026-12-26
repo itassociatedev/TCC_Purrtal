@@ -17,6 +17,12 @@ return [
      */
     'acknowledgment_enabled' => (bool) env('ASSET_ACKNOWLEDGMENT_ENABLED', false),
 
+    /*
+     * Departments whose people move between branches. A shared asset of one of these belongs to the whole
+     * department, whatever branch the asset is in. Every other department counts per branch.
+     */
+    'roving_departments' => ['Information Technology', 'Audit'],
+
     /* Issue types an employee can pick when reporting a problem with an asset. */
     'issue_types' => ['damaged', 'needs_repair', 'lost', 'stolen', 'other'],
 ];

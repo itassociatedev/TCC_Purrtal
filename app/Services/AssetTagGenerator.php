@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ArchivedAsset;
 use App\Models\Asset;
 use App\Models\AssetPhotoSubmission;
 use App\Models\Branch;
@@ -39,8 +40,7 @@ class AssetTagGenerator
         // Only look up stored codes when a booted app with a database is available. A plain
         // unit test may run after a Laravel test has torn its app down but left it registered.
         if (Facade::getFacadeApplication()?->bound('db.schema')
-            && Schema::hasTable('branches')
-            && Schema::hasColumn('branches', 'code')) {
+            && self::branchesHaveCodes()) {
             $storedCode = Branch::query()
                 ->whereRaw('LOWER(name) = ?', [strtolower($branch)])
                 ->orWhereRaw('UPPER(code) = ?', [strtoupper($branch)])
@@ -67,36 +67,78 @@ class AssetTagGenerator
         return null;
     }
 
-    /** Highest tag number in use for a branch code (saved assets and new assets still waiting for photo approval). */
-    public function highest(string $code): int
+    /** Remembered for the request: an import asks this for every row. */
+    private static function branchesHaveCodes(): bool
     {
-        $tags = Asset::where('asset_tag', 'like', $code.'-%')->pluck('asset_tag')->all();
+        return once(fn () => Schema::hasTable('branches') && Schema::hasColumn('branches', 'code'));
+    }
 
-        $pending = AssetPhotoSubmission::where('submission_type', 'new_asset')
+    /** Like codeForBranch(), but a sub-location gives its main branch: FPV Facility (MPF) gives MKT. */
+    public static function mainBranchCode(?string $branch): ?string
+    {
+        $code = self::codeForBranch($branch);
+        $parent = $code ? AssetBranchLocationService::parentBranchName($code) : null;
+
+        return $parent ? self::codeForBranch($parent) : $code;
+    }
+
+    /** Tags of new assets still waiting for photo approval. They are not in the assets table yet, but they are taken. */
+    public static function waitingTags(): array
+    {
+        return AssetPhotoSubmission::where('submission_type', 'new_asset')
             ->where('status', 'pending')
             ->get()
             ->map(fn ($submission) => $submission->asset_data['asset_tag'] ?? null)
             ->filter()
+            ->values()
             ->all();
+    }
+
+    public static function isWaiting(string $tag): bool
+    {
+        return in_array(strtolower($tag), array_map('strtolower', self::waitingTags()), true);
+    }
+
+    /** Tags of archived assets, kept so the asset can be restored. An undone import gives its tags back: the same list may be imported again. */
+    private static function archivedTags()
+    {
+        return ArchivedAsset::where(fn ($query) => $query->whereNull('archive_reason')
+            ->orWhere('archive_reason', '!=', AssetArchiver::REASON_IMPORT_REVERSAL));
+    }
+
+    public static function isArchived(string $tag): bool
+    {
+        return self::archivedTags()->where('asset_tag', $tag)->exists();
+    }
+
+    /**
+     * Highest tag number in use for a branch code (saved and archived assets, and new assets still waiting for photo approval).
+     * $latest also sees tags other people saved after the current transaction started.
+     */
+    public function highest(string $code, bool $latest = false): int
+    {
+        $tags = fn ($query) => $query->where('asset_tag', 'like', $code.'-%')
+            ->when($latest, fn ($query) => $query->sharedLock())
+            ->pluck('asset_tag')->all();
 
         $highest = 0;
-        foreach (array_merge($tags, $pending) as $tag) {
+        foreach (array_merge($tags(Asset::query()), $tags(self::archivedTags()), self::waitingTags()) as $tag) {
             $highest = max($highest, self::highestNumber($code, (string) $tag));
         }
 
         return $highest;
     }
 
-    /** Next free tag for a branch code, counting saved assets and new assets still waiting for photo approval. */
+    /** Next free tag for a branch code, counting saved and archived assets, and new assets still waiting for photo approval. */
     public function next(string $code): string
     {
         return self::format($code, $this->highest($code) + 1);
     }
 
     /** The next $count consecutive tags for a branch code (GH-00456, GH-00457, ...). */
-    public function nextMany(string $code, int $count): array
+    public function nextMany(string $code, int $count, bool $latest = false): array
     {
-        $highest = $this->highest($code);
+        $highest = $this->highest($code, $latest);
 
         return array_map(fn (int $i) => self::format($code, $highest + $i), range(1, max(1, $count)));
     }

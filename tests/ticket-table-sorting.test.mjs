@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 // Execute the table handlers with deterministic transport/state doubles.
 const source = readFileSync(new URL('../resources/js/Pages/Tickets/Index.jsx', import.meta.url), 'utf8');
-const body = source.slice(source.indexOf('    const clearTicketFilters ='), source.indexOf('    // Show only the views', source.indexOf('    const clearTicketFilters =')));
+const body = source.slice(source.indexOf('    const clearTicketFilters ='), source.indexOf('    // Main ticket and FAQ pages', source.indexOf('    const clearTicketFilters =')));
 const requests = [], state = {};
 const filters = { view: 'all', sort: 'created_at', direction: 'desc', sort_active: false };
 const { sortTickets, clearTicketFilters } = new Function('filters', 'search', 'router', 'ticketRoute', 'setDateFrom', 'setDateTo', 'setSearch', body + '; return { sortTickets, clearTicketFilters };')(

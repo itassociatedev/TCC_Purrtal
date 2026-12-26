@@ -38,6 +38,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        \Illuminate\Support\Facades\Queue::looping(function ($event) {
+            if ($event->connectionName === 'assets') \App\Support\AssetTask::workerSeen();
+        });
+
         \Maatwebsite\Excel\Writer::listen(\Maatwebsite\Excel\Events\BeforeWriting::class,
             fn ($event) => \App\Support\WorkbookLayout::prepare($event->writer->getDelegate()));
 
