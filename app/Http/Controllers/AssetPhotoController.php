@@ -182,12 +182,12 @@ class AssetPhotoController extends Controller
                     $asset = new Asset;
                     $assetData = $locked->asset_data ?? [];
                     $accountability = $assetData['_accountability'] ?? null;
-                    $accountabilityType = $accountability['type'] ?? $assetData['accountability_type'] ?? 'personal';
+                    $accountabilityType = $accountability['type'] ?? $assetData['accountability_type'] ?? 'individual';
                     $accountableIds = array_values(array_unique(array_map(
                         'intval',
                         $accountability['user_ids'] ?? array_filter([$assetData['user_id'] ?? null])
                     )));
-                    if ($accountabilityType === 'personal') {
+                    if ($accountabilityType === 'individual') {
                         $accountableIds = array_slice($accountableIds, 0, 1);
                     }
                     $teamLeaderId = $accountabilityType === 'shared'
@@ -245,7 +245,7 @@ class AssetPhotoController extends Controller
                         if ($changesHolder) {
                             app(AssetAccountabilityService::class)->assign(
                                 $asset,
-                                'personal',
+                                'individual',
                                 $newHolderId ? [$newHolderId] : [],
                                 $newHolderId,
                                 $this->photoAccountabilityContext($locked)

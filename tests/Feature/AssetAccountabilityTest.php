@@ -104,14 +104,14 @@ class AssetAccountabilityTest extends TestCase
         $old = User::factory()->create();
         $new = User::factory()->create(['name' => 'New Person']);
         $asset = Asset::create(['name' => 'Laptop', 'asset_tag' => 'MKT-00011', 'condition' => 'Good', 'asset_status' => 'Assigned', 'user_id' => $old->id]);
-        $asset->accountableUsers()->sync([$old->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+        $asset->accountableUsers()->sync([$old->id => ['is_team_leader' => false, 'accountability_type' => 'individual']]);
 
         $this->actingAs($this->admin())
             ->put(route('admin.assets.update', $asset), $this->editPayload($asset, ['user_id' => $new->id]))
             ->assertSessionHasNoErrors();
 
         $this->assertSame('New Person', $asset->fresh()->assigned_personnel);
-        $this->assertSame([$new->id => [false, 'personal']], $this->holders($asset));
+        $this->assertSame([$new->id => [false, 'individual']], $this->holders($asset));
     }
 
     public function test_edit_keeps_free_text_personnel_of_an_imported_asset(): void
@@ -137,7 +137,7 @@ class AssetAccountabilityTest extends TestCase
 
         // The form always sends both keys; empty means "not changed".
         $this->actingAs($this->admin())->post(route('admin.assets.bulk-transfer'), [
-            'ids' => [$asset->id], 'accountability_type' => 'personal', 'user_id' => $new->id,
+            'ids' => [$asset->id], 'accountability_type' => 'individual', 'user_id' => $new->id,
             'user_ids' => [$new->id], 'team_leader_id' => $new->id, 'branch' => '', 'department' => '',
         ])->assertSessionHasNoErrors();
 
@@ -153,7 +153,7 @@ class AssetAccountabilityTest extends TestCase
     {
         $holder = User::factory()->create(['name' => 'Carl Ong']);
         $asset = Asset::create(['name' => 'Monitor', 'asset_tag' => 'MKT-00020', 'user_id' => $holder->id, 'assigned_personnel' => 'Carl Ong']);
-        $asset->accountableUsers()->sync([$holder->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+        $asset->accountableUsers()->sync([$holder->id => ['is_team_leader' => false, 'accountability_type' => 'individual']]);
 
         $this->actingAs($this->admin())->post(route('admin.assets.unassign'), ['ids' => [$asset->id]])->assertSessionHasNoErrors();
 
@@ -182,7 +182,7 @@ class AssetAccountabilityTest extends TestCase
         $asset = Asset::where('asset_tag', 'MKT-00100')->firstOrFail();
         $this->assertSame($employee->id, $asset->user_id);
         $this->assertSame('Ana Cruz', $asset->assigned_personnel);
-        $this->assertSame([$employee->id => [false, 'personal']], $this->holders($asset));
+        $this->assertSame([$employee->id => [false, 'individual']], $this->holders($asset));
     }
 
     public function test_workbook_import_keeps_unmatched_personnel_as_text_without_a_pivot_row(): void
@@ -220,14 +220,14 @@ class AssetAccountabilityTest extends TestCase
         $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00030']);
 
         $this->actingAs($associate)->post(route('admin.assets.accountability', $asset), [
-            'type' => 'personal', 'user_ids' => [$employee->id], 'team_leader_id' => $employee->id,
+            'type' => 'individual', 'user_ids' => [$employee->id], 'team_leader_id' => $employee->id,
         ])->assertSessionHasNoErrors();
         $this->assertSame([], $this->holders($asset));
 
         $change = AssetChangeRequest::where('requested_by', $associate->id)->firstOrFail();
         $this->actingAs($supervisor)->post(route('admin.assets.approvals.approve', $change))->assertSessionHasNoErrors();
 
-        $this->assertSame([$employee->id => [false, 'personal']], $this->holders($asset));
+        $this->assertSame([$employee->id => [false, 'individual']], $this->holders($asset));
         $log = SystemLog::where('module', AssetAccountabilityService::LOG_MODULE)->latest('id')->firstOrFail();
         $this->assertSame($supervisor->id, $log->user_id);
         $this->assertStringContainsString('Requested by Ivy Associate', $log->description);
@@ -242,7 +242,7 @@ class AssetAccountabilityTest extends TestCase
         [$a, $b] = User::factory()->count(2)->create();
 
         $this->expectException(ValidationException::class);
-        app(AssetAccountabilityService::class)->assign($asset, 'personal', [$a->id, $b->id], $a->id, $this->ctx());
+        app(AssetAccountabilityService::class)->assign($asset, 'individual', [$a->id, $b->id], $a->id, $this->ctx());
     }
 
     public function test_service_requires_a_leader_for_shared(): void
@@ -261,7 +261,7 @@ class AssetAccountabilityTest extends TestCase
         $member = User::factory()->create(['name' => 'Ben Dy']);
         $leader = User::factory()->create(['name' => 'Ana Cruz']);
         $asset = Asset::create(['name' => 'Laptop', 'asset_tag' => 'MKT-LAP-0012', 'branch' => 'Makati', 'department' => 'Finance', 'area' => 'Lobby', 'user_id' => $previous->id]);
-        $asset->accountableUsers()->sync([$previous->id => ['is_team_leader' => false, 'accountability_type' => 'personal']]);
+        $asset->accountableUsers()->sync([$previous->id => ['is_team_leader' => false, 'accountability_type' => 'individual']]);
 
         app(AssetAccountabilityService::class)->assign($asset, 'shared', [$member->id], $leader->id, $this->ctx($actor));
 
@@ -271,7 +271,7 @@ class AssetAccountabilityTest extends TestCase
         $this->assertSame(['Makati', 'Finance', 'Lobby'], [$fresh->branch, $fresh->department, $fresh->area]);
 
         $log = SystemLog::where('module', AssetAccountabilityService::LOG_MODULE)->latest('id')->firstOrFail();
-        $this->assertStringContainsString('MKT-LAP-0012: personal → shared. Holders: Ben Dy, Ana Cruz (leader). Previously: Carl Ong.', $log->description);
+        $this->assertStringContainsString('MKT-LAP-0012: individual → shared. Holders: Ben Dy, Ana Cruz (leader). Previously: Carl Ong.', $log->description);
     }
 
     public function test_service_does_nothing_when_holders_are_unchanged(): void
@@ -280,9 +280,9 @@ class AssetAccountabilityTest extends TestCase
         $asset = Asset::create(['name' => 'Desk', 'asset_tag' => 'MKT-00042']);
         $service = app(AssetAccountabilityService::class);
 
-        $service->assign($asset, 'personal', [$a->id], $a->id, $this->ctx());
+        $service->assign($asset, 'individual', [$a->id], $a->id, $this->ctx());
         $logs = SystemLog::count();
-        $service->assign($asset->fresh(), 'personal', [$a->id], $a->id, $this->ctx());
+        $service->assign($asset->fresh(), 'individual', [$a->id], $a->id, $this->ctx());
 
         $this->assertSame($logs, SystemLog::count());
     }
