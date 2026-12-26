@@ -143,32 +143,29 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
             activeModule="Assets"
             sidebarLinks={assetLinks}
             activeSidebarLinkLabel="Settings"
-            header={
-                <div className="flex w-full flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                    <h2 className="shrink-0 text-xl font-semibold leading-tight text-gray-800">Asset Settings</h2>
-                    <nav aria-label="Asset settings sections" className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 lg:max-w-[64rem]">
+            header={<h2 className="text-xl font-semibold leading-tight text-gray-800">Asset Settings</h2>}
+        >
+            <Head title="Asset Settings" />
+            <div className="min-h-[calc(100dvh-14rem)] pb-6">
+                <div className="mx-auto max-w-[100rem] sm:px-6 lg:px-8">
+                    <nav aria-label="Asset settings sections" role="tablist" className="mb-4 flex flex-wrap gap-2 border-b border-gray-200">
                         {sections.map(section => (
                             <button
                                 key={section.key}
                                 type="button"
-                                aria-current={activeSection === section.key ? 'page' : undefined}
+                                role="tab"
+                                aria-selected={activeSection === section.key}
                                 onClick={() => { setActiveSection(section.key); setCurrentPage(1); resetForm(); }}
-                                className={`rounded-md border px-3 py-2.5 text-xs font-black uppercase tracking-wide transition ${
+                                className={`border-b-2 px-4 py-3 text-sm font-bold transition ${
                                     activeSection === section.key
-                                        ? 'border-indigo-300 bg-white text-gray-900 shadow-sm ring-1 ring-indigo-100'
-                                        : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                                        ? 'border-indigo-600 text-indigo-700'
+                                        : 'border-transparent text-gray-500 hover:text-gray-700'
                                 }`}
                             >
                                 {section.label}
                             </button>
                         ))}
                     </nav>
-                </div>
-            }
-        >
-            <Head title="Asset Settings" />
-            <div className="min-h-[calc(100dvh-14rem)] pb-6">
-                <div className="mx-auto max-w-[100rem] sm:px-6 lg:px-8">
                     <section className="flex min-h-[calc(100dvh-14rem)] flex-col rounded-xl border border-gray-200 bg-white shadow-sm">
                         <div className="flex flex-1 flex-col p-4 sm:p-5 lg:p-6">
                             {flash.success && <div role="status" className="mb-3 shrink-0 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{flash.success}</div>}

@@ -186,10 +186,10 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                 </select>
                             </label>
                         </>}
-                    </div>
-                    <div className="mt-3 flex flex-wrap justify-end gap-2">
-                        <button type="button" onClick={clearFilters} disabled={!hasActiveFilters} className="rounded-md border border-gray-300 px-4 py-2 text-sm font-bold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50">Clear filters</button>
-                        <button type="submit" className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700">Apply filters</button>
+                        <div className="flex flex-wrap items-end justify-end gap-2 sm:col-span-2 xl:col-span-2">
+                            <button type="button" onClick={clearFilters} disabled={!hasActiveFilters} className="rounded-md border border-gray-300 px-4 py-2 text-sm font-bold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50">Clear filters</button>
+                            <button type="submit" className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700">Apply filters</button>
+                        </div>
                     </div>
                 </form>
 
