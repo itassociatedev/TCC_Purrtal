@@ -90,7 +90,7 @@ class HrRequestController extends Controller
         // HR Assistants can pass this gate and see the data
         $this->checkHrAccess();
 
-        $requests = HrRequest::with('user')->latest()->get();
+        $requests = HrRequest::with('user:id,name,email')->latest()->get();
         
         return Inertia::render('HR/Admin/HRAdminOverview', [
             'requests' => $requests
