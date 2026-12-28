@@ -21,6 +21,20 @@ import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows'
 const areaOf = asset => asset.area;
 const peopleOf = asset => asset.assigned_to;
 
+/** Never says 0% when something was sent, or 100% while something is missing. */
+const shareOf = (part, total) => (part && part * 100 < total ? 'less than 1%' : `${total ? Math.floor((part / total) * 100) : 0}%`);
+
+/** Green has a photo, orange waits for review. A few among thousands would be thinner than a hair, so each keeps a visible width. */
+function PhotoBar({ withPhoto, pending, total, loading, className }) {
+    return (
+        <span className={`flex w-full overflow-hidden rounded-full bg-gray-200 ${className}`}>
+            {[[withPhoto, 'bg-emerald-500'], [pending, 'bg-amber-400']].map(([count, color]) => (
+                <span key={color} className={`block h-full transition-[width] duration-300 ${color} ${loading ? '' : 'bar-fill'}`} style={{ width: `${total && !loading ? (count / total) * 100 : 0}%`, minWidth: count && !loading ? '8px' : 0 }} />
+            ))}
+        </span>
+    );
+}
+
 export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
@@ -166,13 +180,13 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
         const withPhoto = scoped.filter(hasPhoto).length;
         const pending = scoped.filter(asset => !hasPhoto(asset) && asset.has_pending_photo).length;
         const total = scoped.length;
-        const needed = total - withPhoto - pending;
-        return { total, withPhoto, pending, needed, percent: total ? Math.round(((withPhoto + pending) / total) * 100) : 0 };
+        return { total, withPhoto, pending, needed: total - withPhoto - pending };
     }, [assets, photoBranch]);
     const branchProgress = useMemo(() => branchOptions.map(name => {
         const rows = assets.filter(asset => sameBranch(asset, name));
-        const submitted = rows.filter(asset => hasPhoto(asset) || asset.has_pending_photo).length;
-        return { name, total: rows.length, needed: rows.length - submitted, percent: rows.length ? Math.round((submitted / rows.length) * 100) : 0 };
+        const withPhoto = rows.filter(hasPhoto).length;
+        const pending = rows.filter(asset => !hasPhoto(asset) && asset.has_pending_photo).length;
+        return { name, total: rows.length, withPhoto, pending, needed: rows.length - withPhoto - pending };
     }).filter(branch => assetRows.loading || branch.total > 0), [assets, branchOptions, assetRows.loading]);
 
     if (!canEnter) {
@@ -259,19 +273,19 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                                 <p className="text-xs font-black uppercase tracking-wide text-gray-500">Photo progress · {photoBranch || 'All branches'}</p>
                                 <p className="mt-1 text-2xl font-black text-gray-900"><Figure loading={assetRows.loading}>{progress.needed}</Figure> <span className="text-sm font-bold text-gray-500">still need a photo</span></p>
                             </div>
-                            <p className="text-sm font-bold text-gray-700"><Figure loading={assetRows.loading}>{progress.withPhoto + progress.pending} of {progress.total} done ({progress.percent}%)</Figure></p>
+                            <p className="text-sm font-bold text-gray-700"><Figure loading={assetRows.loading}>{(progress.withPhoto + progress.pending).toLocaleString()} of {progress.total.toLocaleString()} submitted ({shareOf(progress.withPhoto + progress.pending, progress.total)})</Figure></p>
                         </div>
                         <div
                             role="progressbar"
                             aria-hidden={assetRows.loading}
-                            aria-label="Assets with a photo"
+                            aria-label="Assets with a photo or waiting for review"
                             aria-valuemin={0}
                             aria-valuemax={progress.total}
                             aria-valuenow={progress.withPhoto + progress.pending}
-                            className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-gray-200"
+                            aria-valuetext={`${progress.withPhoto} with a photo, ${progress.pending} waiting for IT review, ${progress.needed} still needed`}
+                            className="mt-3"
                         >
-                            <div className={`h-full bg-emerald-500 ${assetRows.loading ? '' : 'bar-fill'}`} style={{ width: `${progress.total && !assetRows.loading ? (progress.withPhoto / progress.total) * 100 : 0}%` }} />
-                            <div className={`h-full bg-amber-400 ${assetRows.loading ? '' : 'bar-fill'}`} style={{ width: `${progress.total && !assetRows.loading ? (progress.pending / progress.total) * 100 : 0}%` }} />
+                            <PhotoBar {...progress} loading={assetRows.loading} className="h-3" />
                         </div>
                         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-bold text-gray-600">
                             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />With photo <Figure loading={assetRows.loading}>{progress.withPhoto}</Figure></span>
@@ -288,7 +302,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                                         className="rounded-lg border border-gray-200 bg-white p-3 text-left hover:border-indigo-300 hover:bg-indigo-50"
                                     >
                                         <span className="flex items-center justify-between gap-2 text-sm font-black text-gray-900"><span>{branch.name}</span><span className="text-xs font-bold text-gray-500"><Figure loading={assetRows.loading}>{branch.needed} left</Figure></span></span>
-                                        <span className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-gray-200"><span className="block h-full bg-indigo-500" style={{ width: `${assetRows.loading ? 0 : branch.percent}%` }} /></span>
+                                        <PhotoBar {...branch} loading={assetRows.loading} className="mt-2 h-1.5" />
                                     </button>
                                 ))}
                             </div>
