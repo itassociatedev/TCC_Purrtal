@@ -23,6 +23,11 @@ export default function FlashMessage() {
     };
 
     const showToast = (message, type) => {
+        // The save is over. Its own result, when there is one, has already taken this place.
+        if (type === 'applied') {
+            setToast(current => (current.type === 'applying' ? { ...current, type: 'applied' } : current));
+            return;
+        }
         // Assign a unique timestamp ID to force React to remount the timer bar
         setToast({ message, type, id: Date.now() });
         setVisible(true);
@@ -30,6 +35,8 @@ export default function FlashMessage() {
 
         if (timerRef.current) clearTimeout(timerRef.current);
         if (progressTimerRef.current) clearTimeout(progressTimerRef.current);
+
+        if (type === 'applying') return; // stays until the save is over
 
         // Bumped to 100ms to guarantee the browser paints the 100% width before shrinking
         progressTimerRef.current = setTimeout(() => {
@@ -72,7 +79,7 @@ export default function FlashMessage() {
 
     useEffect(() => {
         const handleClickOutside = (event) => {
-            if (visible && toastRef.current && !toastRef.current.contains(event.target)) {
+            if (visible && toast.type !== 'applying' && toastRef.current && !toastRef.current.contains(event.target)) {
                 setVisible(false);
             }
         };
@@ -81,8 +88,10 @@ export default function FlashMessage() {
         return () => {
             document.removeEventListener('mousedown', handleClickOutside);
         };
-    }, [visible]);
+    }, [visible, toast.type]);
+    useEffect(() => { if (toast.type === 'applied') setVisible(false); }, [toast.type]);
 
+    const isApplying = ['applying', 'applied'].includes(toast.type);
     const isSuccess = toast.type === 'success';
 
     return (
@@ -96,10 +105,12 @@ export default function FlashMessage() {
                     visible ? 'pointer-events-auto translate-y-0 opacity-100' : 'translate-y-12 opacity-0'
                 }`}
             >
-                <div className={`relative overflow-hidden bg-white border border-gray-200 border-l-4 rounded-md shadow-2xl pr-10 pl-4 py-4 min-w-[350px] max-w-md flex items-start gap-3 ${isSuccess ? 'border-l-green-500' : 'border-l-red-500'}`}>
+                <div className={`relative overflow-hidden bg-white border border-gray-200 border-l-4 rounded-md shadow-2xl pr-10 pl-4 py-4 min-w-[350px] max-w-md flex items-start gap-3 ${isApplying ? 'border-l-indigo-500' : isSuccess ? 'border-l-green-500' : 'border-l-red-500'}`}>
 
-                    <div className={`flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-full mt-0.5 ${isSuccess ? 'bg-green-100' : 'bg-red-100'}`}>
-                        {isSuccess ? (
+                    <div className={`flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-full mt-0.5 ${isApplying ? 'bg-indigo-100' : isSuccess ? 'bg-green-100' : 'bg-red-100'}`}>
+                        {isApplying ? (
+                            <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent motion-reduce:animate-none" />
+                        ) : isSuccess ? (
                             <svg className="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
                             </svg>
@@ -111,8 +122,8 @@ export default function FlashMessage() {
                     </div>
 
                     <div className="flex-1">
-                        <p className={`text-xs font-bold uppercase tracking-wide ${isSuccess ? 'text-green-700' : 'text-red-700'}`}>
-                            {isSuccess ? 'SUCCESS' : 'ERROR'}
+                        <p className={`text-xs font-bold uppercase tracking-wide ${isApplying ? 'text-indigo-700' : isSuccess ? 'text-green-700' : 'text-red-700'}`}>
+                            {isApplying ? 'APPLYING' : isSuccess ? 'SUCCESS' : 'ERROR'}
                         </p>
                         <p className="text-sm font-medium text-gray-900 mt-0.5 leading-snug">
                             {toast.message}
@@ -129,7 +140,7 @@ export default function FlashMessage() {
                     </button>
 
                     {/* ⏱️ Animated Timer Bar with forced remount Key */}
-                    <div
+                    {!isApplying && <div
                         key={toast.id}
                         className={`absolute bottom-0 left-0 h-1 transition-all ease-linear duration-[4000ms] ${
                             progress === 100 ? 'bg-green-500' : 'bg-red-500'
@@ -140,7 +151,7 @@ export default function FlashMessage() {
                             transitionProperty: 'width, background-color',
                             transitionDuration: '4000ms, 4000ms'
                         }}
-                    ></div>
+                    ></div>}
                 </div>
             </div>
         </div>

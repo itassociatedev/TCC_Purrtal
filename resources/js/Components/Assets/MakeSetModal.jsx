@@ -3,6 +3,7 @@ import { useForm } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import { applying } from '@/Utils/applying';
 
 /** Choose which of the ticked assets is the main item. The others go under it. */
 export default function MakeSetModal({ show, assets, allAssets, needsApproval, onClose, onSaved }) {
@@ -23,11 +24,12 @@ export default function MakeSetModal({ show, assets, allAssets, needsApproval, o
             return;
         }
         form.transform(data => ({ ...data, ids: assets.map(asset => asset.id).filter(id => id !== data.main_id) }));
-        form.post(route('admin.assets.set'), { preserveScroll: true, onSuccess: onSaved });
+        form.post(route('admin.assets.set'), { ...applying(), onSuccess: () => onSaved(assets.map(asset => asset.id)) });
     };
 
+    // Out of the way while it saves. If that fails, it comes back with the choice still in it.
     return (
-        <Modal show={show} onClose={onClose} maxWidth="lg">
+        <Modal show={show && !form.processing} onClose={onClose} maxWidth="lg">
             <form onSubmit={submit} className="p-6">
                 <h2 className="text-xl font-black text-gray-900">Make a set</h2>
                 <fieldset className="mt-4">

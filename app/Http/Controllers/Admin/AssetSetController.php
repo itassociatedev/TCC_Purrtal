@@ -24,7 +24,7 @@ class AssetSetController extends Controller
         $main = Asset::findOrFail($data['main_id']);
         $service->addToSet($main, $data['ids'], AccountabilityContext::fromRequest($request, 'set'));
 
-        return back()->with('success', "Set saved under {$main->name} ({$main->asset_tag}).");
+        return back()->with('success', "Finished. Set saved under {$main->name} ({$main->asset_tag}).");
     }
 
     public function remove(Request $request, AssetAccountabilityService $service)
@@ -33,7 +33,7 @@ class AssetSetController extends Controller
         $this->authorizeIds($request, $data['ids']);
         $service->removeFromSet($data['ids']);
 
-        return back()->with('success', 'Removed from the set. The holder stays the same.');
+        return back()->with('success', 'Finished. Removed from the set. The holder stays the same.');
     }
 
     private function authorizeIds(Request $request, array $ids): void

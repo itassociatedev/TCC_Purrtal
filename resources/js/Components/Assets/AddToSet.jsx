@@ -3,6 +3,7 @@ import { useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import AssetPicker from '@/Components/Assets/AssetPicker';
+import { applying } from '@/Utils/applying';
 import { canJoin } from '@/Utils/assetSets.mjs';
 
 /** Inside the details window of a main item: find assets and put them under it. */
@@ -13,7 +14,7 @@ export default function AddToSet({ main, assets, needsApproval }) {
     const toggle = asset => form.setData('ids', form.data.ids.includes(asset.id) ? form.data.ids.filter(id => id !== asset.id) : [...form.data.ids, asset.id]);
     const save = () => {
         form.transform(data => ({ ...data, main_id: main.id }));
-        form.post(route('admin.assets.set'), { preserveScroll: true, preserveState: true, onSuccess: close });
+        form.post(route('admin.assets.set'), { ...applying(), onSuccess: close });
     };
 
     if (!open) {

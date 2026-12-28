@@ -26,6 +26,8 @@ import MakeSetModal from '@/Components/Assets/MakeSetModal';
 import AssetSetModal, { SetButton } from '@/Components/Assets/AssetSetModal';
 import AddToSet from '@/Components/Assets/AddToSet';
 import AssetSetPicker from '@/Components/Assets/AssetSetPicker';
+import { applying } from '@/Utils/applying';
+import { useKeepPlace, usePlaceLeft } from '@/Utils/keepPlace';
 import { setOf, setPrices, setSize, setSizes } from '@/Utils/assetSets.mjs';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
@@ -196,10 +198,11 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         filterWarranty: '', filterPersonnel: '', dateRangeType: 'All Time', customStartDate: '', customEndDate: '',
         filterAcknowledgment: '', filterClearance: '', filterPhoto: '', filterSet: '',
     });
-    const [activeTab, setActiveTab] = useState('overview');
-    const [filters, setFilters] = useState(createFilterState);
+    const place = usePlaceLeft('asset-list-place');
+    const [activeTab, setActiveTab] = useState(place?.activeTab || 'overview');
+    const [filters, setFilters] = useState(() => ({ ...createFilterState(), ...place?.filters }));
     // Phones and tablets only: the filters stay folded until asked for. Wide screens always show them.
-    const [filtersOpen, setFiltersOpen] = useState(false);
+    const [filtersOpen, setFiltersOpen] = useState(place?.filtersOpen || false);
     const activeFilters = filters;
     const updateActiveFilter = (key, value) => {
         setFilters(previous => ({ ...previous, [key]: value }));
@@ -209,12 +212,14 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance, filterPhoto, filterSet,
     } = activeFilters;
     
-    const [selectedAssets, setSelectedAssets] = useState([]);
+    // The ticks come back only after a save that was refused, so it can be tried again.
+    const refused = Object.keys(usePage().props.errors || {}).length > 0;
+    const [selectedAssets, setSelectedAssets] = useState(() => (refused && place?.selectedAssets) || []);
     const [showOnlySelected, setShowOnlySelected] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
-    const [searchRows, setSearchRows] = useState(10);
-    const [showAllMatches, setShowAllMatches] = useState(false);
-    const [searchVersion, setSearchVersion] = useState('new');
+    const [searchRows, setSearchRows] = useState(place?.searchRows || 10);
+    const [showAllMatches, setShowAllMatches] = useState(place?.showAllMatches || false);
+    const [searchVersion, setSearchVersion] = useState(place?.searchVersion || 'new');
     const paginationScrollY = useRef(null);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -512,7 +517,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         total_value: asset => parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty) || 0),
         accumulated: asset => getDepreciationData(asset).accumulated,
         current: asset => getDepreciationData(asset).current,
-    }, () => setCurrentPage(1));
+    }, () => setCurrentPage(1), place?.sort);
     const paginatedAssets = useMemo(() => {
         const start = (currentPage - 1) * pageSize;
         return sortedAssets.slice(start, start + pageSize);
@@ -526,6 +531,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         paginationScrollY.current = null;
         requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: 'auto' }));
     }, [currentPage]);
+    useKeepPlace('asset-list-place', { activeTab: activeTab === 'assetList' ? 'assetList' : 'overview', filters, filtersOpen, selectedAssets, searchRows, showAllMatches, searchVersion, currentPage, sort: sorting.sort }, place, !assetRows.loading, () => setCurrentPage(place.currentPage));
     const changePage = (page) => {
         paginationScrollY.current = window.scrollY;
         setCurrentPage(Math.max(1, Math.min(totalPages, page)));
@@ -584,7 +590,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         triggerConfirm(
             'Remove from set',
             `Remove ${asset.name} (${asset.asset_tag}) from its set? It stays with the same holder.`,
-            () => router.post(route('admin.assets.set.remove'), { ids: [asset.id] }, { preserveScroll: true, onSuccess: closeViewModal, onError: failed => setAlertDialog({ isOpen: true, title: 'Not Removed', message: Object.values(failed)[0], type: 'error' }) }),
+            () => router.post(route('admin.assets.set.remove'), { ids: [asset.id] }, { ...applying(), onError: failed => setAlertDialog({ isOpen: true, title: 'Not Removed', message: Object.values(failed)[0], type: 'error' }) }),
             'danger'
         );
     };
@@ -1937,7 +1943,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                 allAssets={safeAssets}
                 needsApproval={access.assignNeedsApproval}
                 onClose={() => setIsMakeSetOpen(false)}
-                onSaved={() => { setIsMakeSetOpen(false); setSelectedAssets([]); setShowOnlySelected(false); }}
+                onSaved={saved => { setIsMakeSetOpen(false); setSelectedAssets(ids => ids.filter(id => !saved.includes(id))); setShowOnlySelected(false); }}
             />
 
             <Modal show={isBulkTransferModalOpen} onClose={closeBulkTransferModal} maxWidth="md">

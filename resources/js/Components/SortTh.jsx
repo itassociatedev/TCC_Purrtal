@@ -3,8 +3,8 @@ import LineIcon from '@/Components/LineIcon';
 import { nextSort, sortRows } from '@/Utils/sortRows.mjs';
 
 /** Click-to-sort for a table held in the browser. `values` maps a column to what it sorts by; default is row[col]. */
-export function useSort(rows, values = {}, onChange) {
-    const [sort, setSort] = useState(null);
+export function useSort(rows, values = {}, onChange, first = null) {
+    const [sort, setSort] = useState(first);
     // shortcut: `values` is not a dependency, so a getter must depend only on the row.
     const sorted = useMemo(
         () => (sort ? sortRows(rows, values[sort.col] || (row => row?.[sort.col]), sort.direction) : rows),
