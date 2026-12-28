@@ -1,3 +1,10 @@
+/** A smaller version of a photo the site serves itself: 'small' for a thumbnail, 'medium' for a card. */
+export function photoSize(url, size) {
+    return url && /^(https?:\/\/[^/]+)?\/(assets\/\d+\/photo|asset-photo-review\/|admin\/assets\/)/.test(url)
+        ? `${url}${url.includes('?') ? '&' : '?'}size=${size}`
+        : url;
+}
+
 export default function assetPhotoUrl(asset) {
     const value = asset?.image_path;
     if (!value) return null;

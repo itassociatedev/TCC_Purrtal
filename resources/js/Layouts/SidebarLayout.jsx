@@ -9,6 +9,7 @@ import FlashMessage from '@/Components/FlashMessage';
 import { AssetPageSkeleton, useOpeningAssetPage } from '@/Components/Assets/Loading';
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
+import { isLightConnection } from '@/Utils/connection.mjs';
 import { cloneElement, useEffect, useRef, useState } from 'react';
 import { hasHRModuleAccess, moduleHasAccess, hasPermission, canViewModuleCard, getFirstAttendanceRoute } from '@/Config/navigation';
 
@@ -77,9 +78,6 @@ export default function SidebarLayout({
 
         window.addEventListener('beforeinstallprompt', captureInstallPrompt);
         window.addEventListener('appinstalled', markInstalled);
-        if (window.isSecureContext && 'serviceWorker' in navigator) {
-            navigator.serviceWorker.register('/service-worker.js').catch(() => {});
-        }
 
         return () => {
             window.removeEventListener('beforeinstallprompt', captureInstallPrompt);
@@ -211,19 +209,21 @@ export default function SidebarLayout({
         setTicketFeed(null);
         if (!auth?.user?.id) return;
         let stopped = false;
+        let asking = false;
         const refresh = async () => {
-            if (document.hidden || pendingNotificationReads.current.size) return;
+            if (asking || document.hidden || navigator.onLine === false || pendingNotificationReads.current.size) return;
+            asking = true;
             try {
                 const revision = ticketFeedRevision.current;
-                const response = await axios.get(route('notifications.ticketing-feed'), { params: ticketFeedParams });
+                const response = await axios.get(route('notifications.ticketing-feed'), { params: ticketFeedParams, background: true, timeout: 30000 });
                 if (stopped || revision !== ticketFeedRevision.current) return;
                 setTicketFeed(response.data);
                 showPortalNotifications(response.data.portal);
                 popUpNew([...response.data.portal.notifications, ...response.data.notifications]);
-            } catch (error) { console.error('Unable to refresh IT notifications', error); }
+            } catch (error) { console.error('Unable to refresh IT notifications', error); } finally { asking = false; }
         };
         refresh();
-        const timer = setInterval(refresh, 10000);
+        const timer = setInterval(refresh, isLightConnection() ? 30000 : 10000);
         window.addEventListener('focus', refresh);
         return () => { stopped = true; clearInterval(timer); window.removeEventListener('focus', refresh); };
     }, [isItUser, auth?.user?.id, ticketPreviewPerson]);

@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetChangeApprovalService;
+use App\Services\AssetPhotoFiles;
 use App\Services\ImageOptimizer;
 use App\Support\AccountabilityContext;
 use App\Services\OneDriveAssetPhotoService;
@@ -433,7 +434,7 @@ class AssetPhotoController extends Controller
         abort_unless($submission->status === 'pending' && filled($submission->temporary_path), 404);
         abort_unless(Storage::disk('local')->exists($submission->temporary_path), 404);
 
-        return response()->file(Storage::disk('local')->path($submission->temporary_path));
+        return AssetPhotoFiles::fromServer($request, $submission->temporary_path, ['Cache-Control' => 'private, max-age=300']);
     }
 
     public function showApproved(Request $request, Asset $asset)
@@ -445,7 +446,10 @@ class AssetPhotoController extends Controller
         $submission = $asset->photoSubmissions()->current()->first();
         abort_unless($submission, 404);
 
-        return $this->approvedImageResponse($submission, 'private, max-age=300');
+        // The address holds the number of the photo, so a new photo has a new address and this one can stay on the device.
+        $days = (int) $request->query('v') === (int) $submission->id ? 7 : 0;
+
+        return $this->approvedImageResponse($request, $submission, 'private, max-age='.($days * 86400 ?: 300));
     }
 
     public function showPublicAssetByQrCode(string $code)
@@ -460,7 +464,6 @@ class AssetPhotoController extends Controller
     /** Only the picture, for the photo links in the Excel masterlist. */
     public function showPublicPhotoByQrCode(string $code)
     {
-        // shortcut: every view downloads from OneDrive, cache the file once the masterlist has hundreds of photos.
         return $this->showPublicImageFile(Asset::query()->where('qr_code', \App\Support\AssetQrCode::normalize($code))->firstOrFail());
     }
 
@@ -490,7 +493,7 @@ class AssetPhotoController extends Controller
         $submission = $asset->photoSubmissions()->current()->first();
 
         if ($submission) {
-            return $this->approvedImageResponse($submission, 'public, max-age=300', true);
+            return $this->approvedImageResponse(request(), $submission, 'public, max-age=300', true);
         }
 
         $path = (string) $asset->image_path;
@@ -516,27 +519,13 @@ class AssetPhotoController extends Controller
         ]);
     }
 
-    private function approvedImageResponse(AssetPhotoSubmission $submission, string $cacheControl, bool $public = false)
+    private function approvedImageResponse(Request $request, AssetPhotoSubmission $submission, string $cacheControl, bool $public = false)
     {
-        if (filled($submission->onedrive_item_id)) {
-            $file = app(OneDriveAssetPhotoService::class)->download($submission->onedrive_item_id);
-        } else {
+        $headers = ['Cache-Control' => $cacheControl] + ($public ? ['X-Robots-Tag' => 'noindex, nofollow'] : []);
+
+        return filled($submission->onedrive_item_id)
+            ? AssetPhotoFiles::fromOneDrive($request, $submission->onedrive_item_id, 'OneDrive returned an unsupported asset image.', $headers)
             // Not in OneDrive yet.
-            $contents = Storage::disk('local')->get($submission->temporary_path) ?? abort(404);
-            $file = ['contents' => $contents, 'content_type' => @getimagesizefromstring($contents)['mime'] ?? ''];
-        }
-        $contentType = strtolower(trim(explode(';', $file['content_type'])[0]));
-        abort_unless(in_array($contentType, ['image/jpeg', 'image/png', 'image/webp'], true), 502, 'OneDrive returned an unsupported asset image.');
-
-        $headers = [
-            'Content-Type' => $contentType,
-            'Cache-Control' => $cacheControl,
-            'X-Content-Type-Options' => 'nosniff',
-        ];
-        if ($public) {
-            $headers['X-Robots-Tag'] = 'noindex, nofollow';
-        }
-
-        return response($file['contents'], 200, $headers);
+            : AssetPhotoFiles::fromServer($request, (string) $submission->temporary_path, $headers);
     }
 }

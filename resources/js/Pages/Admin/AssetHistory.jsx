@@ -4,6 +4,7 @@ import StackRow from '@/Components/StackRow';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { ServerPagination } from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
+import { photoSize } from '@/Utils/assetPhotoUrl';
 import useConfirm from '@/Utils/useConfirm';
 
 const formatDate = value => value ? new Date(value).toLocaleString() : '—';
@@ -222,7 +223,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                             <td data-label="Photo" className={td}>
                                                 {asset.proof_url ? (
                                                     <a href={asset.proof_url} target="_blank" rel="noreferrer">
-                                                        <img src={asset.proof_url} alt={`Photo of ${asset.name}`} className="h-10 w-10 rounded object-cover" />
+                                                        <img loading="lazy" src={photoSize(asset.proof_url, 'small')} alt={`Photo of ${asset.name}`} className="h-10 w-10 rounded object-cover" />
                                                     </a>
                                                 ) : '—'}
                                             </td>

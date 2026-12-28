@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useDeferredValue } from 'react';
 import { Head, useForm, router, usePage, Link } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import axios from 'axios';
@@ -26,7 +26,7 @@ import { setOf, setPrices } from '@/Utils/assetSets.mjs';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
-import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+import assetPhotoUrl, { photoSize } from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
 import PaginationControls from '@/Components/PaginationControls';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
@@ -94,24 +94,21 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     }, [branches, system?.branches]);
     const branchOptions = [...new Set([...safeBranches.map(branchName), 'Unassigned'].filter(Boolean))];
 
-    const allDepartments = [...new Set([
-        ...safeDepartments.map(d => typeof d === 'object' ? d.name : d),
+    // Kept between renders too: with thousands of assets, building these again on every letter typed in a form was felt.
+    const assetDepartments = useMemo(() => [...new Set([
+        ...getArray(departments).map(d => typeof d === 'object' ? d.name : d),
         ...rawAssets.map(a => a?.department),
-        ...safeUsers.map(u => typeof u?.department === 'object' ? u?.department?.name : u?.department)
-    ].filter(Boolean))]
-    .filter(dept => String(dept).toUpperCase() !== 'IT')
-    .sort();
-    const assetDepartments = [...new Set([
-        ...safeDepartments.map(d => typeof d === 'object' ? d.name : d),
-        ...rawAssets.map(a => a?.department),
-        ...safeUsers.map(u => typeof u?.department === 'object' ? u?.department?.name : u?.department)
-    ].filter(Boolean))].sort();
+        ...getArray(users).map(u => typeof u?.department === 'object' ? u?.department?.name : u?.department)
+    ].filter(Boolean))].sort(), [departments, rawAssets, users]);
+    const allDepartments = useMemo(() => assetDepartments.filter(dept => String(dept).toUpperCase() !== 'IT'), [assetDepartments]);
 
-    const existingCategories = [...new Set(rawAssets.map(a => a?.category).filter(Boolean))];
-    const allCategories = [...new Set([...configuredCategories, ...existingCategories])].sort();
+    const allCategories = useMemo(() => [...new Set([
+        ...getArray(assetOptions?.categories),
+        ...rawAssets.map(a => a?.category).filter(Boolean),
+    ])].sort(), [assetOptions, rawAssets]);
 
     // GET ALL UNIQUE PERSONNEL FOR FILTER
-    const allPersonnel = [...new Set(rawAssets.map(a => a?.user?.name || a?.assigned_personnel).filter(Boolean))].sort();
+    const allPersonnel = useMemo(() => [...new Set(rawAssets.map(a => a?.user?.name || a?.assigned_personnel).filter(Boolean))].sort(), [rawAssets]);
 
     // DYNAMIC AREA STATE WITH TARGETED ASSIGNMENT UTILITIES
     // CUSTOM CONFIRMATION DIALOG STATE
@@ -425,6 +422,12 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
     };
 
+    // The box shows each letter at once; the list follows when the device is ready.
+    const settledFilters = useDeferredValue(activeFilters);
+    const filteredAssets = useMemo(() => {
+        return safeAssets.filter(asset => matchesAssetFilters(asset, settledFilters));
+    }, [safeAssets, settledFilters]);
+
     const stats = useMemo(() => {
         let totalItems = 0; let totalRecords = 0; let totalValue = 0; let needsMaintenance = 0; let totalCurrentValue = 0; let totalAccumulatedDepreciation = 0;
         const branchBreakdown = {};
@@ -437,11 +440,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             if (bName) branchBreakdown[bName] = { items: 0, value: 0, currentValue: 0 };
         });
 
-        safeAssets.forEach(asset => {
-            if (!asset) return; 
-
-            if (!matchesAssetFilters(asset, activeFilters)) return;
-
+        filteredAssets.forEach(asset => {
             const qty = Number(asset?.qty || 1);
             let val = 0;
             if (asset?.total_value) val = parseFloat(asset.total_value);
@@ -474,11 +473,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         const assignedCount = uniquePersonnel.size;
 
         return { totalItems, totalRecords, totalValue, totalCurrentValue, totalAccumulatedDepreciation, assignedCount, needsMaintenance, branchBreakdown, conditionBreakdown };
-    }, [safeAssets, safeBranches, activeFilters, conditions]);
-
-    const filteredAssets = useMemo(() => {
-        return safeAssets.filter(asset => matchesAssetFilters(asset, activeFilters));
-    }, [safeAssets, activeFilters]);
+    }, [filteredAssets, safeBranches, conditions]);
 
     const displayedAssets = useMemo(() => {
         let processed = [...filteredAssets];
@@ -799,7 +794,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const unitValue = (field, fallback = '') => (isMulti ? (data.units?.[unitIndex]?.[field] ?? fallback) : (data[field] ?? fallback));
     const hasNewPhoto = Boolean(data.image || data.units?.some(unit => unit.image));
     const setUnitValue = (field, value) => {
-        if (isMulti) setData('units', (data.units || []).map((unit, i) => (i === unitIndex ? { ...unit, [field]: value } : unit)));
+        if (isMulti) setData(now => ({ ...now, units: (now.units || []).map((unit, i) => (i === unitIndex ? { ...unit, [field]: value } : unit)) }));
         else setData(field, value);
     };
     const openViewModal = (asset) => {
@@ -1712,7 +1707,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 className="mb-6 flex w-full items-center gap-4 rounded-xl border border-gray-200 bg-gray-50 p-3 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
                             >
                                 <LoadingImage
-                                    src={viewingAssetPhoto}
+                                    src={photoSize(viewingAssetPhoto, 'small')}
                                     alt=""
                                     className="h-20 w-24 shrink-0 rounded-lg border border-gray-200 bg-white object-cover"
                                     onError={() => setAssetPhotoLoadFailed(true)}

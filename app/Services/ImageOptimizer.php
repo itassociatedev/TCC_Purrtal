@@ -177,6 +177,74 @@ class ImageOptimizer
         }
     }
 
+    /** A JPEG with its longest side at most $side pixels, or null when it would not be smaller or cannot be made safely. */
+    public static function smaller(string $bytes, int $side): ?string
+    {
+        $size = @getimagesizefromstring($bytes);
+        if (!$size || max($size[0], $size[1]) <= $side || !function_exists('imagejpeg')) {
+            return null;
+        }
+        $limit = self::memoryLimitBytes(ini_get('memory_limit'));
+        if ($limit > 0 && memory_get_usage(true) + $size[0] * $size[1] * 6 > $limit * 0.72) {
+            return null;
+        }
+        $image = @imagecreatefromstring($bytes);
+        if (!$image) {
+            return null;
+        }
+
+        $scale = $side / max($size[0], $size[1]);
+        $width = max(1, (int) round($size[0] * $scale));
+        $height = max(1, (int) round($size[1] * $scale));
+        $resized = imagecreatetruecolor($width, $height);
+        imagefill($resized, 0, 0, imagecolorallocate($resized, 255, 255, 255));
+        imagecopyresampled($resized, $image, 0, 0, 0, 0, $width, $height, $size[0], $size[1]);
+        unset($image);
+        $angle = [3 => 180, 6 => -90, 8 => 90][self::jpegOrientation($bytes)] ?? 0;
+        if ($angle !== 0) {
+            $resized = imagerotate($resized, $angle, 0);
+        }
+
+        ob_start();
+        imagejpeg($resized, null, 78);
+        $smaller = ob_get_clean();
+
+        return $smaller && strlen($smaller) < strlen($bytes) ? $smaller : null;
+    }
+
+    /** Which way up a phone held the photo (1 = upright), read from the file itself because PHP's exif extension is not on every server. */
+    private static function jpegOrientation(string $bytes): int
+    {
+        if (!str_starts_with($bytes, "\xFF\xD8")) {
+            return 1;
+        }
+        for ($at = 2; $at + 4 <= strlen($bytes) && $bytes[$at] === "\xFF" && $bytes[$at + 1] !== "\xDA"; $at += 2 + $length) {
+            $length = unpack('n', $bytes, $at + 2)[1];
+            if ($length < 2) {
+                return 1;
+            }
+            if ($bytes[$at + 1] !== "\xE1" || substr($bytes, $at + 4, 6) !== "Exif\0\0") {
+                continue;
+            }
+            $exif = substr($bytes, $at + 10, $length - 8);
+            if (strlen($exif) < 8) {
+                return 1;
+            }
+            [$short, $long] = str_starts_with($exif, 'II') ? ['v', 'V'] : ['n', 'N'];
+            $list = unpack($long, $exif, 4)[1];
+            $count = $list + 2 <= strlen($exif) ? unpack($short, $exif, $list)[1] : 0;
+            for ($entry = $list + 2; $count-- > 0 && $entry + 12 <= strlen($exif); $entry += 12) {
+                if (unpack($short, $exif, $entry)[1] === 0x0112) {
+                    return unpack($short, $exif, $entry + 8)[1];
+                }
+            }
+
+            return 1;
+        }
+
+        return 1;
+    }
+
     private static function applyExifOrientation($image, string $filePath)
     {
         if (!function_exists('exif_read_data') || !function_exists('imagerotate')) {

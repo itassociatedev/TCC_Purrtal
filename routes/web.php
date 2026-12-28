@@ -72,7 +72,7 @@ Route::get('/a/{code}/photo', [\App\Http\Controllers\AssetPhotoController::class
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/notifications/ticketing-feed', function (Request $request) {
         $query = NotificationController::ticketRecipient($request)->notifications()->where('type', \App\Notifications\TicketNotification::class);
-        return response()->json([
+        $response = response()->json([
             'notifications' => (clone $query)->latest()->limit(30)->get(),
             'unread' => (clone $query)->whereNull('read_at')->count(),
             // The regular bell, in the same check so the page does not have to ask twice.
@@ -84,6 +84,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
                     ->map(fn ($row) => ['unread' => (int) $row->unread, 'total' => (int) $row->total])->first(),
             ],
         ]);
+        // Nothing new: the browser keeps its copy, and mobile data is spared the same list over and over.
+        $response->setEtag(md5($response->getContent()), true)->setPrivate()->headers->addCacheControlDirective('no-cache');
+        $response->isNotModified($request);
+
+        return $response;
     })->middleware('throttle:30,1')->name('notifications.ticketing-feed');
 
     Route::post('/notifications/ticketing-feed/{id}/read', function (Request $request, $id) {

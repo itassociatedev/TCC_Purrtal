@@ -1,41 +1,65 @@
 import { useEffect, useRef, useState } from 'react';
+import { usePage } from '@inertiajs/react';
 import ProgressBar from '@/Components/Assets/ProgressBar';
 
 const PART = 2000; // App\Support\AssetPageRows::PART
+
+// What this tab already received, per page. Coming back to a page shows it at once, and the server sends only the parts that changed.
+let owner = null;
+const received = new Map();
+
+function receivedFor(page, user) {
+    if (owner !== user) received.clear();
+    owner = user;
+    if (!received.has(page)) received.set(page, { rows: new Map(), versions: new Map() });
+    return received.get(page);
+}
+
+/** By id, not by place in the list, so a new or edited asset changes one part and not every part after it. Newest first. */
+function inParts(ids) {
+    const parts = new Map();
+    ids.forEach(id => {
+        const number = Math.floor(id / PART);
+        parts.has(number) ? parts.get(number).push(id) : parts.set(number, [id]);
+    });
+    return [...parts].sort(([a], [b]) => b - a);
+}
 
 /**
  * Every asset of a page: it opens with the first ones and fetches the rest in parts. After a save the earlier rows stay
  * on screen until the new ones are in. `loading` is true only while some assets were never received.
  */
 export default function useAssetRows(page, first, ids) {
-    const known = useRef(new Map());
-    const inOrder = () => ids.map(id => known.current.get(id)).filter(Boolean);
-    const [state, setState] = useState(() => {
-        first.forEach(row => known.current.set(row.id, row));
-        return { rows: inOrder(), received: first.length, complete: first.length >= ids.length, failed: false };
-    });
+    const known = useRef(null);
+    known.current ??= receivedFor(page, usePage().props.auth?.user?.id);
+    const { rows: rowsById, versions } = known.current;
+    const inOrder = () => ids.map(id => rowsById.get(id)).filter(Boolean);
+    const take = () => {
+        first.forEach(row => rowsById.set(row.id, row));
+        return { rows: inOrder(), received: first.length, complete: ids.every(id => rowsById.has(id)), failed: false };
+    };
+    const [state, setState] = useState(take);
     const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
         const stop = new AbortController();
-        first.forEach(row => known.current.set(row.id, row));
-        const fresh = new Set(first.map(row => row.id));
-        const rest = ids.filter(id => !fresh.has(id));
-        const complete = ids.every(id => known.current.has(id));
-        setState({ rows: inOrder(), received: first.length, complete, failed: false });
+        setState(take());
 
         (async () => {
+            if (first.length >= ids.length) return;
             try {
-                const missing = new Set();
-                for (let start = 0; start < rest.length; start += PART) {
-                    const part = rest.slice(start, start + PART);
-                    const { data } = await window.axios.post(route('admin.assets.rows', page), { ids: part }, { signal: stop.signal });
-                    const received = new Map(data.map(row => [row.id, row]));
-                    part.forEach(id => (received.has(id) ? known.current.set(id, received.get(id)) : missing.add(id)));
-                    setState(old => ({ ...old, received: first.length + start + part.length }));
+                let count = 0;
+                for (const [number, part] of inParts(ids)) {
+                    const { data, status, headers } = await window.axios.post(route('admin.assets.rows', page), { ids: part, have: versions.get(number) }, { signal: stop.signal });
+                    if (status !== 204) {
+                        const sent = new Map(data.map(row => [row.id, row]));
+                        part.forEach(id => (sent.has(id) ? rowsById.set(id, sent.get(id)) : rowsById.delete(id))); // archived or moved out of reach meanwhile
+                        versions.set(number, headers['x-rows-version']);
+                    }
+                    count += part.length;
+                    setState(old => ({ ...old, received: count }));
                 }
-                missing.forEach(id => known.current.delete(id)); // archived or moved out of reach meanwhile
-                if (rest.length) setState({ rows: inOrder(), received: ids.length, complete: true, failed: false });
+                setState({ rows: inOrder(), received: ids.length, complete: true, failed: false });
             } catch {
                 if (!stop.signal.aborted) setState(old => ({ ...old, failed: true }));
             }
@@ -44,7 +68,14 @@ export default function useAssetRows(page, first, ids) {
         return () => stop.abort();
     }, [first, ids, attempt]);
 
-    return { ...state, loading: !state.complete, inParts: first.length < ids.length, total: ids.length, retry: () => setAttempt(number => number + 1) };
+    const retry = () => setAttempt(number => number + 1);
+    useEffect(() => {
+        if (!state.failed) return undefined;
+        window.addEventListener('online', retry);
+        return () => window.removeEventListener('online', retry);
+    }, [state.failed]);
+
+    return { ...state, loading: !state.complete, inParts: first.length < ids.length, total: ids.length, retry };
 }
 
 /** Stays in place after loading, with the same height, so the list below it does not jump. */

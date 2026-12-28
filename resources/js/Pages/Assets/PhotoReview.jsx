@@ -3,6 +3,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
 import { LoadingImage } from '@/Components/Assets/Loading';
+import { photoSize } from '@/Utils/assetPhotoUrl';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -214,7 +215,7 @@ export default function PhotoReview({
                                             aria-label={`View larger photo for ${submission.asset?.asset_tag || 'asset'}`}
                                         >
                                             <LoadingImage
-                                                src={route('asset-photo-review.preview', submission.id)}
+                                                src={photoSize(route('asset-photo-review.preview', submission.id), 'medium')}
                                                 alt={`Submitted photo for ${submission.asset?.asset_tag || 'asset'}`}
                                                 className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
                                                 loading="lazy"

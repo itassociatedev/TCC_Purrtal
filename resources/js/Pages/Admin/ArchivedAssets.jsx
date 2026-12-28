@@ -6,6 +6,7 @@ import StackRow from '@/Components/StackRow';
 import { getAssetLinks } from '@/Config/navigation';
 import PaginationControls from '@/Components/PaginationControls';
 import { nextSort } from '@/Utils/sortRows.mjs';
+import { photoSize } from '@/Utils/assetPhotoUrl';
 import useConfirm from '@/Utils/useConfirm';
 
 export default function ArchivedAssets({ auth, assets, total, filters, canRestore = false }) {
@@ -121,7 +122,7 @@ export default function ArchivedAssets({ auth, assets, total, filters, canRestor
                                             <td data-label="Photo" className="px-2 py-4">
                                                 {asset.proof_url ? (
                                                     <a href={asset.proof_url} target="_blank" rel="noreferrer">
-                                                        <img src={asset.proof_url} alt={`Photo of ${asset.name}`} className="h-12 w-12 rounded object-cover" />
+                                                        <img loading="lazy" src={photoSize(asset.proof_url, 'small')} alt={`Photo of ${asset.name}`} className="h-12 w-12 rounded object-cover" />
                                                     </a>
                                                 ) : '-'}
                                             </td>

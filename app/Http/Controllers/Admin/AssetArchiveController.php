@@ -13,7 +13,7 @@ use App\Models\SystemLog;
 use App\Models\User;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetArchiver;
-use App\Services\OneDriveAssetPhotoService;
+use App\Services\AssetPhotoFiles;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use App\Support\AssetAudit;
@@ -101,21 +101,15 @@ class AssetArchiveController extends Controller
                 || (int) $archivedAsset->archive_requested_by === (int) $user->id,
             403
         );
+        $headers = ['Cache-Control' => 'private, max-age=300'];
         $path = (string) $archivedAsset->archive_proof_path;
         if ($path !== '' && Storage::disk('local')->exists($path)) {
-            return response()->file(Storage::disk('local')->path($path));
+            return AssetPhotoFiles::fromServer($request, $path, $headers);
         }
 
         abort_unless(filled($archivedAsset->archive_proof_onedrive_item_id), 404);
-        $file = app(OneDriveAssetPhotoService::class)->download($archivedAsset->archive_proof_onedrive_item_id);
-        $contentType = strtolower(trim(explode(';', $file['content_type'])[0]));
-        abort_unless(in_array($contentType, ['image/jpeg', 'image/png', 'image/webp'], true), 502, 'OneDrive returned an unsupported archive proof image.');
 
-        return response($file['contents'], 200, [
-            'Content-Type' => $contentType,
-            'Cache-Control' => 'private, max-age=300',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
+        return AssetPhotoFiles::fromOneDrive($request, $archivedAsset->archive_proof_onedrive_item_id, 'OneDrive returned an unsupported archive proof image.', $headers);
     }
 
     private const PROOF_HELD_NOTE = ' OneDrive cannot be reached, so the photo is kept here and will upload by itself later.';

@@ -186,6 +186,7 @@ class OneDriveAssetPhotoService
 
     public function delete(string $itemId): void
     {
+        AssetPhotoFiles::forget($itemId);
         $config = config('services.onedrive');
         if ((blank($config['site_id'] ?? null) && blank($config['user_id'] ?? null)) || blank($itemId)) {
             return;

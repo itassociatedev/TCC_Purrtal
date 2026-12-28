@@ -45,7 +45,8 @@ class AppServiceProvider extends ServiceProvider
         \Maatwebsite\Excel\Writer::listen(\Maatwebsite\Excel\Events\BeforeWriting::class,
             fn ($event) => \App\Support\WorkbookLayout::prepare($event->writer->getDelegate()));
 
-        \Illuminate\Support\Facades\Vite::prefetch(concurrency: 3);
+        // The other pages' files, once app.jsx says the page is quiet and the connection is fast enough.
+        \Illuminate\Support\Facades\Vite::prefetch(concurrency: 3, event: 'prefetch-pages');
 
         // Existing Observers
         \App\Models\Asset::observe(\App\Observers\AuditObserver::class);

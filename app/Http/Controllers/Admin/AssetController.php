@@ -99,9 +99,12 @@ class AssetController extends Controller
     public function rows(Request $request, string $page)
     {
         abort_unless(AssetPageRows::allows($page, $request->user()), 403);
-        $ids = $request->validate(['ids' => 'required|array|max:'.AssetPageRows::PART, 'ids.*' => 'integer'])['ids'];
+        $data = $request->validate(['ids' => 'required|array|max:'.AssetPageRows::PART, 'ids.*' => 'integer', 'have' => 'nullable|string|max:32']);
+        $response = response()->json(AssetPageRows::rows($page, $request->user(), $data['ids']));
+        $version = md5($response->getContent());
 
-        return response()->json(AssetPageRows::rows($page, $request->user(), $ids));
+        // The page already holds exactly these rows, so they are not sent again.
+        return $version === ($data['have'] ?? null) ? response()->noContent() : $response->header('X-Rows-Version', $version);
     }
 
     public function entry()

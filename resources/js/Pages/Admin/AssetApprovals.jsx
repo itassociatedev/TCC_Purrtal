@@ -9,7 +9,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import PhotoReview from '@/Pages/Assets/PhotoReview';
-import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+import assetPhotoUrl, { photoSize } from '@/Utils/assetPhotoUrl';
 import { trackTask } from '@/Utils/assetTasks';
 import RequestAssets from '@/Components/Assets/RequestAssets';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
@@ -127,7 +127,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
                     <div className="flex flex-wrap gap-2">
                         {relatedAssets.map(asset => (
                             <span key={asset.id} className="flex items-center gap-3 rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm">
-                                {assetPhotoUrl(asset) && <img src={assetPhotoUrl(asset)} alt="" onError={event => { event.currentTarget.style.display = 'none'; }} className="h-12 w-12 rounded-md border border-gray-200 object-cover" />}
+                                {assetPhotoUrl(asset) && <img loading="lazy" src={photoSize(assetPhotoUrl(asset), 'small')} alt="" onError={event => { event.currentTarget.style.display = 'none'; }} className="h-12 w-12 rounded-md border border-gray-200 object-cover" />}
                                 <span><span className="font-mono font-bold text-indigo-700">{asset.asset_tag || `Asset #${asset.id}`}</span>
                                 {asset.name && <span className="ml-2 text-gray-700">{asset.name}</span>}</span>
                             </span>
