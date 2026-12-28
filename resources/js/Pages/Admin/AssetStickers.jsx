@@ -147,7 +147,7 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                             <p className="text-sm text-gray-500 font-medium">Showing <span className="font-bold text-gray-900">{filteredAssets.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, filteredAssets.length)}</span> of <span className="font-bold text-gray-900">{filteredAssets.length}</span> filtered result(s). <span className="ml-1">{selectedAssets.length} selected.</span></p>
                             <PaginationControls currentPage={currentPage} totalPages={totalPages} onChange={changePage} />
                         </div>
-                        <div className="bg-gray-50 px-5 py-2 text-xs text-gray-500 border-t border-gray-200">Assets with linked images get a QR code that opens the image directly; stickers without an image keep a blank QR box.</div>
+                        <div className="bg-gray-50 px-5 py-2 text-xs text-gray-500 border-t border-gray-200">Assets with linked images get a QR code that opens the image directly; on stickers without an image, the asset name uses that space.</div>
                     </div>
                 </div>
             </div>

@@ -26,6 +26,24 @@ class AssetStickerPdfService
 
     private const LABEL_HEIGHT = (self::PAGE_HEIGHT - (self::MARGIN * 2)) / self::ROWS;
 
+    // The largest an asset name is printed. Longer names step down from here until they fit.
+    private const NAME_MAX_SIZE = 16;
+
+    // Below this size a single long word is broken over two lines instead of shrinking the whole name further.
+    private const NAME_WORD_BREAK_SIZE = 7;
+
+    private const NAME_LINE_HEIGHT = 1.05;
+
+    // Width of the characters from space (32) to tilde (126) in Helvetica, in thousandths of the font size.
+    private const HELVETICA_WIDTHS = [
+        278, 278, 355, 556, 556, 889, 667, 222, 333, 333, 389, 584, 278, 333, 278, 278,
+        556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+        1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+        667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+        333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+        556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+    ];
+
     private array $pages = [];
 
     private array $commands = [];
@@ -89,17 +107,12 @@ class AssetStickerPdfService
 
         $name = $this->clean($asset->name ?? null) ?: 'Unnamed Asset';
         $tag = $this->clean($asset->asset_tag ?? null) ?: 'No Asset Tag';
-        $nameLabelWidth = 57;
-        $nameLines = $this->wrapInline($name, $textWidth - $nameLabelWidth, $textWidth, 7.6);
-        $this->text('ASSET NAME:', $textX, $contentTop, 7.6, true, [0.02, 0.02, 0.02]);
-        $this->text($nameLines[0] ?? '', $textX + $nameLabelWidth, $contentTop, 7.6, false, [0.02, 0.02, 0.02]);
-        $nameY = $contentTop - 8;
-        foreach (array_slice($nameLines, 1, 3) as $line) {
-            $this->text($line, $textX, $nameY, 7.6, false, [0.02, 0.02, 0.02]);
-            $nameY -= 8;
-        }
-
         $tagY = $y + $footerHeight + 7;
+        $hasQr = filled($asset->public_image_url ?? null);
+        $this->text('ASSET NAME:', $textX, $contentTop, 7.6, true, [0.02, 0.02, 0.02]);
+        // The name gets all the space between its label and the tag line, and the QR space too when there is no QR.
+        $this->name($name, $textX, $contentTop - 2.5, $tagY + 7, $hasQr ? $textWidth : $x + $labelWidth - $textX - 6);
+
         $this->text('ASSET TAG:', $textX, $tagY, 7.3, true, [0.02, 0.02, 0.02]);
         $tagValueX = $textX + 51;
         $tagTextWidth = max(1, $qrX - $tagValueX - 6);
@@ -107,11 +120,30 @@ class AssetStickerPdfService
         $this->text($tag, $tagValueX, $tagY, $tagFontSize, false, [0.02, 0.02, 0.02]);
 
         $qrY = $y + $footerHeight + ((self::LABEL_HEIGHT - $footerHeight - $qrSize) / 2);
-        if (filled($asset->public_image_url ?? null)) {
+        if ($hasQr) {
             $this->qrCode((string) $asset->public_image_url, $qrX, $qrY, $qrSize);
         }
 
         $this->centerText('PROPERTY OF THE CAT CLINIC', $x + ($labelWidth / 2), $y + 6, 8.3, true, [0.02, 0.02, 0.02]);
+    }
+
+    /** Prints the name as large as it fits between $top and $bottom, in the middle of that space. */
+    private function name(string $name, float $x, float $top, float $bottom, float $width): void
+    {
+        $name = $this->printable($name);
+        $size = self::NAME_MAX_SIZE;
+        // The last line needs its full height, from the top of the capitals to the tails of letters like g, plus some
+        // space above and below the name that grows with its size.
+        $height = fn (array $lines, float $size) => $size * ((count($lines) - 1) * self::NAME_LINE_HEIGHT + 1.15);
+        while (($lines = $this->wrap($name, $width, $size)) === null || $height($lines, $size) > $top - $bottom) {
+            $size -= 0.1;
+        }
+
+        $y = $top - (($top - $bottom - $height($lines, $size)) / 2) - ($size * 0.83);
+        foreach ($lines as $line) {
+            $this->text($line, $x, $y, $size, false, [0.02, 0.02, 0.02]);
+            $y -= $size * self::NAME_LINE_HEIGHT;
+        }
     }
 
     private function qrCode(string $value, float $x, float $y, float $size): void
@@ -170,52 +202,47 @@ class AssetStickerPdfService
         $this->commands[] = sprintf('%.3f %.3f %.3f rg %.2f %.2f %.2f %.2f re f', ...array_merge($color, [$x, $y, $width, $height]));
     }
 
-    private function wrap(string $value, float $width, float $size): array
+    /** The lines the text takes at this size, or null when a word is too wide and the text can still be smaller. */
+    private function wrap(string $value, float $width, float $size): ?array
     {
-        $limit = max(1, (int) floor($width / ($size * 0.52)));
-        $words = preg_split('/\s+/', trim($value)) ?: [];
         $lines = [];
         $line = '';
-        foreach ($words as $word) {
+        foreach (preg_split('/\s+/', trim($value)) ?: [] as $word) {
             $candidate = $line === '' ? $word : $line.' '.$word;
-            if (strlen($candidate) > $limit && $line !== '') {
-                $lines[] = $line;
-                $line = $word;
-            } else {
+            if ($this->width($candidate, $size) <= $width) {
                 $line = $candidate;
-            }
-        }
-        if ($line !== '') {
-            $lines[] = $line;
-        }
 
-        return $lines ?: [''];
+                continue;
+            }
+            if ($line !== '') {
+                $lines[] = $line;
+            }
+            while ($this->width($word, $size) > $width) {
+                if ($size > self::NAME_WORD_BREAK_SIZE) {
+                    return null;
+                }
+                $fits = strlen($word) - 1;
+                while ($fits > 1 && $this->width(substr($word, 0, $fits), $size) > $width) {
+                    $fits--;
+                }
+                $lines[] = substr($word, 0, $fits);
+                $word = substr($word, $fits);
+            }
+            $line = $word;
+        }
+        $lines[] = $line;
+
+        return $lines;
     }
 
-    private function wrapInline(string $value, float $firstLineWidth, float $continuationWidth, float $size): array
+    private function width(string $value, float $size): float
     {
-        $words = preg_split('/\s+/', trim($value)) ?: [];
-        $lines = [];
-        $line = '';
-        $width = $firstLineWidth;
-
-        foreach ($words as $word) {
-            $limit = max(1, (int) floor($width / ($size * 0.52)));
-            $candidate = $line === '' ? $word : $line.' '.$word;
-            if (strlen($candidate) > $limit && $line !== '') {
-                $lines[] = $line;
-                $line = $word;
-                $width = $continuationWidth;
-            } else {
-                $line = $candidate;
-            }
+        $width = 0;
+        foreach (str_split($value) as $character) {
+            $width += self::HELVETICA_WIDTHS[ord($character) - 32] ?? 1015;
         }
 
-        if ($line !== '') {
-            $lines[] = $line;
-        }
-
-        return $lines ?: [''];
+        return $width * $size / 1000;
     }
 
     private function clean($value): string
@@ -223,11 +250,15 @@ class AssetStickerPdfService
         return trim((string) ($value ?? ''));
     }
 
+    /** The text in the characters the PDF fonts have. */
+    private function printable(string $text): string
+    {
+        return iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text) ?: $text;
+    }
+
     private function escape(string $text): string
     {
-        $text = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text) ?: $text;
-
-        return str_replace(['\\', '(', ')', "\r", "\n"], ['\\\\', '\\(', '\\)', ' ', ' '], $text);
+        return str_replace(['\\', '(', ')', "\r", "\n"], ['\\\\', '\\(', '\\)', ' ', ' '], $this->printable($text));
     }
 
     private function pdf(array $pages): string
