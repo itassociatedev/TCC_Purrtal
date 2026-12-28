@@ -21,7 +21,7 @@ class AnnouncementController extends Controller
 {
     public function index()
     {
-        $announcements = Announcement::with(['branches', 'priorityLevel', 'comments.user'])->latest()->get();
+        $announcements = Announcement::with(['branches', 'priorityLevel', 'comments.user:id,name,image_path'])->latest()->get();
 
         $branches = Branch::cachedAll();
 
