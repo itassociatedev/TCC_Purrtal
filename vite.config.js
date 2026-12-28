@@ -17,6 +17,19 @@ export default defineConfig(({ mode }) => {
                 clientPort: 5173,
             },
         },
+        build: {
+            rollupOptions: {
+                output: {
+                    // Libraries change rarely; keeping them in their own files means a deploy
+                    // only makes browsers re-download the app code, not React and Inertia again.
+                    manualChunks(id) {
+                        if (!id.includes('node_modules')) return;
+                        if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
+                        if (/node_modules\/(@inertiajs|axios|ziggy-js|laravel-vite-plugin)/.test(id)) return 'vendor-app';
+                    },
+                },
+            },
+        },
         plugins: [
             laravel({
                 input: 'resources/js/app.jsx',
