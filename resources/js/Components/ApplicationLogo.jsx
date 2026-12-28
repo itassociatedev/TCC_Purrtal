@@ -1,4 +1,4 @@
-import logo from '../Assets/tcc_logo.png';
+import logo from '../Assets/tcc_logo.webp';
 
 export default function ApplicationLogo(props) {
     return (

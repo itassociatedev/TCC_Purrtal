@@ -42,7 +42,7 @@ try {
         entryPoints: ['resources/js/Pages/Tickets/Index.jsx'], bundle: true, write: false,
         platform: 'node', format: 'esm', jsx: 'automatic', packages: 'external',
         alias: { '@': path.resolve('resources/js') },
-        loader: { '.css': 'empty', '.png': 'dataurl', '.jpg': 'dataurl', '.jpeg': 'dataurl', '.svg': 'dataurl' },
+        loader: { '.css': 'empty', '.png': 'dataurl', '.webp': 'dataurl', '.jpg': 'dataurl', '.jpeg': 'dataurl', '.svg': 'dataurl' },
         plugins: [{ name: 'real-inertia-hook-with-test-input', setup(builder) {
             builder.onResolve({ filter: /^@inertiajs\/react$/ }, () => ({ path: 'adapter', namespace: 'ticket-test' }));
             builder.onLoad({ filter: /.*/, namespace: 'ticket-test' }, () => ({ contents: `

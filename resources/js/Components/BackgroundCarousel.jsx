@@ -10,7 +10,7 @@ import MKTImage from '@/Assets/MKT.webp';
 export default function BackgroundCarousel() {
     const [{compatibility}]=useDisplayPreferences();
     const [currentSlide, setCurrentSlide] = useState(0);
-    const [isMobile, setIsMobile] = useState(false);
+    const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 639px)').matches);
 
     const desktopSlides = useMemo(() => ([
         { src: GHImage, position: 'center center' },
@@ -25,6 +25,10 @@ export default function BackgroundCarousel() {
     ]), []);
 
     const slides = isMobile ? mobileSlides : desktopSlides;
+    // A picture is downloaded only when its turn comes: together they are over 1 MB, on the first page everyone opens.
+    const [seen, setSeen] = useState(() => new Set());
+    const current = slides[currentSlide].src;
+    if (!seen.has(current)) setSeen(new Set(seen).add(current));
 
     useEffect(() => {
         const mediaQuery = window.matchMedia('(max-width: 639px)');
@@ -64,12 +68,12 @@ export default function BackgroundCarousel() {
                         index === currentSlide ? 'opacity-100' : 'opacity-0'
                     }`}
                 >
-                    <img
+                    {seen.has(slide.src) && <img
                         src={slide.src}
                         alt={`Slide ${index + 1}`}
                         className="w-full h-full object-cover"
                         style={{ objectPosition: slide.position }}
-                    />
+                    />}
                 </div>
             ))}
         </>
