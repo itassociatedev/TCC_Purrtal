@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Branch extends Model
 {
+    use \App\Models\Concerns\CachesAllRows;
+
     use HasFactory;
 
     protected $fillable = [
