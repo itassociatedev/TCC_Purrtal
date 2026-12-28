@@ -108,6 +108,14 @@ class AssetController extends Controller
         return $version === ($data['have'] ?? null) ? response()->noContent() : $response->header('X-Rows-Version', $version);
     }
 
+    /** What changed on an asset page since the mark it has, for a page that stays open. */
+    public function changedRows(Request $request, string $page)
+    {
+        abort_unless(AssetPageRows::allows($page, $request->user()), 403);
+
+        return \App\Support\LiveChanges::rows($page, $request->user(), (string) $request->query('since'));
+    }
+
     public function entry()
     {
         $user = Auth::user();

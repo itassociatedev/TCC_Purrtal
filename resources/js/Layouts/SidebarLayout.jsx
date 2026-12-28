@@ -10,6 +10,8 @@ import { AssetPageSkeleton, useOpeningAssetPage } from '@/Components/Assets/Load
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { isLightConnection } from '@/Utils/connection.mjs';
+import { receiveMarks } from '@/Utils/live.mjs';
+import useLive from '@/Utils/useLive';
 import { cloneElement, useEffect, useRef, useState } from 'react';
 import { hasHRModuleAccess, moduleHasAccess, hasPermission, canViewModuleCard, getFirstAttendanceRoute } from '@/Config/navigation';
 
@@ -54,7 +56,15 @@ export default function SidebarLayout({
     return date.toLocaleDateString();
     };
 
-    const { auth, devAccountSwitcher, pendingAssetApprovals = 0 } = usePage().props;
+    const { auth, devAccountSwitcher, pendingAssetApprovals: countOnOpening = 0 } = usePage().props;
+    const [pendingAssetApprovals, setPendingAssetApprovals] = useState(countOnOpening);
+    useEffect(() => setPendingAssetApprovals(countOnOpening), [countOnOpening]);
+    useLive(['approvals'], async () => {
+        if (!route().current('admin.assets.*') || !sidebarLinks.some(link => link.showsPendingApprovals)) return true;
+        const { data } = await axios.get(route('admin.assets.approvals.count'), { background: true, timeout: 30000 });
+        setPendingAssetApprovals(data.count);
+        return true;
+    });
     const openingAssetPage = useOpeningAssetPage();
     const [settingsOpen,setSettingsOpen]=useState(false);
     const [installPrompt, setInstallPrompt] = useState(null);
@@ -216,6 +226,7 @@ export default function SidebarLayout({
             try {
                 const revision = ticketFeedRevision.current;
                 const response = await axios.get(route('notifications.ticketing-feed'), { params: ticketFeedParams, background: true, timeout: 30000 });
+                receiveMarks(response.headers['x-live']);
                 if (stopped || revision !== ticketFeedRevision.current) return;
                 setTicketFeed(response.data);
                 showPortalNotifications(response.data.portal);
@@ -224,8 +235,10 @@ export default function SidebarLayout({
         };
         refresh();
         const timer = setInterval(refresh, isLightConnection() ? 30000 : 10000);
-        window.addEventListener('focus', refresh);
-        return () => { stopped = true; clearInterval(timer); window.removeEventListener('focus', refresh); };
+        // Back in this tab, or back online: catch up at once. A phone does not always say "focus" when it is unlocked.
+        const events = [[window, 'focus'], [window, 'online'], [document, 'visibilitychange']];
+        events.forEach(([target, name]) => target.addEventListener(name, refresh));
+        return () => { stopped = true; clearInterval(timer); events.forEach(([target, name]) => target.removeEventListener(name, refresh)); };
     }, [isItUser, auth?.user?.id, ticketPreviewPerson]);
     // Ticket notifications never enter the regular portal list or badge.
     const itNotifications = ticketFeed?.notifications || (ticketPreviewPerson ? [] : auth.ticketNotifications) || [];

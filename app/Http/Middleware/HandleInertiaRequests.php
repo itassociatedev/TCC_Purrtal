@@ -38,6 +38,9 @@ class HandleInertiaRequests extends Middleware
             return $shared ??= $this->userProps($request);
         };
 
+        // Read now, before the page reads its data: a save in between then shows as a change.
+        $live = $request->user() && !$request->expectsJson() ? \App\Support\LiveChanges::marks() : [];
+
         // Closures: read only when a page is sent, not for the 10-second notification check, files or redirects.
         return [
             ...parent::share($request),
@@ -65,6 +68,7 @@ class HandleInertiaRequests extends Middleware
                 'serverNow' => fn() => \Carbon\Carbon::now()->toIso8601String(),
                 'timezone' => config('app.timezone'),
             ],
+            'live' => $live,
             'devAccountSwitcher' => fn () => $load()['devAccountSwitcher'],
             // Counted only on asset pages, the only ones with Asset Approvals in the menu.
             'pendingAssetApprovals' => fn () => $request->user() && $request->routeIs('admin.assets.*')

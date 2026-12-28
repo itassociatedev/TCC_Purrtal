@@ -13,6 +13,7 @@ import { addToRound, again, loadRound, placeInRound, saveRound } from '@/Utils/p
 import { choicesIn, matchesChoice } from '@/Utils/filterOptions.mjs';
 import useConfirm from '@/Utils/useConfirm';
 import useLeaveWarning from '@/Utils/useLeaveWarning';
+import { useLiveProps } from '@/Utils/useLive';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 
 const areaOf = asset => asset.area;
@@ -22,6 +23,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
     const assetRows = useAssetRows('entry', firstAssets, assetIds);
+    useLiveProps(['approvals', 'settings'], ['rejectedPhotoSubmissions', 'assetOptions', 'branches']);
     const assets = assetRows.rows;
     // Tier flags from App\Support\AssetAccess; the server checks every action again.
     const access = auth?.user?.asset_access || {};

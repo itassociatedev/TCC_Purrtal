@@ -92,6 +92,11 @@ final class AssetPageRows
         })->all();
     }
 
+    public static function count(string $page, User $user): int
+    {
+        return self::query($page, $user)->toBase()->count();
+    }
+
     private static function query(string $page, User $user): Builder
     {
         $query = Asset::query()->visibleTo($user);

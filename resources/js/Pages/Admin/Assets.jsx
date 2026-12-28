@@ -7,6 +7,7 @@ import useLeaveWarning from '@/Utils/useLeaveWarning';
 import SortTh, { useSort } from '@/Components/SortTh';
 import ProgressBar, { Figure } from '@/Components/Assets/ProgressBar';
 import { LoadingImage, LoadingRows } from '@/Components/Assets/Loading';
+import { useLiveProps } from '@/Utils/useLive';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -80,6 +81,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     // SAFE DATA ARRAYS
     const assetRows = useAssetRows('list', assets, assetIds);
     const rawAssets = assetRows.rows;
+    useLiveProps(['settings'], ['assetOptions', 'branches']);
     const safeUsers = getArray(users);
     const safeSuppliers = getArray(suppliers);
     const safeDepartments = getArray(departments);
@@ -819,6 +821,12 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         setIsAssetPhotoExpanded(false);
         setIsViewModalOpen(true);
     };
+    // Someone else saved the asset that is open here, or took away one that is ticked. Open forms keep what they started with.
+    useEffect(() => {
+        const byId = new Map(rawAssets.map(asset => [asset.id, asset]));
+        setViewingAsset(open => (open && byId.get(open.id)) || open);
+        if (!assetRows.loading) setSelectedAssets(ids => (ids.every(id => byId.has(id)) ? ids : ids.filter(id => byId.has(id))));
+    }, [rawAssets]);
     // A ticket links to its asset with ?view_asset=<id>.
     useEffect(() => {
         const url = new URL(window.location.href);
@@ -1851,7 +1859,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             </div>
                         </div>
 
-                        <AssetAccountabilityHistory assetId={viewingAsset?.id} canMarkPaper={acknowledgmentEnabled && canRecordPaperAcknowledgment} />
+                        <AssetAccountabilityHistory assetId={viewingAsset?.id} version={viewingAsset} canMarkPaper={acknowledgmentEnabled && canRecordPaperAcknowledgment} />
 
                         <div className="mt-8 flex justify-end gap-3">
                             {viewingAsset?.image_path && (

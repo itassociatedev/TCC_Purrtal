@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useLiveProps } from '@/Utils/useLive';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import StackRow from '@/Components/StackRow';
 import SidebarLayout from '@/Layouts/SidebarLayout';
@@ -49,6 +50,7 @@ const td = 'px-4 py-3';
 /** Asset History: what a user added, archived or asked to restore, and everything of theirs IT rejected. Executives and the IT Supervisor see everyone's. */
 export default function AssetHistory({ counts = {}, added, archived, requests, rejected, changes, seesAllChanges = false, canOpenTickets = false, rejectedScope = 'all', canSwitchRejectedScope = false, seesEverything = false, filters = {} }) {
     const { auth } = usePage().props;
+    useLiveProps(['assets', 'approvals'], ['counts', 'added', 'archived', 'requests', 'rejected', 'changes']);
     const tab = filters.tab || 'archived';
     const [search, setSearch] = useState(filters.search || '');
     const [from, setFrom] = useState(filters.from || '');

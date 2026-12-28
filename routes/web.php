@@ -71,6 +71,7 @@ Route::get('/a/{code}/photo', [\App\Http\Controllers\AssetPhotoController::class
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/notifications/ticketing-feed', function (Request $request) {
+        $live = \App\Support\LiveChanges::header();
         $query = NotificationController::ticketRecipient($request)->notifications()->where('type', \App\Notifications\TicketNotification::class);
         $response = response()->json([
             'notifications' => (clone $query)->latest()->limit(30)->get(),
@@ -87,6 +88,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // Nothing new: the browser keeps its copy, and mobile data is spared the same list over and over.
         $response->setEtag(md5($response->getContent()), true)->setPrivate()->headers->addCacheControlDirective('no-cache');
         $response->isNotModified($request);
+        // Beside the notifications, not in them: a change of an asset does not send the list again.
+        $response->headers->set(\App\Support\LiveChanges::HEADER, $live);
 
         return $response;
     })->middleware('throttle:30,1')->name('notifications.ticketing-feed');
@@ -536,6 +539,8 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/assignments/{assignment}/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paper'])->name('.assets.assignments.acknowledge-paper');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
     Route::post('/assets/rows/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'rows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.rows');
+    Route::get('/assets/live/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'changedRows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.live');
+    Route::get('/assets/approvals/count', fn (\Illuminate\Http\Request $request) => ['count' => \App\Support\AssetAccess::pendingApprovalCount($request->user())])->name('.assets.approvals.count');
     Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archived'])->name('.assets.archived');
     Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
     Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive');

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import ProgressBar from '@/Components/Assets/ProgressBar';
+import useLive, { reloadProps } from '@/Utils/useLive';
+import { applyChanges } from '@/Utils/assetChanges.mjs';
 
 const PART = 2000; // App\Support\AssetPageRows::PART
 
@@ -28,12 +30,14 @@ function inParts(ids) {
 /**
  * Every asset of a page: it opens with the first ones and fetches the rest in parts. After a save the earlier rows stay
  * on screen until the new ones are in. `loading` is true only while some assets were never received.
+ * While the page is open, what others save comes in by itself, only the changed assets.
  */
 export default function useAssetRows(page, first, ids) {
     const known = useRef(null);
     known.current ??= receivedFor(page, usePage().props.auth?.user?.id);
     const { rows: rowsById, versions } = known.current;
-    const inOrder = () => ids.map(id => rowsById.get(id)).filter(Boolean);
+    const order = useRef(ids); // ids, plus what others added or took away since
+    const inOrder = () => order.current.map(id => rowsById.get(id)).filter(Boolean);
     const take = () => {
         first.forEach(row => rowsById.set(row.id, row));
         return { rows: inOrder(), received: first.length, complete: ids.every(id => rowsById.has(id)), failed: false };
@@ -43,6 +47,7 @@ export default function useAssetRows(page, first, ids) {
 
     useEffect(() => {
         const stop = new AbortController();
+        order.current = ids;
         setState(take());
 
         (async () => {
@@ -68,6 +73,17 @@ export default function useAssetRows(page, first, ids) {
         return () => stop.abort();
     }, [first, ids, attempt]);
 
+    useLive(['assets'], async marks => {
+        const { data } = await window.axios.get(route('admin.assets.live', page), { params: { since: marks.assets }, background: true, timeout: 30000 });
+        const next = data.full ? null : applyChanges(page, order.current, rowsById, data);
+        if (!next) return reloadProps(['assets', 'assetIds']); // too much changed, or something slipped through: read the list again
+        if (data.rows.length || next.length !== order.current.length) {
+            order.current = next;
+            setState(old => ({ ...old, rows: inOrder() }));
+        }
+        return { assets: data.mark };
+    }, () => !state.complete);
+
     const retry = () => setAttempt(number => number + 1);
     useEffect(() => {
         if (!state.failed) return undefined;
@@ -75,7 +91,7 @@ export default function useAssetRows(page, first, ids) {
         return () => window.removeEventListener('online', retry);
     }, [state.failed]);
 
-    return { ...state, loading: !state.complete, inParts: first.length < ids.length, total: ids.length, retry };
+    return { ...state, loading: !state.complete, inParts: first.length < ids.length, total: order.current.length, retry };
 }
 
 /** Stays in place after loading, with the same height, so the list below it does not jump. */

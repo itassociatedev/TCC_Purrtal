@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useLiveProps } from '@/Utils/useLive';
 import { Head, router, usePage } from '@inertiajs/react';
 import InputError from '@/Components/InputError';
 import PaginationControls from '@/Components/PaginationControls';
@@ -30,6 +31,7 @@ const protectedOption = option =>
 export default function AssetSettings({ auth, branches = [], branchPrefixes = [], parentBranches = [], locations = [], options = [] }) {
     const assetLinks = getAssetLinks(auth);
     const { flash = {}, errors = {} } = usePage().props;
+    useLiveProps(['settings'], ['branches', 'branchPrefixes', 'parentBranches', 'locations', 'options']);
     const [activeSection, setActiveSection] = useState('category');
     const [newName, setNewName] = useState('');
     const [newBranch, setNewBranch] = useState('');

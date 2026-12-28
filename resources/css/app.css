@@ -121,3 +121,6 @@ html[data-clinic-motion=off] .progress-moving::after { display: none; }
 /* Down to the edge of the screen: sticking counts from inside the page's own bottom padding. */
 .photo-round-bar { position: sticky; bottom: 0; }
 html[data-clinic-appearance=updated] .photo-round-bar { bottom: -36px; }
+
+/* The list just changed by itself: a tap already on its way must not hit another request's button (live.mjs). */
+.live-settling .live-list :is(button, input, a) { pointer-events: none; }

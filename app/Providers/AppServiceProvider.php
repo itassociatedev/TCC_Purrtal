@@ -38,6 +38,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        \App\Support\LiveChanges::watch($this->app);
+
         \Illuminate\Support\Facades\Queue::looping(function ($event) {
             if ($event->connectionName === 'assets') \App\Support\AssetTask::workerSeen();
         });

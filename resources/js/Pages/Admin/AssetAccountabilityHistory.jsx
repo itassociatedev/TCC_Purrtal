@@ -38,7 +38,7 @@ const formatDate = (value) => {
 const TICKET_STATUS = { not_started: 'Not started', in_progress: 'In progress', resolved: 'Resolved', closed: 'Closed', revision_requested: 'Pending revision', rejected: 'Denied' };
 
 /** "Accountability history" section of the admin asset view modal. Loads when the asset changes. */
-export default function AssetAccountabilityHistory({ assetId, canMarkPaper = false }) {
+export default function AssetAccountabilityHistory({ assetId, version, canMarkPaper = false }) {
     const [state, setState] = useState({ loading: true, error: null, rows: [], tickets: [] });
     const [reloadKey, setReloadKey] = useState(0);
     const [markingId, setMarkingId] = useState(null);
@@ -65,7 +65,7 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
             .catch(() => { if (!cancelled) setState({ assetId, loading: false, error: 'The accountability history could not be loaded.', rows: [], tickets: [] }); });
 
         return () => { cancelled = true; };
-    }, [assetId, reloadKey]);
+    }, [assetId, version, reloadKey]);
 
     return (
         <section className="asset-history-panel mt-6 rounded-lg border border-gray-100 bg-white p-5" aria-labelledby="asset-accountability-history-heading">

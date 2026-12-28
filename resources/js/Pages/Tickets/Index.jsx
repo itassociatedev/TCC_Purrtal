@@ -1,6 +1,7 @@
 import {ticketSidebarNavigation} from '@/Components/ticketSidebarNavigation.jsx';
 import TicketFaqChat from '@/Components/TicketFaqChat';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
+import useLive, { reloadProps } from '@/Utils/useLive';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
@@ -522,7 +523,10 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
         if (revisions) window.scrollTo(0, 0);
     };
     // Creation has its own route; the list never contains the intake form.
-    useEffect(() => { if (creationPage || ['admin', 'locations', 'handover', 'sla_settings'].includes(filters.view)) return; const timer = setInterval(() => { if (!selected && !reviewTicket && !document.hidden) router.reload({ only: ['canAssignDuringHandover', 'handoverMembers', 'handovers', 'handoverToday', 'tickets', 'slaReport', 'reports', 'memberWorkloads', 'employeeSummary', 'memberSummary', 'leaderSummary', 'memberRating', 'leaderboard', 'pendingFeedback', 'prioritySummary', 'priorityLabels', 'selectablePriorityLabels', 'slaPolicy'] }); }, 60000); return () => clearInterval(timer); }, [selected, reviewTicket, creationPage, filters.view]);
+    const refreshed = creationPage || ['admin', 'locations', 'handover', 'sla_settings'].includes(filters.view) ? null : ['canAssignDuringHandover', 'handoverMembers', 'handovers', 'handoverToday', 'tickets', 'slaReport', 'reports', 'memberWorkloads', 'employeeSummary', 'memberSummary', 'leaderSummary', 'memberRating', 'leaderboard', 'pendingFeedback', 'prioritySummary', 'priorityLabels', 'selectablePriorityLabels', 'slaPolicy'];
+    useEffect(() => { if (!refreshed) return; const timer = setInterval(() => { if (!selected && !reviewTicket && !document.hidden) router.reload({ only: refreshed }); }, 60000); return () => clearInterval(timer); }, [selected, reviewTicket, creationPage, filters.view]);
+    // The minute above keeps the SLA clocks right; a saved ticket shows at the next notification check.
+    useLive(['tickets'], () => (refreshed ? reloadProps(refreshed) : true), () => Boolean(selected || reviewTicket));
     // Build the form for this role; Laravel independently validates every submitted field.
     const faqQuestions = usePage().props.faqQuestions || [];
     const faqPrefill = usePage().props.faqPrefill || {};

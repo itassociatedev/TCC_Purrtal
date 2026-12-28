@@ -4,6 +4,7 @@ import SidebarLayout from '@/Layouts/SidebarLayout';
 import PaginationControls from '@/Components/PaginationControls';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import ProgressBar from '@/Components/Assets/ProgressBar';
+import { useLiveProps } from '@/Utils/useLive';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import { getAssetLinks } from '@/Config/navigation';
 import useConfirm from '@/Utils/useConfirm';
@@ -34,7 +35,7 @@ const ASK_ABOVE = 5; // individual assets one person can hold before the page as
 
 const uniq = values => [...new Set(values)];
 const count = (number, word) => `${number.toLocaleString()} ${word}${number === 1 ? '' : 's'}`;
-const isMissing = (row, key) => (key === 'accountability' ? !row.held : row[key] === null && !row.none.includes(key));
+const isMissing = (row, key) => !row.gone && (key === 'accountability' ? !row.held : row[key] === null && !row.none.includes(key));
 const control = 'w-full rounded-md border-gray-300 text-sm min-h-[44px] sm:min-h-[38px]';
 const button = 'inline-flex min-h-[44px] items-center justify-center rounded-md border border-gray-300 bg-white px-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 sm:min-h-[38px]';
 const mainButton = 'inline-flex min-h-[44px] items-center justify-center rounded-md bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 sm:min-h-[38px]';
@@ -230,6 +231,7 @@ function SharedSuggestion({ person, rows, onShare, onKeep, busy, problem }) {
 /** What is missing, and who holds many assets, is only right with every asset here, so the page starts when they all are. */
 export default function AssetMissingDetails({ assets, assetIds, ...props }) {
     const assetRows = useAssetRows('missing-details', assets, assetIds);
+    useLiveProps(['approvals', 'settings'], ['waiting', 'assetOptions']);
 
     return (
         <SidebarLayout activeModule="Assets" sidebarLinks={getAssetLinks(props.auth)} header={<h2 className="text-xl font-semibold leading-tight text-gray-800">Missing Details</h2>}>
@@ -285,6 +287,11 @@ function LoadingDetails({ rows, canAssign }) {
 
 function MissingDetails({ assets = [], users = [], departments = [], suppliers = [], assetOptions = {}, needsApproval = false, canAssign = false, waiting = [] }) {
     const [byId, setById] = useState(() => new Map(assets.map(row => [row.id, row])));
+    // What others save meanwhile. The rows on screen stay where they are; one that was archived no longer counts as missing.
+    useEffect(() => setById(old => {
+        const now = new Map(assets.map(row => [row.id, row]));
+        return new Map([...now, ...[...old].filter(([id]) => !now.has(id)).map(([id, row]) => [id, { ...row, gone: true }])]);
+    }), [assets]);
     const [current, setCurrent] = useState(canAssign ? 'accountability' : 'unit_value');
     const [groupBy, setGroupBy] = useState(canAssign ? 'area' : 'name');
     const [branch, setBranch] = useState('');

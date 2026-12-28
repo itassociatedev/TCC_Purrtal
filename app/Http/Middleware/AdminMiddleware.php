@@ -107,7 +107,7 @@ class AdminMiddleware
             'admin.assets.entry' => AssetAccess::canOpenEntry($user),
             'admin.assets.missing-details' => AssetAccess::allows($user, AssetAccess::EDIT),
             // More assets for a page already open: the same access as that page.
-            'admin.assets.rows' => \App\Support\AssetPageRows::allows((string) request()->route('page'), $user),
+            'admin.assets.rows', 'admin.assets.live' => \App\Support\AssetPageRows::allows((string) request()->route('page'), $user),
             'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),
             'admin.assets.shared-team' => AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN),
             'admin.assets.export-excel', 'admin.assets.log-export',
@@ -125,6 +125,7 @@ class AdminMiddleware
             'admin.assets.accountability-history' => AssetAccess::allows($user, AssetAccess::VIEW_LIST),
             'admin.assets.staff-requests.index', 'admin.assets.staff-requests.update' => AssetStaffRequestController::canHandle($user),
             'admin.assets.assignments.acknowledge-paper', 'admin.assets.assignments.acknowledge-paper-bulk' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
+            'admin.assets.approvals.count' => true, // 0 for anyone who approves nothing
             'admin.assets.approvals.index', 'admin.assets.approvals.files.download',
             'admin.assets.approvals.approve', 'admin.assets.approvals.bulk-approve', 'admin.assets.approvals.reject' => AssetAccess::canViewAssetApprovals($user),
             'admin.assets.approvals.delegations.store', 'admin.assets.approvals.delegations.revoke',

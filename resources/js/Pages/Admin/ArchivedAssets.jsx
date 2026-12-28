@@ -1,3 +1,4 @@
+import { useLiveProps } from '@/Utils/useLive';
 import React, { useEffect, useRef, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
@@ -10,6 +11,7 @@ import { photoSize } from '@/Utils/assetPhotoUrl';
 import useConfirm from '@/Utils/useConfirm';
 
 export default function ArchivedAssets({ auth, assets, total, filters, canRestore = false }) {
+    useLiveProps(['assets'], ['assets', 'total']);
     const [search, setSearch] = useState(filters.search);
     const typing = useRef(null);
     const [confirmDialog, askConfirm] = useConfirm();

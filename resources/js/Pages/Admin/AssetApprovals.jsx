@@ -2,6 +2,7 @@ import BrokenPhotoField from '@/Components/Assets/BrokenPhotoField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import { ServerPagination } from '@/Components/PaginationControls';
 import React, { useEffect, useState } from 'react';
+import useLive, { reloadProps } from '@/Utils/useLive';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -726,7 +727,7 @@ export default function AssetApprovals({
         window.axios
             .get(route('admin.assets.staff-requests.index'), { params: { scope: requestView === 'history' ? 'closed' : 'active' } })
             .then(({ data }) => { if (!cancelled) setStaffRows(data.requests || []); })
-            .catch(() => { if (!cancelled) setStaffRows([]); });
+            .catch(() => {}); // what is shown stays until the next try
         return () => { cancelled = true; };
     }, [requestView, staffKey, canHandleStaffRequests]);
     const shownStaffRows = staffRows.filter(row => {
@@ -740,6 +741,14 @@ export default function AssetApprovals({
         router.reload({ only: ['requests', 'pendingChangeIds', 'pendingTotal', 'openStaffRequestCount', 'pendingAssetApprovals'], preserveScroll: true });
     };
     const [selectedIds, setSelectedIds] = useState([]);
+    // Requests that others send or decide. A changed asset also changes what a request on it is compared with.
+    useLive(['approvals', 'assets'], async (marks, moved) => {
+        const done = await reloadProps(['requests', 'myRequests', 'history', 'pendingChangeIds', 'pendingTotal', 'openStaffRequestCount', 'pendingSubmissions',
+            'rejectedSubmissions', 'pendingCount', 'delegations', 'changeHandoffs', 'photoHandoffs', 'startedTasks']);
+        if (done && moved.includes('approvals')) setStaffKey(key => key + 1);
+        return done;
+    });
+    useEffect(() => setSelectedIds(ids => (ids.every(id => pendingChangeIds.includes(id)) ? ids : ids.filter(id => pendingChangeIds.includes(id)))), [pendingChangeIds]);
     // Import approvals running in the background: show them in the progress box, once each.
     useEffect(() => {
         startedTasks.forEach(id => { if (claimFlashEvent(`task:${id}`)) trackTask(id); });
@@ -840,7 +849,7 @@ export default function AssetApprovals({
         >
             <Head title="Asset Approvals" />
             {/* Room at the end, so the progress box never covers the last Approve or Reject button. */}
-            <div className="mx-auto max-w-7xl space-y-6 px-4 pb-64 pt-6 sm:px-6 lg:px-8">
+            <div className="live-list mx-auto max-w-7xl space-y-6 px-4 pb-64 pt-6 sm:px-6 lg:px-8">
                 <div className="flex gap-2 border-b border-gray-200" role="tablist" aria-label="Asset approval sections">
                     <button
                         type="button"
