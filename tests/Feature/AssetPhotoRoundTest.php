@@ -24,7 +24,7 @@ class AssetPhotoRoundTest extends TestCase
         parent::setUp();
         Storage::fake('local');
         $department = Department::create(['name' => 'IT']);
-        $position = Position::create(['name' => 'IT Team Leader', 'department_id' => $department->id]);
+        $position = Position::create(['name' => 'IT Associate', 'department_id' => $department->id]);
         $this->actingAs(User::factory()->create(['position_id' => $position->id]));
         $this->asset = Asset::create(['name' => 'Plastic Chair', 'asset_tag' => 'ALB-00002', 'branch' => 'Alabang', 'area' => 'Lobby']);
     }

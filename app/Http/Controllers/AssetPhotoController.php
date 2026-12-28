@@ -58,13 +58,37 @@ class AssetPhotoController extends Controller
         }
         $contents = $this->compressedJpeg($photo);
         $path = $this->storePendingPhoto($photo, $contents);
-        AssetPhotoSubmission::create(['asset_id' => $data['asset_id'], 'submission_type' => 'photo_update', 'submitted_by' => $request->user()->id, 'temporary_path' => $path]);
-        AssetChangeApprovalService::notifyApprovers($user, 'sent an asset photo for review.', (string) Asset::find($data['asset_id'])?->name, 'photos');
+        $submission = AssetPhotoSubmission::create(['asset_id' => $data['asset_id'], 'submission_type' => 'photo_update', 'submitted_by' => $request->user()->id, 'temporary_path' => $path]);
+        $message = 'Photo submitted for IT review.';
+        if (AssetAccess::savesOwnPhotos($user)) {
+            $error = $this->approveOwn($submission, $user);
+            $message = $error ? self::OWN_PHOTO_WAITS.$error : 'Photo saved.';
+        } else {
+            AssetChangeApprovalService::notifyApprovers($user, 'sent an asset photo for review.', (string) Asset::find($data['asset_id'])?->name, 'photos');
+        }
 
         // A photo round (resources/js/Utils/photoQueue.mjs) sends its photos one by one behind the page.
         return $request->wantsJson()
-            ? response()->json(['message' => 'Photo submitted for IT review.'])
-            : back()->with('success', 'Photo submitted for IT review.');
+            ? response()->json(['message' => $message])
+            : back()->with('success', $message);
+    }
+
+    /** Before the reason, when a photo that needs no review could not be saved at once. */
+    public const OWN_PHOTO_WAITS = 'The photo was kept in Photo Submissions but is not on the asset yet. ';
+
+    /** For someone whose own photos need no review (AssetAccess::savesOwnPhotos). Returns why it stays pending, or null when it is saved. */
+    public function approveOwn(AssetPhotoSubmission $submission, User $user): ?string
+    {
+        // Each photo gets its own time: up to 50 assets can be added at once, each with a photo.
+        if ((int) ini_get('max_execution_time') > 0) {
+            set_time_limit(120);
+        }
+        $error = $this->applyDecision($submission, 'approved', null, $user->id, AssetAccess::decidingOnBehalfOf($user, $submission));
+        if (! $error) {
+            $this->closeHandoffs($submission, 'approved');
+        }
+
+        return $error;
     }
 
     private const ONEDRIVE_UNREACHABLE = 'OneDrive cannot be reached. The photo is safe here and stays pending. Approve it again when the internet is back.';

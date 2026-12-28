@@ -68,6 +68,11 @@ class QueueAssetChangesForApproval
             return $next($request);
         }
 
+        // A delegate's own photo is saved at once, with the asset details sent in the same form.
+        if (in_array($routeName, ['admin.assets.store', 'admin.assets.update'], true) && AssetAccess::sendsOwnPhoto($request)) {
+            return $next($request);
+        }
+
         $this->validateBeforeQueue($request, $routeName);
 
         $target = $route?->parameter('asset') ?? $route?->parameter('batch') ?? $route?->parameter('archivedAsset') ?? $route?->parameter('staffRequest');

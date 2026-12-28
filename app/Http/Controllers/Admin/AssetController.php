@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\AuthorizesAssetChanges;
+use App\Http\Controllers\AssetPhotoController;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
@@ -162,7 +163,7 @@ class AssetController extends Controller
 
     public function store(Request $request)
     {
-        $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::ADD));
+        $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::ADD) || AssetAccess::sendsOwnPhoto($request));
         $this->authorizeAsset(
             $request,
             AssetAccess::canUseBranch($request->user(), $request->input('branch')),
@@ -346,7 +347,11 @@ class AssetController extends Controller
         $message = count($saved) === 1 && ! $staged
             ? 'Asset created successfully with tag '.$saved[0].'.'
             : ($saved ? count($saved).' asset(s) created: '.implode(', ', $saved).'. ' : '');
-        if ($staged) {
+        if ($staged && $this->approvesOwnPhotos($request)) {
+            [$added, $error] = $this->approveOwnPhotos($request, $photoPaths);
+            $message .= $added ? 'Added with photo: '.implode(', ', $added).'. ' : '';
+            $message .= $error ? 'Waiting in Photo Submissions: '.implode(', ', array_diff($staged, $added)).'. '.$error : '';
+        } elseif ($staged) {
             $message .= 'Submitted '.self::PHOTO_WAITS.' with photo: '.implode(', ', $staged).'. They will appear after the photo is approved in Photo Submissions.';
             $this->askForPhotoReview($request, implode(', ', $staged));
         }
@@ -391,7 +396,7 @@ class AssetController extends Controller
     public function update(Request $request, Asset $asset)
     {
         $user = $request->user();
-        $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::EDIT) && AssetAccess::canSeeAsset($user, $asset));
+        $this->authorizeAsset($request, (AssetAccess::canDirectly($user, AssetAccess::EDIT) || AssetAccess::sendsOwnPhoto($request)) && AssetAccess::canSeeAsset($user, $asset));
         if ($request->filled('branch')) {
             $this->authorizeAsset($request, AssetAccess::canUseBranch($user, $request->input('branch')), 'You can only move assets within your own branch.');
         }
@@ -489,7 +494,14 @@ class AssetController extends Controller
                     $changes['_accountability'] = $toTeam ?? ['type' => 'individual', 'user_ids' => array_filter([$newHolderId])];
                 }
             }
-            $this->stageAssetPhoto($request, $asset->id, 'asset_update', $changes);
+            $path = $this->stageAssetPhoto($request, $asset->id, 'asset_update', $changes);
+            if ($this->approvesOwnPhotos($request)) {
+                [, $error] = $this->approveOwnPhotos($request, [$path]);
+
+                return back()->with('success', $error
+                    ? 'Your changes and photo were kept in Photo Submissions but are not on the asset yet. '.$error
+                    : 'Asset and photo updated successfully.');
+            }
             $this->askForPhotoReview($request, (string) $asset->asset_tag);
 
             return back()->with('success', 'Asset changes and photo were submitted '.self::PHOTO_WAITS.'. Current asset details remain unchanged until the photo is approved in Photo Submissions.');
@@ -728,6 +740,26 @@ class AssetController extends Controller
     {
         $sender = User::find($request->attributes->get('asset_change_requested_by')) ?? $request->user();
         AssetChangeApprovalService::notifyApprovers($sender, 'sent an asset photo for review.', $tags, 'photos');
+    }
+
+    /** Not while approving someone else's request: that photo is not their own. */
+    private function approvesOwnPhotos(Request $request): bool
+    {
+        return ! $this->isApprovalReplay($request) && AssetAccess::savesOwnPhotos($request->user());
+    }
+
+    /** @return array{0: string[], 1: ?string} The tags saved with their photo, and why the rest still waits. */
+    private function approveOwnPhotos(Request $request, array $paths): array
+    {
+        $saved = [];
+        foreach (AssetPhotoSubmission::whereIn('temporary_path', $paths)->orderBy('id')->get() as $submission) {
+            if ($error = app(AssetPhotoController::class)->approveOwn($submission, $request->user())) {
+                return [$saved, $error]; // The rest would most likely fail the same way; they stay pending.
+            }
+            $saved[] = (string) $submission->fresh()->asset?->asset_tag;
+        }
+
+        return [$saved, null];
     }
 
     private function stageAssetPhoto(Request $request, ?int $assetId, string $type, array $assetData, ?\Illuminate\Http\UploadedFile $file = null): string

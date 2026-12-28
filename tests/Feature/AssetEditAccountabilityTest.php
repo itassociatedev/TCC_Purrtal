@@ -165,7 +165,8 @@ class AssetEditAccountabilityTest extends TestCase
         Storage::fake('local');
         config(['services.onedrive.enabled' => true]);
         $this->mock(OneDriveAssetPhotoService::class)->shouldReceive('upload')->andReturn(['item_id' => 'x', 'url' => 'https://example.test/x']);
-        $this->as('Admin');
+        // May edit but not approve photos, so this one waits.
+        $this->actingAs($this->staff('Pres', 'President', 'Executive'));
         $asset = $this->asset();
 
         $this->edit($asset, [
@@ -174,6 +175,7 @@ class AssetEditAccountabilityTest extends TestCase
         ])->assertSessionHasNoErrors();
         $this->assertSame([], $this->holders($asset));
 
+        $this->as('Admin');
         $this->patch(route('asset-photos.decide', AssetPhotoSubmission::sole()), ['decision' => 'approved'])->assertSessionHasNoErrors();
         $this->assertSame(['Lea Leader', 'Mia Member'], $this->holders($asset));
         $this->assertSame('Red', $asset->fresh()->color);

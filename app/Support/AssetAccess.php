@@ -11,6 +11,7 @@ use App\Models\AssetPhotoSubmission;
 use App\Models\AssetStaffRequest;
 use App\Services\AssetTagGenerator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -216,6 +217,22 @@ class AssetAccess
         return self::isItSupervisor($user) || self::isExecutiveVicePresident($user);
     }
 
+    /**
+     * Their own photos are saved without a review: the IT Supervisor, and whoever the supervisor made a temporary
+     * delegate, while that lasts (Jamiero, 2026-12-28). The EVP may approve photos, but their own still wait.
+     */
+    public static function savesOwnPhotos($user): bool
+    {
+        return self::isItSupervisor($user) || self::activeAssetDelegation($user) !== null;
+    }
+
+    /** This add or edit form holds a photo that needs no review, so the details sent with it do not wait either. */
+    public static function sendsOwnPhoto(Request $request): bool
+    {
+        return self::savesOwnPhotos($request->user())
+            && ($request->hasFile('image') || collect((array) $request->file('units'))->pluck('image')->filter()->isNotEmpty());
+    }
+
     /** Only the IT Supervisor hands approval tasks to IT Associates and Interns. */
     public static function canManageAssetDelegations($user): bool
     {
@@ -396,6 +413,7 @@ class AssetAccess
             'canViewHistory' => self::allows($user, self::VIEW_HISTORY),
             'canViewApprovals' => self::canViewAssetApprovals($user),
             'canApprove' => self::canApprove($user),
+            'savesOwnPhotos' => self::savesOwnPhotos($user),
             'canManageDelegations' => self::canManageAssetDelegations($user),
             'canReverseImport' => self::allows($user, self::REVERSE_IMPORT),
             'readOnly' => !self::allows($user, self::ADD) && !self::allows($user, self::ASSIGN),

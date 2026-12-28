@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { usePage } from '@inertiajs/react';
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import { again, mark, placeInRound, SKIPPED } from '@/Utils/photoRound.mjs';
@@ -90,6 +91,8 @@ export function RefusedPhotos({ photos, onRetry, onRetake, onRemove }) {
 
 function Summary({ round, queue, sending, onChange, onRetake, onFinish }) {
     const { taken, skipped } = placeInRound(round);
+    // The IT Supervisor's and a delegate's own photos are on the asset at once.
+    const direct = Boolean(usePage().props.auth?.user?.asset_access?.savesOwnPhotos);
     const status = asset => {
         const key = round.done[asset.id];
         if (sending.sent.some(photo => photo.key === key)) return 'Sent';
@@ -103,8 +106,8 @@ function Summary({ round, queue, sending, onChange, onRetake, onFinish }) {
     return (
         <div className="mx-auto w-full max-w-xl flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-6">
             <div role="status">
-                <h2 className="text-2xl font-black text-gray-900">{sent} of {round.items.length} sent for review</h2>
-                <p className="mt-1 text-sm text-gray-500">{sendingText(sending) || 'Sent photos are now waiting in Asset Approvals.'}</p>
+                <h2 className="text-2xl font-black text-gray-900">{sent} of {round.items.length} {direct ? 'sent' : 'sent for review'}</h2>
+                <p className="mt-1 text-sm text-gray-500">{sendingText(sending) || (direct ? 'Sent photos are now on their assets. One that could not reach OneDrive waits in Asset Approvals.' : 'Sent photos are now waiting in Asset Approvals.')}</p>
                 {sending.signedOut && <button type="button" onClick={() => queue.retry()} className="min-h-[2.75rem] text-sm font-bold text-indigo-700 underline">Try again</button>}
             </div>
             <RefusedPhotos photos={sending.photos} onRetry={photo => queue.retry(photo.key)} onRetake={onRetake} onRemove={photo => { queue.remove(photo.key); if (round.items.some(item => item.id === photo.asset.id)) onChange(mark(round, photo.asset.id, SKIPPED)); }} />

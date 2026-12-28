@@ -250,8 +250,10 @@ class AssetSetTest extends TestCase
         $this->app->instance(OneDriveAssetPhotoService::class, $upload);
         $this->give($this->tower, $this->ana);
 
+        $this->actingAs($this->user('President'));
         $this->addNew(['image' => UploadedFile::fake()->image('keyboard.jpg', 10, 10)])->assertSessionHasNoErrors();
         $this->assertSame([], $this->inSet());
+        $this->actingAs($this->lead);
         $this->post(route('asset-photo-review.decide', AssetPhotoSubmission::firstOrFail()), ['decision' => 'approved'])->assertSessionHasNoErrors();
 
         $this->assertSame(['Keyboard'], $this->inSet());

@@ -287,7 +287,8 @@ class SharedTeamTest extends TestCase
             $asset = $this->asset("MKT-0020{$i}");
             $service->assign($asset, 'individual', [$old->id], $old->id, $this->ctx());
             $asset = $asset->fresh();
-            $this->actingAs($admin)->put(route('admin.assets.update', $asset), [
+            // The President may edit but not approve photos, so this one waits.
+            $this->actingAs($this->staff('Pres', 'President', 'Executive'))->put(route('admin.assets.update', $asset), [
                 'name' => 'Renamed', 'asset_tag' => $asset->asset_tag, 'condition' => 'Good', 'asset_status' => 'Assigned',
                 'branch' => 'Makati', 'department' => 'Cashier', 'user_id' => $old->id, 'image' => UploadedFile::fake()->image('a.png', 10, 10),
             ])->assertSessionHasNoErrors();
@@ -304,7 +305,7 @@ class SharedTeamTest extends TestCase
             $service->assign($asset, 'individual', [$new->id], $new->id, $this->ctx());
             $asset->forceFill(['area' => 'Lobby'])->save();
             $submission->update(['submitted_by' => $old->id]);
-            $this->post(route('asset-photo-review.decide', $submission), ['decision' => 'approved'])->assertSessionHasNoErrors();
+            $this->actingAs($admin)->post(route('asset-photo-review.decide', $submission), ['decision' => 'approved'])->assertSessionHasNoErrors();
             $this->assertSame('Your asset photo submission was approved.', $old->notifications()->latest()->first()?->data['message']);
 
             $fresh = $asset->fresh();
