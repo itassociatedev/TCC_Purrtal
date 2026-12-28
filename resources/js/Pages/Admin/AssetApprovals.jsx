@@ -16,6 +16,7 @@ import { trackTask } from '@/Utils/assetTasks';
 import RequestAssets from '@/Components/Assets/RequestAssets';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
 import useConfirm from '@/Utils/useConfirm';
+import DateRangeField from '@/Components/DateRangeField';
 import { PhotoButton } from '@/Components/Assets/PhotoViewer';
 
 const localDateTime = date => {
@@ -990,19 +991,19 @@ export default function AssetApprovals({
                         )}
                     </div>
 
-                    <form onSubmit={event => { event.preventDefault(); openList('changes', requestView, filterForm); }} className="flex flex-wrap items-end gap-3 border-b border-gray-200 px-5 py-3 text-xs font-semibold text-gray-700">
-                        <label className="min-w-full flex-1 sm:min-w-[14rem]">Search
+                    <form onSubmit={event => { event.preventDefault(); openList('changes', requestView, filterForm); }} className="grid grid-cols-2 items-end gap-3 border-b border-gray-200 px-5 py-3 sm:flex sm:flex-wrap text-xs font-semibold text-gray-700">
+                        <label className="max-sm:col-span-2 flex-1 sm:min-w-[14rem]">Search
                             <input type="search" name="search" maxLength="120" value={filterForm.search || ''} onChange={setFilter} placeholder="Person, asset tag, asset name or note" className="mt-1 block w-full rounded-md border-gray-300 text-sm font-normal shadow-sm" />
                         </label>
-                        <label className="max-w-full">Request type
-                            <select name="action" value={filterForm.action || ''} onChange={setFilter} className="mt-1 block max-w-full rounded-md border-gray-300 text-sm font-normal shadow-sm">
+                        <label className={`min-w-0 max-w-full ${requestView === 'queue' ? 'max-sm:col-span-2' : ''}`}>Request type
+                            <select name="action" value={filterForm.action || ''} onChange={setFilter} className="mt-1 block max-w-full max-sm:w-full rounded-md border-gray-300 text-sm font-normal shadow-sm">
                                 <option value="">All types</option>
                                 {Object.entries(actionOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                             </select>
                         </label>
                         {requestView !== 'queue' && (
-                            <label>Status
-                                <select name="status" value={filterForm.status || ''} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm">
+                            <label className="min-w-0">Status
+                                <select name="status" value={filterForm.status || ''} onChange={setFilter} className="mt-1 block max-sm:w-full rounded-md border-gray-300 text-sm font-normal shadow-sm">
                                     <option value="">All statuses</option>
                                     {requestView === 'mine' && <option value="pending">Pending</option>}
                                     <option value="approved">Approved</option>
@@ -1010,14 +1011,9 @@ export default function AssetApprovals({
                                 </select>
                             </label>
                         )}
-                        <label>Sent from
-                            <input type="date" name="from" value={filterForm.from || ''} max={filterForm.to || undefined} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm" />
-                        </label>
-                        <label>Sent to
-                            <input type="date" name="to" value={filterForm.to || ''} min={filterForm.from || undefined} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm" />
-                        </label>
-                        <PrimaryButton type="submit" className={compact}>Search requests</PrimaryButton>
-                        {hasFilters && <SecondaryButton type="button" className={compact} onClick={() => openList('changes', requestView, {})}>Clear filters</SecondaryButton>}
+                        <DateRangeField label="Date sent" from={filterForm.from} to={filterForm.to} onChange={(from, to) => setFilterForm(current => ({ ...current, from, to }))} className="min-w-0 max-sm:col-span-2 sm:w-56" buttonClassName="text-sm font-normal" />
+                        <PrimaryButton type="submit" className={`${compact} justify-center max-sm:col-span-2 max-sm:min-h-[44px]`}>Search requests</PrimaryButton>
+                        {hasFilters && <SecondaryButton type="button" className={`${compact} justify-center max-sm:col-span-2 max-sm:min-h-[44px]`} onClick={() => openList('changes', requestView, {})}>Clear filters</SecondaryButton>}
                     </form>
 
                     {queueActive && requestRows.length > 0 && (

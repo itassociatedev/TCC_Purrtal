@@ -22,6 +22,7 @@ import AssetEditSetFields, { savedSet } from '@/Pages/Admin/AssetEditSetFields';
 import AssetEditAccountabilityFields, { savedAccountability } from '@/Pages/Admin/AssetEditAccountabilityFields';
 import useRangeSelect, { RangeBar } from '@/Components/Assets/useRangeSelect';
 import AssetDetails from '@/Components/Assets/AssetDetails';
+import DateRangeField from '@/Components/DateRangeField';
 import ImportFilesModal from '@/Components/Assets/ImportFilesModal';
 import MakeSetModal from '@/Components/Assets/MakeSetModal';
 import AssetSetModal, { SetButton } from '@/Components/Assets/AssetSetModal';
@@ -603,10 +604,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                 </select>
             </div>
             {dateRangeType === 'Custom Range' && (
-                <div className="col-span-2 flex items-end gap-2">
-                    <div className="min-w-0 flex-1"><InputLabel value="From" className="font-black tracking-tighter text-xs" /><input type="date" className="mt-1 block w-full min-w-0 border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={customStartDate} onChange={e => { updateActiveFilter('customStartDate', e.target.value); setCurrentPage(1); }} /></div>
-                    <div className="min-w-0 flex-1"><InputLabel value="To" className="font-black tracking-tighter text-xs" /><input type="date" className="mt-1 block w-full min-w-0 border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={customEndDate} onChange={e => { updateActiveFilter('customEndDate', e.target.value); setCurrentPage(1); }} /></div>
-                </div>
+                <DateRangeField label="Dates" from={customStartDate} to={customEndDate} onChange={(from, to) => { updateActiveFilter('customStartDate', from); updateActiveFilter('customEndDate', to); setCurrentPage(1); }} className="col-span-2 min-w-0" labelClassName="text-xs tracking-tighter drop-shadow-md" buttonClassName="text-xs font-bold" />
             )}
             <div className="w-full">
                 <InputLabel value="Assigned To" className="font-black tracking-tighter text-xs" />

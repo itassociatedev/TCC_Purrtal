@@ -7,6 +7,7 @@ import { ServerPagination } from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
 import { photoSize } from '@/Utils/assetPhotoUrl';
 import useConfirm from '@/Utils/useConfirm';
+import DateRangeField from '@/Components/DateRangeField';
 import { PhotoButton } from '@/Components/Assets/PhotoViewer';
 
 const formatDate = value => value ? new Date(value).toLocaleString() : '—';
@@ -169,14 +170,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                             <span className="block text-xs font-bold text-gray-700">Search history</span>
                             <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Asset, tag, branch, person, or details" className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" />
                         </label>
-                        <label>
-                            <span className="block text-xs font-bold text-gray-700">From</span>
-                            <input type="date" value={from} onChange={event => setFrom(event.target.value)} className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" />
-                        </label>
-                        <label>
-                            <span className="block text-xs font-bold text-gray-700">To</span>
-                            <input type="date" value={to} onChange={event => setTo(event.target.value)} className="mt-1 w-full rounded-md border-gray-300 text-sm shadow-sm" />
-                        </label>
+                        <DateRangeField from={from} to={to} onChange={(start, end) => { setFrom(start); setTo(end); }} className="min-w-0" labelClassName="text-xs font-bold text-gray-700" />
                         {tab === 'requests' && <>
                             <label>
                                 <span className="block text-xs font-bold text-gray-700">Request type</span>

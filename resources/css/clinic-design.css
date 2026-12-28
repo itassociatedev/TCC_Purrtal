@@ -34,8 +34,8 @@ html[data-clinic-appearance=updated] .clinic-content h3{letter-spacing:-.015em}
 html[data-clinic-appearance=updated] .clinic-content .bg-white{border-color:var(--clinic-line)}
 html[data-clinic-appearance=updated] .clinic-content :is(.shadow-sm,.shadow-md,.shadow-lg){box-shadow:0 1px 3px #20283b08}
 html[data-clinic-appearance=updated] .clinic-content :is(.rounded-2xl,.rounded-3xl){border-radius:12px}
-html[data-clinic-appearance=updated] .clinic-content :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select,textarea){border-color:var(--clinic-dark-border, #dce0ee);border-radius:6px;box-shadow:none;font-family:inherit;font-size:13px;line-height:1.5}
-html[data-clinic-appearance=updated] .clinic-content :is(input,select,textarea):focus{border-color:#111111;--tw-ring-color:#11111155}
+html[data-clinic-appearance=updated] .clinic-content :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]),select,textarea,.field-button){border-color:var(--clinic-dark-border, #dce0ee);border-radius:6px;box-shadow:none;font-family:inherit;font-size:13px;line-height:1.5}
+html[data-clinic-appearance=updated] .clinic-content :is(input,select,textarea,.field-button):focus{border-color:#111111;--tw-ring-color:#11111155}
 html[data-clinic-appearance=updated] .clinic-content :is(input,textarea)::placeholder{color:var(--clinic-dark-muted, #8792ab)}
 html[data-clinic-appearance=updated] .clinic-content :is(input[type=checkbox],input[type=radio]){color:var(--clinic-dark-ink, #111111);--tw-ring-color:#111111}
 html[data-clinic-appearance=updated] .clinic-content label{font-weight:500;color:var(--clinic-dark-muted, #4c5972)}
