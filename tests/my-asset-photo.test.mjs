@@ -13,7 +13,7 @@ before(async () => {
     // The dialog itself only opens in a browser, so the test shows its contents.
     const contents = { name: 'open-modal', setup(b) {
         b.onResolve({ filter: /^@\/Components\/Modal$/ }, () => ({ path: 'modal', namespace: 'open-modal' }));
-        b.onLoad({ filter: /.*/, namespace: 'open-modal' }, () => ({ contents: 'export default ({ children }) => children;' }));
+        b.onLoad({ filter: /.*/, namespace: 'open-modal' }, () => ({ contents: 'export default ({ show, children }) => show ? children : null;' }));
     } };
     const result = await build({ entryPoints: ['resources/js/Components/Assets/MyAssetDetailsModal.jsx'], bundle: true, write: false, platform: 'node', format: 'esm', jsx: 'automatic', packages: 'external', alias: { '@': path.resolve('resources/js') }, plugins: [contents] });
     writeFileSync(file, result.outputFiles[0].text);
@@ -36,4 +36,10 @@ test('the photo is asked for in the medium size and has the asset name', () => {
 test('an asset without a photo has no photo box', () => {
     const html = show({ image_path: null });
     assert.doesNotMatch(html, /<img|Photo of|photo/i);
+});
+
+test('the photo is a button that opens it larger, and the full photo is not downloaded before that', () => {
+    const html = show({ image_path: '/assets/7/photo?v=3' });
+    assert.match(html, /<button[^>]*aria-label="View the photo of Plastic Chair larger"[^>]*><img/);
+    assert.equal(html.match(/<img/g).length, 1);
 });
