@@ -20,6 +20,7 @@ export default function Modal({
     show = false,
     maxWidth = '2xl',
     closeable = true,
+    layer = 'z-50',
     onClose = () => {},
 }) {
     const panelRef = useRef(null);
@@ -111,7 +112,7 @@ export default function Modal({
 
     return (
         <Transition appear show={show} as={Fragment}>
-            <Dialog as="div" className="fixed inset-0 z-50" onClose={handleClose}>
+            <Dialog as="div" className={`fixed inset-0 ${layer}`} onClose={handleClose}>
                 <Transition.Child
                     as={Fragment}
                     enter="ease-out duration-300"

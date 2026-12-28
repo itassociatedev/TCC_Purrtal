@@ -3,6 +3,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
 import { LoadingImage } from '@/Components/Assets/Loading';
+import PhotoViewer from '@/Components/Assets/PhotoViewer';
 import { photoSize } from '@/Utils/assetPhotoUrl';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -284,25 +285,15 @@ export default function PhotoReview({
             </div>
         </div>
 
-        <Modal show={Boolean(previewing)} onClose={() => setPreviewing(null)} maxWidth="5xl">
-            {previewing && (
-                <div className="p-4 sm:p-6">
-                    <div className="mb-4 flex items-start justify-between gap-4">
-                        <div>
-                            <h2 className="text-lg font-black text-gray-900">{previewing.asset?.asset_tag || 'Asset photo'}</h2>
-                            <p className="text-sm text-gray-500">{previewing.asset?.name || 'Asset details unavailable'}</p>
-                        </div>
-                        <SecondaryButton onClick={() => setPreviewing(null)}>Close</SecondaryButton>
-                    </div>
-                    <LoadingImage
-                        loadingClassName="h-[50dvh]"
-                        src={route('asset-photo-review.preview', previewing.id)}
-                        alt={`Large submitted photo for ${previewing.asset?.asset_tag || 'asset'}`}
-                        className="mx-auto max-h-[75dvh] w-full rounded-lg bg-gray-100 object-contain"
-                    />
-                </div>
-            )}
-        </Modal>
+        <PhotoViewer
+            photo={previewing && {
+                src: photoSize(route('asset-photo-review.preview', previewing.id), 'medium'),
+                fullSrc: route('asset-photo-review.preview', previewing.id),
+                name: previewing.asset?.name || previewing.asset_data?.name || 'Asset photo',
+                tag: previewing.asset?.asset_tag || previewing.asset_data?.asset_tag,
+            }}
+            onClose={() => setPreviewing(null)}
+        />
 
         <Modal show={rejecting} onClose={() => setRejecting(false)} maxWidth="md" title="Reject selected photos">
             <div className="p-6">

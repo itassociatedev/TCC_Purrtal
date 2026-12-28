@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
 import TextInput from '@/Components/TextInput';
+import PhotoViewer from '@/Components/Assets/PhotoViewer';
 import LineIcon from '@/Components/LineIcon';
 import { choicesIn, matchesChoice } from '@/Utils/filterOptions.mjs';
 import { matchesWords, submitMatched, suggestionsFor, tagFinder } from '@/Utils/photoTray.mjs';
@@ -99,7 +100,7 @@ function MatchPhoto({ tray, row, suggestion, assets, filters, onFilter, loading,
     return (
         <Window
             title={row.asset ? 'Change the asset of this photo' : 'Which asset is this?'}
-            onClose={() => (enlarged ? setEnlarged(false) : onClose())}
+            onClose={onClose}
             footer={<>
                 {left > 1 && <button type="button" onClick={onSkip} className={secondary}>Next photo</button>}
                 {row.asset && <button type="button" onClick={() => onMatch(null)} className={secondary}>Remove match</button>}
@@ -145,11 +146,7 @@ function MatchPhoto({ tray, row, suggestion, assets, filters, onFilter, loading,
                     <p role="status" className="text-xs text-gray-500">{matches.length ? `Showing ${Math.min(shown, matches.length).toLocaleString()} of ${matches.length.toLocaleString()} without a photo.` : loading ? 'No match in the assets loaded so far.' : 'No matching asset without a photo.'}</p>
                 </div>
             </div>
-            {enlarged && (
-                <button type="button" autoFocus onClick={() => setEnlarged(false)} aria-label="Make the photo small again" className="fixed inset-0 z-10 cursor-zoom-out bg-black pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
-                    <img src={large || row.url} alt={`Photo ${row.name}`} draggable={false} className="h-full w-full object-contain" />
-                </button>
-            )}
+            <PhotoViewer photo={enlarged ? { src: row.url, fullSrc: large || row.url, name: row.name } : null} onClose={() => setEnlarged(false)} />
         </Window>
     );
 }

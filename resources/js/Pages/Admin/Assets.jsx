@@ -7,6 +7,7 @@ import useLeaveWarning from '@/Utils/useLeaveWarning';
 import SortTh, { useSort } from '@/Components/SortTh';
 import ProgressBar, { Figure } from '@/Components/Assets/ProgressBar';
 import { LoadingImage, LoadingRows } from '@/Components/Assets/Loading';
+import PhotoViewer from '@/Components/Assets/PhotoViewer';
 import { useLiveProps } from '@/Utils/useLive';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import Modal from '@/Components/Modal';
@@ -1762,11 +1763,15 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             {canAssign && !viewingAsset.set_main_id && <AddToSet key={viewingAsset.id} main={viewingAsset} assets={safeAssets} needsApproval={access.assignNeedsApproval} />}
                         </AssetSetField>
 
+                        <PhotoViewer
+                            photo={isAssetPhotoExpanded && viewingAssetPhoto && !assetPhotoLoadFailed ? { src: photoSize(viewingAssetPhoto, 'small'), fullSrc: viewingAssetPhoto, name: viewingAsset.name, tag: viewingAsset.asset_tag } : null}
+                            onClose={() => setIsAssetPhotoExpanded(false)}
+                        />
                         {viewingAssetPhoto && !assetPhotoLoadFailed ? (
                             <button
                                 type="button"
                                 onClick={() => setIsAssetPhotoExpanded(true)}
-                                aria-label={`View full photo for ${viewingAsset?.name || 'this asset'}`}
+                                aria-label={`View the photo of ${viewingAsset?.name || 'this asset'} larger`}
                                 className="mb-6 flex w-full items-center gap-4 rounded-xl border border-gray-200 bg-gray-50 p-3 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
                             >
                                 <LoadingImage
@@ -1777,7 +1782,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 />
                                 <span className="min-w-0 flex-1">
                                     <span className="block text-sm font-bold text-gray-900">Asset photo</span>
-                                    <span className="mt-1 block text-xs text-gray-500">Click to view full size</span>
+                                    <span className="mt-1 block text-xs text-gray-500">Click to view it larger</span>
                                 </span>
                                 <svg className="h-5 w-5 shrink-0 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3M9 9h6v6H9z" />
@@ -1873,40 +1878,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                         </div>
                     </div>
                 )}
-            </Modal>
-
-            <Modal
-                show={isAssetPhotoExpanded && Boolean(viewingAssetPhoto) && !assetPhotoLoadFailed}
-                onClose={() => setIsAssetPhotoExpanded(false)}
-                maxWidth="7xl"
-            >
-                <div className="overflow-hidden rounded-2xl bg-gray-950">
-                    <div className="flex items-center justify-between gap-4 px-5 py-4 text-white">
-                        <div className="min-w-0">
-                            <p className="truncate text-sm font-bold">{viewingAsset?.name}</p>
-                            <p className="mt-0.5 text-xs text-gray-400">{viewingAsset?.asset_tag}</p>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => setIsAssetPhotoExpanded(false)}
-                            aria-label="Close full-size asset photo"
-                            className="rounded-full p-2 text-gray-300 transition hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-white"
-                        >
-                            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="m6 6 12 12M18 6 6 18" />
-                            </svg>
-                        </button>
-                    </div>
-                    <div className="flex min-h-[50vh] max-h-[78vh] items-center justify-center bg-black px-3 py-4 sm:px-6">
-                        <LoadingImage
-                            loadingClassName="h-[40vh] w-full max-w-xl"
-                            src={viewingAssetPhoto}
-                            alt={`${viewingAsset?.name || 'Asset'} (${viewingAsset?.asset_tag || ''})`}
-                            className="max-h-[72vh] max-w-full rounded-lg object-contain"
-                            onError={() => setAssetPhotoLoadFailed(true)}
-                        />
-                    </div>
-                </div>
             </Modal>
 
             <AssetSetModal asset={setShown} assets={safeAssets} onClose={() => setSetShown(null)} onOpen={asset => { setSetShown(null); openViewModal(asset); }} />

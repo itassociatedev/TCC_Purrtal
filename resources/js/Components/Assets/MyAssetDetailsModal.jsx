@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
+import PhotoViewer from '@/Components/Assets/PhotoViewer';
 import AssetSetField from '@/Components/Assets/AssetSetField';
 import { LoadingImage } from '@/Components/Assets/Loading';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -49,60 +50,8 @@ function AssetPhoto({ src, fullSrc, name, tag }) {
                     <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
                 </span>
             </button>
-            <Modal show={large} onClose={() => setLarge(false)} maxWidth="7xl">
-                <LargePhoto src={src} fullSrc={fullSrc} name={name} tag={tag} onClose={() => setLarge(false)} />
-            </Modal>
+            <PhotoViewer photo={large ? { src, fullSrc, name, tag } : null} onClose={() => setLarge(false)} />
         </>
-    );
-}
-
-/** Shows the photo that is already on the device at once, and the full one over it when it is in. If that one fails, the first stays.
- * Clicking zooms in on that spot, because a wide photo on an upright phone is hardly larger here than in the details window. */
-function LargePhoto({ src, fullSrc, name, tag, onClose }) {
-    const [sharp, setSharp] = useState(false);
-    const [zoomedAt, setZoomedAt] = useState(null);
-    const area = useRef(null);
-
-    // The window around it stops touch and wheel moves when it cannot scroll itself. This area must still scroll and pinch.
-    useEffect(() => {
-        const element = area.current;
-        const keep = event => event.stopPropagation();
-        const moves = ['touchmove', 'wheel'];
-        moves.forEach(move => element.addEventListener(move, keep, { passive: true }));
-        return () => moves.forEach(move => element.removeEventListener(move, keep));
-    }, []);
-
-    useLayoutEffect(() => {
-        if (!zoomedAt) return;
-        const { scrollWidth, scrollHeight, clientWidth, clientHeight } = area.current;
-        area.current.scrollTo(zoomedAt.x * scrollWidth - clientWidth / 2, zoomedAt.y * scrollHeight - clientHeight / 2);
-    }, [zoomedAt]);
-
-    const toggleZoom = event => {
-        if (zoomedAt) return setZoomedAt(null);
-        const box = event.currentTarget.getBoundingClientRect();
-        // A click made with the keyboard has no position, so zoom in on the middle.
-        setZoomedAt(event.detail ? { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height } : { x: 0.5, y: 0.5 });
-    };
-
-    return (
-        <div className="bg-black">
-            <div className="flex items-center justify-between gap-4 py-2 pl-5 pr-2 text-white">
-                <div className="min-w-0">
-                    <h2 className="truncate text-sm font-bold">{name}</h2>
-                    <p className="mt-0.5 font-mono text-xs text-gray-400">{tag}</p>
-                </div>
-                <button type="button" onClick={onClose} aria-label="Close the larger photo" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-300 hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="m6 6 12 12M18 6 6 18" /></svg>
-                </button>
-            </div>
-            <div ref={area} className="h-[calc(100dvh-8rem)] overflow-auto overscroll-contain">
-                <button type="button" onClick={toggleZoom} aria-label={zoomedAt ? 'Zoom out' : 'Zoom in'} className={`relative block focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white ${zoomedAt ? 'h-[250%] w-[250%] cursor-zoom-out' : 'h-full w-full cursor-zoom-in'}`}>
-                    <img src={src} alt={`Photo of ${name}`} className="absolute inset-0 h-full w-full object-contain" />
-                    {fullSrc !== src && <img src={fullSrc} alt="" onLoad={() => setSharp(true)} className={`absolute inset-0 h-full w-full object-contain ${sharp ? '' : 'invisible'}`} />}
-                </button>
-            </div>
-        </div>
     );
 }
 
