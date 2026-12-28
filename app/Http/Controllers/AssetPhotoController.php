@@ -520,7 +520,9 @@ class AssetPhotoController extends Controller
                 'branch' => $asset->branch,
                 'location' => $asset->area,
                 'assignedPersonnel' => $asset->assigned_personnel,
-                'imageUrl' => URL::signedRoute('assets.public-image-file', ['asset' => $asset->id]),
+                // The size is part of the signed address. The full photo is only asked for when someone opens it.
+                'imageUrl' => URL::signedRoute('assets.public-image-file', ['asset' => $asset->id, 'size' => 'medium']),
+                'fullImageUrl' => URL::signedRoute('assets.public-image-file', ['asset' => $asset->id]),
             ],
         ]);
     }

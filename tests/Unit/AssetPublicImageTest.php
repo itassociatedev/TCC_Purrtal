@@ -5,6 +5,7 @@ use App\Models\Asset;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -50,14 +51,19 @@ it('renders a public asset card with non-financial details and a signed image UR
     parse_str((string) parse_url($details['imageUrl'], PHP_URL_QUERY), $query);
 
     expect($page['component'])->toBe('PublicAssetImage')
-        ->and(array_keys($details))->toBe(['name', 'assetTag', 'branch', 'location', 'assignedPersonnel', 'imageUrl'])
+        ->and(array_keys($details))->toBe(['name', 'assetTag', 'branch', 'location', 'assignedPersonnel', 'imageUrl', 'fullImageUrl'])
         ->and($details['name'])->toBe('Exam Table')
         ->and($details['assetTag'])->toBe('GH-0042')
         ->and($details['branch'])->toBe('Greenhills')
         ->and($details['location'])->toBe('Treatment Room 2')
         ->and($details['assignedPersonnel'])->toBe('Jordan Lee')
         ->and(parse_url($details['imageUrl'], PHP_URL_PATH))->toBe('/assets/42/public-image-file')
-        ->and($query)->toHaveKey('signature');
+        ->and($query)->toHaveKey('signature')
+        ->and($query['size'])->toBe('medium')
+        // Both addresses must open: a size added after signing would be refused.
+        ->and(URL::hasValidSignature(Request::create($details['imageUrl'])))->toBeTrue()
+        ->and(URL::hasValidSignature(Request::create($details['fullImageUrl'])))->toBeTrue()
+        ->and($details['fullImageUrl'])->not->toContain('size=');
 });
 
 it('redirects previously printed image QR links to the public asset card', function () {
