@@ -148,25 +148,36 @@ class OneDriveAssetPhotoService
      */
     public function moveToOldImages(Asset $asset, AssetPhotoSubmission $photo): void
     {
+        $this->move($asset, $photo, config('services.onedrive.old_images_folder'), 'old-'.$photo->id);
+    }
+
+    /** A photo in use again after a repair goes back to the folder of its branch, under its first name. */
+    public function moveBackFromOldImages(Asset $asset, AssetPhotoSubmission $photo): void
+    {
+        $this->move($asset, $photo, null, (string) $photo->id);
+    }
+
+    /** Moves a photo to a folder inside its branch folder, or to the branch folder itself. */
+    private function move(Asset $asset, AssetPhotoSubmission $photo, ?string $subfolder, string $suffix): void
+    {
         try {
             $config = config('services.onedrive');
             $parent = $this->encodedPath([$config['folder_path'] ?? '', $config['branch_folders'][$this->branchCode($asset)] ?? '']);
-            $name = $config['old_images_folder'];
             $root = $this->driveRoot($config);
             $graph = Http::withToken($this->token());
 
-            $folder = $graph->get($root.'/root:/'.$parent.'/'.rawurlencode($name));
-            if ($folder->notFound()) {
-                $folder = $graph->post($root.'/root:/'.$parent.':/children', ['name' => $name, 'folder' => (object) [], '@microsoft.graph.conflictBehavior' => 'fail']);
+            $folder = $graph->get($root.'/root:/'.$parent.($subfolder === null ? '' : '/'.rawurlencode($subfolder)));
+            if ($subfolder !== null && $folder->notFound()) {
+                $folder = $graph->post($root.'/root:/'.$parent.':/children', ['name' => $subfolder, 'folder' => (object) [], '@microsoft.graph.conflictBehavior' => 'fail']);
             }
             $folderId = $folder->throw()->json('id');
             $item = $root.'/items/'.rawurlencode($photo->onedrive_item_id);
             $extension = pathinfo((string) $graph->get($item)->throw()->json('name'), PATHINFO_EXTENSION) ?: 'jpg';
             $tag = trim(preg_replace('/[^a-z0-9._-]+/i', '-', (string) $asset->asset_tag) ?? '', '.-_') ?: 'asset-'.$asset->id;
 
-            $graph->patch($item, ['parentReference' => ['id' => $folderId], 'name' => $tag.'-old-'.$photo->id.'.'.$extension])->throw();
+            $graph->patch($item, ['parentReference' => ['id' => $folderId], 'name' => $tag.'-'.$suffix.'.'.$extension])->throw();
         } catch (\Throwable $exception) {
-            Log::warning('The replaced asset photo could not be moved to the Old Images folder.', [
+            Log::warning('An asset photo could not be moved to its folder in OneDrive.', [
                 'submission_id' => $photo->id,
                 'exception' => $exception->getMessage(),
             ]);

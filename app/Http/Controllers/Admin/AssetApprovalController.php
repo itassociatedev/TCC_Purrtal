@@ -181,7 +181,7 @@ class AssetApprovalController extends Controller
                 AssetTickets::UPDATE_ACTION => $change->payload['staff_request_id'],
                 default => null,
             };
-            $tickets = AssetStaffRequest::with('ticket:id,ticket_code')
+            $tickets = AssetStaffRequest::with('ticket:id,ticket_code,sla_state')
                 ->whereIn('id', $changes->map($staffRequestId)->filter())->get()->pluck('ticket', 'id');
             $opensTickets = TicketAccess::role(request()->user()) !== 'employee';
 
@@ -205,7 +205,8 @@ class AssetApprovalController extends Controller
                     : collect();
 
                 return $requestDetails($change) + [
-                    'ticket' => $ticket ? ['id' => $ticket->id, 'code' => $ticket->ticket_code, 'can_open' => $opensTickets] : null,
+                    'ticket' => $ticket ? ['id' => $ticket->id, 'code' => $ticket->ticket_code, 'can_open' => $opensTickets,
+                        'resolves' => $change->action === AssetTickets::UPDATE_ACTION && !empty($ticket->sla_state['held_resolution']['waiting'])] : null,
                     // Approved in the background right now.
                     'applying' => $change->status === 'pending' && Cache::has(self::applyingKey($change->id)),
                     'people' => $change->status === 'pending' ? AssetChangeApprovalService::people($change, $teams) : null,
@@ -550,6 +551,9 @@ class AssetApprovalController extends Controller
                     'review_note' => $note,
                     'failure_message' => null,
                 ]);
+                if ($lockedChange->action === AssetTickets::UPDATE_ACTION && $report = AssetStaffRequest::find($lockedChange->payload['staff_request_id'])) {
+                    app(AssetTickets::class)->updateDecided($report, true);
+                }
                 if ((int) $lockedChange->requested_by !== (int) $actor->id) {
                     $lockedChange->requester?->notify(new AssetReviewFeedback(
                         'Your asset change request was approved.',
@@ -607,6 +611,7 @@ class AssetApprovalController extends Controller
             }
             if ($change->action === AssetTickets::UPDATE_ACTION && $report = AssetStaffRequest::find($change->payload['staff_request_id'])) {
                 app(AssetTickets::class)->record($report, 'asset_update_not_approved', "The asset update was not approved yet: {$data['note']}");
+                app(AssetTickets::class)->updateDecided($report, false);
             }
         });
         $service->cleanupAfterDecision($change->fresh());

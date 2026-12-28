@@ -100,8 +100,65 @@ class TicketSla
         }
     }
 
+    /** What every resolution needs, checked before anything is saved. */
+    public function requireResolution(Ticket $ticket, array $data): array
+    {
+        // Existing tickets are excluded from SLA tracking and never needed this.
+        if (!$ticket->sla_policy) return [];
+        $documentation = [];
+        // Require the issue and a single fix/verification summary. Keep older
+        // detailed submissions compatible without requiring duplicate explanations.
+        foreach (['findings', 'resolution_details'] as $key) $documentation[$key] = $this->need($data, $key);
+        foreach (['troubleshooting_performed', 'corrective_actions'] as $key) {
+            if (!empty($data[$key])) $documentation[$key] = $data[$key];
+        }
+        if (empty($ticket->sla_state['acknowledged_at'])) throw ValidationException::withMessages(['action' => 'Acknowledge the concern before marking it resolved.']);
+        return $documentation;
+    }
+
+    /** The work is done, but its asset update still waits for approval. The timer stops: IT staff cannot speed the approval up. */
+    public function holdResolution(Ticket $ticket, User $actor, array $data): void
+    {
+        $documentation = $this->requireResolution($ticket, $data);
+        $state = $ticket->sla_state ?? [];
+        if ($ticket->sla_policy) $this->stop($state, new SupportClock($ticket->sla_policy));
+        $state['held_resolution'] = ['waiting' => true, 'actor_id' => $actor->id, 'at' => $this->stamp(),
+            'data' => $documentation + array_filter(['note' => $data['note'] ?? null])];
+        $ticket->sla_state = $state;
+        $ticket->save();
+        $this->activity($ticket, $actor, 'resolution_sent', 'The work is done. The ticket will be resolved once the asset update is approved.', $documentation);
+    }
+
+    /** The asset update was approved: the ticket is resolved as of when the work was done, by the person who did it. */
+    public function finishHeldResolution(Ticket $ticket): void
+    {
+        $held = $ticket->sla_state['held_resolution'] ?? null;
+        if (empty($held['waiting']) || in_array($ticket->status, ['resolved', 'closed', ...Ticket::REVIEW_HOLD_STATUSES], true)) return;
+        if (!$actor = User::find($held['actor_id'])) {
+            $this->resumeWork($ticket);
+            return;
+        }
+        $this->apply($ticket, $actor, TicketAccess::role($actor), $held['data'] + ['status' => 'resolved', 'resolved_at' => $held['at']]);
+    }
+
+    /** The ticket needs work again. What was written stays as a draft for the next try. */
+    public function resumeWork(Ticket $ticket): void
+    {
+        $state = $ticket->sla_state;
+        if (empty($state['held_resolution']['waiting'])) return;
+        $state['held_resolution']['waiting'] = false;
+        $restarts = $ticket->sla_policy && empty($state['workaround_accepted_at']) && !in_array($ticket->status, Ticket::REVIEW_HOLD_STATUSES, true);
+        if ($restarts) $state['running_since'] = $this->stamp();
+        $ticket->sla_state = $state;
+        $ticket->save();
+        if ($restarts) $this->activity($ticket, null, 'resolution_returned', 'The ticket is no longer waiting for the asset update, so its timer runs again.');
+    }
+
     public function holdForReview(Ticket $ticket): void
     {
+        if (!empty($ticket->sla_state['held_resolution'])) {
+            $ticket->sla_state = array_diff_key($ticket->sla_state, ['held_resolution' => 1]);
+        }
         if (!$ticket->sla_policy) return;
 
         $state = $ticket->sla_state;
@@ -211,16 +268,9 @@ class TicketSla
                 $this->notify($ticket, 'Service restoration update: '.$workaround.($plan !== '' ? '. Next steps: '.$plan : ''));
             }
             if ($desired === 'resolved' && $oldStatus !== 'resolved') {
-                $documentation = [];
-                // Require the issue and a single fix/verification summary. Keep older
-                // detailed submissions compatible without requiring duplicate explanations.
-                foreach (['findings', 'resolution_details'] as $key) $documentation[$key] = $this->need($data, $key);
-                foreach (['troubleshooting_performed', 'corrective_actions'] as $key) {
-                    if (!empty($data[$key])) $documentation[$key] = $data[$key];
-                }
-                if (empty($state['acknowledged_at'])) throw ValidationException::withMessages(['action' => 'Acknowledge the concern before marking it resolved.']);
+                $documentation = $this->requireResolution($ticket, $data);
                 $this->stop($state, $clock);
-                $state['resolved_at'] = $this->stamp();
+                $state['resolved_at'] = $data['resolved_at'] ?? $this->stamp();
                 $state['resolved_by'] = $actor->id;
                 // Freeze priority and points at permanent resolution; later edits cannot rewrite the award.
                 $state['resolution_score'] = TicketResolutionScore::capture($ticket->priority,$actor->id,$state['resolved_at'],TicketResolutionScore::deadline($ticket,$ticket->priority,false,$state['resolved_at']));
@@ -287,10 +337,13 @@ class TicketSla
         // Older untracked tickets still earn resolution points; SLA tracking remains disabled for them.
         if (!$clock && $desired==='resolved' && $oldStatus!=='resolved') {
             $state=$ticket->sla_state ?? [];
-            $state['resolved_at']=$this->stamp();$state['resolved_by']=$actor->id;
+            $state['resolved_at']=$data['resolved_at'] ?? $this->stamp();$state['resolved_by']=$actor->id;
             $state['resolution_score']=TicketResolutionScore::capture($ticket->priority,$actor->id,$state['resolved_at'],TicketResolutionScore::deadline($ticket,$ticket->priority,false,$state['resolved_at']));
             $ticket->sla_state=$state;
             $this->activity($ticket,$actor,'resolved',$data['note'] ?? 'Ticket resolved.',['resolution_score'=>$state['resolution_score']]);
+        }
+        if (($desired === 'resolved' || $action === 'reopen') && !empty($ticket->sla_state['held_resolution'])) {
+            $ticket->sla_state = array_diff_key($ticket->sla_state, ['held_resolution' => 1]);
         }
         if ($desired !== $oldStatus) {
             $this->activity($ticket, $actor, 'status_changed', $data['note'] ?? 'Status updated.', ['from' => $oldStatus, 'to' => $desired]);

@@ -723,3 +723,13 @@ html:not([data-clinic-theme=dark]) .clinic-shell .ticketing.ticket-faq-admin but
 .ticket-asset-steps li[aria-current] { font-weight: 700; }
 :root[data-clinic-theme="dark"] .ticket-asset-panel { border-color: var(--g-3a475f,#3a475f); }
 :root[data-clinic-theme="dark"] .ticket-asset-panel a { color: #a9b4ff; }
+.ticket-asset-link :is(label, input) { display: block; width: 100%; }
+.ticket-asset-link input { margin: 4px 0 8px; }
+.ticket-asset-link .ticket-dialog-actions { padding: 0; margin-top: 8px; }
+.ticket-asset-link ul { max-height: 240px; margin: 6px 0; overflow-y: auto; border: 1px solid #d9deea; border-radius: 6px; }
+.ticket-asset-link li + li { border-top: 1px solid #d9deea; }
+.ticket-asset-link li button { display: block; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; overflow-wrap: anywhere; }
+.ticket-asset-link li button:is(:hover, :focus-visible):not(:disabled) { background: rgba(79, 62, 231, .08); }
+.ticket-asset-link li button:disabled { opacity: .6; }
+.ticket-asset-link li small { display: block; }
+.ticket-asset-link .ticket-error button { text-decoration: underline; }

@@ -73,6 +73,12 @@ class Asset extends Model
                 }
             }
         });
+        // Every page that marks an asset as working again takes its damage photo off.
+        static::updating(function (Asset $asset) {
+            if ($asset->isDirty('condition') && !$asset->isDirty('image_path')) {
+                app(\App\Services\BrokenAssetPhotos::class)->restoreAfterRepair($asset);
+            }
+        });
         static::updated(function (Asset $asset) {
             if ($asset->wasChanged([...self::SET_PLACE, 'assigned_personnel'])) {
                 $asset->setParts()->get()->each(fn (Asset $part) => $part->update($asset->only(

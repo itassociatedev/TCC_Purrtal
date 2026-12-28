@@ -22,11 +22,11 @@ class TicketResolutionScore
                 $instant=CarbonImmutable::parse($event->created_at);
                 if($instant->gt($cutoff))break;
                 if($instant->lt(CarbonImmutable::parse($ticket->sla_received_at)))continue;
-                if(in_array($event->type,['revision_requested','rejected','approve_workaround','resolved'],true) && $running){
+                if(in_array($event->type,['revision_requested','rejected','approve_workaround','resolution_sent','resolved'],true) && $running){
                     $used=$clock->seconds($running,$instant);
                     if($used>=$remaining)return $clock->deadline($running,$remaining);
                     $remaining-=$used;$running=null;$stoppedAt=$instant;
-                }elseif(in_array($event->type,['revision_submitted','reopened'],true) && !$running){$running=$instant;}
+                }elseif(in_array($event->type,['revision_submitted','resolution_returned','reopened'],true) && !$running){$running=$instant;}
             }
             return $clock->deadline($running ?? $stoppedAt ?? $ticket->sla_received_at,$remaining);
         }catch(\Throwable){return null;}

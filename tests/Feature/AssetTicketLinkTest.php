@@ -68,12 +68,12 @@ class AssetTicketLinkTest extends TestCase
 
     private function work(Ticket $ticket, User $user, string $step, array $extra = [])
     {
-        return $this->actingAs($user)->patch(route('tickets.update', $ticket), match ($step) {
+        return $this->actingAs($user)->patch(route('tickets.update', $ticket), $extra + match ($step) {
             'assign' => ['assigned_to' => $this->associate->id],
             'acknowledge' => ['action' => 'acknowledge', 'assessment' => 'Checked.', 'next_steps' => 'Will fix.'],
             'resolve' => ['status' => 'resolved', 'findings' => 'Dust.', 'resolution_details' => 'Cleaned the fan.'],
             'reopen' => ['action' => 'reopen', 'note' => 'Loud again.'],
-        } + $extra);
+        });
     }
 
     public function test_report_an_asset_on_the_ticket_form_links_a_hardware_ticket_to_the_users_own_asset(): void
@@ -185,7 +185,10 @@ class AssetTicketLinkTest extends TestCase
         $change = AssetChangeRequest::latest('id')->first();
         $this->actingAs($this->leader)->get(route('admin.assets.approvals.index', ['tab' => 'changes']))->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page->where('requests.data.0.ticket.code', $ticket->ticket_code)->has('requests.data.0.comparison.0.changes', 2)->etc());
+        // The ticket stays open until the asset update is approved, and then resolves by itself.
+        $this->assertSame('in_progress', $ticket->fresh()->status);
         $this->post(route('admin.assets.approvals.approve', $change))->assertSessionHasNoErrors();
+        $this->assertSame('resolved', $ticket->fresh()->status);
 
         $this->assertSame(['condition' => 'For Repair', 'asset_status' => 'Maintenance'], $this->asset->fresh()->only(['condition', 'asset_status']));
         $this->assertSame([$this->associate->id, $this->leader->id], [AssetPhotoSubmission::sole()->submitted_by, AssetPhotoSubmission::sole()->reviewed_by]);
@@ -269,7 +272,7 @@ class AssetTicketLinkTest extends TestCase
 
         // The approver can open the ticket from the request.
         $this->actingAs($this->leader)->get(route('admin.assets.approvals.index'))->assertInertia(fn (AssertableInertia $page) => $page
-            ->where('requests.data.0.ticket', ['id' => $ticket->id, 'code' => $ticket->ticket_code, 'can_open' => true])->etc());
+            ->where('requests.data.0.ticket', ['id' => $ticket->id, 'code' => $ticket->ticket_code, 'can_open' => true, 'resolves' => false])->etc());
         $this->post(route('admin.assets.approvals.reject', $change), ['note' => 'The charger is missing.'])->assertSessionHasNoErrors();
 
         $this->assertSame($this->employee->id, $this->asset->fresh()->user_id);
@@ -355,14 +358,255 @@ class AssetTicketLinkTest extends TestCase
         $this->assertSame($one, $count());
     }
 
-    public function test_without_a_known_branch_the_request_stays_in_asset_approvals(): void
+    public function test_a_ticket_opens_in_the_branch_of_the_tag_when_the_asset_has_no_branch(): void
     {
         $this->asset->update(['branch' => null]);
-        $this->employee->update(['branch_id' => null]);
-        [$row] = $this->report('issue');
+        $this->assertSame('Alabang', $this->report('issue')[1]->branch->name);
+    }
 
-        $this->assertNull($row->ticket_id);
-        $this->assertSame(0, Ticket::count());
-        $this->actingAs($this->leader)->getJson(route('admin.assets.staff-requests.index'))->assertJsonPath('requests.0.id', $row->id);
+    public function test_an_asset_in_a_sub_location_opens_its_ticket_in_the_main_branch(): void
+    {
+        $this->asset->update(['branch' => 'PIF (Alabang)']);
+        $this->assertSame('Alabang', $this->report('issue')[1]->branch->name);
+    }
+
+    public function test_a_ticket_opens_without_any_known_branch(): void
+    {
+        $this->asset->update(['branch' => null, 'asset_tag' => 'XYZ-00001']);
+        $this->employee->update(['branch_id' => null]);
+        [$row, $ticket] = $this->report('issue');
+
+        $this->assertSame([$ticket->id, null, 'No branch set'], [$row->ticket_id, $ticket->branch_id, $ticket->affectedLocationName()]);
+        $this->assertStringStartsWith('NO_BR-HW-', $ticket->ticket_code);
+        $this->assertSame(1, $this->leader->notifications()->count());
+        $this->actingAs($this->leader)->getJson(route('admin.assets.staff-requests.index'))->assertJsonCount(0, 'requests');
+        // Nobody can pick it on the ticket form, and a second ticket uses the same one.
+        $this->get(route('tickets.create'))->assertInertia(fn (AssertableInertia $page) => $page->where('ticketLocations', [])->etc());
+        $this->report('return');
+        $this->assertSame(1, \App\Models\TicketLocation::withTrashed()->count());
+        $this->assertSame(2, Ticket::where('ticket_location_id', $ticket->ticket_location_id)->count());
+    }
+
+    /** A ticket where the employee only typed the equipment. */
+    private function typedTicket(): Ticket
+    {
+        $this->employee->update(['department_id' => Department::firstOrCreate(['name' => 'Marketing'])->id]);
+        $this->actingAs($this->employee)->post(route('tickets.store'), ['category' => 'Hardware', 'branch_id' => $this->employee->branch_id, 'affected_asset' => 'my laptop',
+            'subject' => 'Screen is black', 'description' => 'It will not turn on.', 'priority' => 'low', 'operational_impact' => 'Cannot work.'])->assertSessionHasNoErrors();
+
+        return Ticket::latest('id')->firstOrFail();
+    }
+
+    private function link(Ticket $ticket, User $user, ?Asset $asset)
+    {
+        return $this->actingAs($user)->put(route('tickets.asset', $ticket), ['asset_id' => $asset?->id]);
+    }
+
+    public function test_it_links_an_asset_to_a_ticket_where_it_was_only_typed(): void
+    {
+        $ticket = $this->typedTicket();
+        $this->work($ticket, $this->leader, 'assign');
+        $this->work($ticket, $this->associate, 'acknowledge')->assertSessionHasNoErrors();
+        $this->get(route('tickets.all', ['selected_ticket' => $ticket->id]))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('selectedTicket.can_link_asset', true)->missing('selectedTicket.asset')->etc());
+
+        $this->link($ticket, $this->associate, $this->asset)->assertSessionHasNoErrors();
+        // Sent twice on a slow connection.
+        $this->link($ticket, $this->associate, $this->asset)->assertSessionHasNoErrors();
+
+        $row = AssetStaffRequest::sole();
+        $this->assertSame([$ticket->id, $this->asset->id, 'issue', 'in_progress', $this->employee->id], [$row->ticket_id, $row->asset_id, $row->kind, $row->status, $row->user_id]);
+        $this->assertSame($this->asset->openAssignments()->sole()->id, $row->assignment_id);
+        $this->assertSame(1, $ticket->activities()->where('type', 'asset_linked')->count());
+        $this->assertSame('my laptop', $ticket->fresh()->affected_asset);
+        $this->getJson(route('admin.assets.accountability-history', $this->asset))->assertJsonPath('tickets.0.code', $ticket->ticket_code);
+
+        // From here it works like a reported asset.
+        $this->work($ticket, $this->associate, 'resolve')->assertSessionHasErrors('asset_condition');
+        $this->work($ticket, $this->associate, 'resolve', ['asset_condition' => 'Good', 'asset_status' => 'Assigned'])->assertSessionHasNoErrors();
+        $this->assertSame(['resolved', 'resolved'], [$ticket->fresh()->status, $row->fresh()->status]);
+        $this->link($ticket, $this->associate, null)->assertForbidden();
+    }
+
+    public function test_a_wrongly_linked_asset_can_be_changed_or_removed(): void
+    {
+        $ticket = $this->typedTicket();
+        $this->work($ticket, $this->leader, 'assign');
+        $this->work($ticket, $this->associate, 'acknowledge');
+        $this->link($ticket, $this->associate, $this->asset);
+        $this->work($ticket, $this->associate, 'resolve', ['asset_condition' => 'Fair', 'asset_status' => 'Assigned'])->assertSessionHasNoErrors();
+        $this->assertSame('pending', AssetChangeRequest::sole()->status);
+
+        $other = Asset::create(['name' => 'Printer', 'asset_tag' => 'ALB-00002', 'branch' => 'Alabang', 'condition' => 'Good']);
+        $this->link($ticket, $this->associate, $other)->assertSessionHasNoErrors();
+        // The update of the wrong asset must not be approved any more.
+        $this->assertSame('rejected', AssetChangeRequest::sole()->status);
+        $this->assertSame([$other->id, null], [AssetStaffRequest::sole()->asset_id, AssetStaffRequest::sole()->assignment_id]);
+        $this->assertSame('in_progress', $ticket->fresh()->status);
+
+        $this->link($ticket, $this->associate, null)->assertSessionHasNoErrors();
+        $this->assertSame(0, AssetStaffRequest::count());
+        $this->work($ticket, $this->associate, 'resolve')->assertSessionHasNoErrors();
+        $this->assertSame('resolved', $ticket->fresh()->status);
+    }
+
+    public function test_only_the_it_staff_working_on_the_ticket_link_an_asset_and_reports_keep_theirs(): void
+    {
+        $ticket = $this->typedTicket();
+        $this->link($ticket, $this->employee, $this->asset)->assertForbidden();
+        $this->link($ticket, $this->associate, $this->asset)->assertForbidden();
+        $this->actingAs($this->employee)->getJson(route('tickets.assets.search', ['search' => 'laptop']))->assertForbidden();
+        $this->link($ticket, $this->leader, $this->asset)->assertSessionHasNoErrors();
+        $this->actingAs($this->leader)->put(route('tickets.asset', $ticket), ['asset_id' => 999999])->assertSessionHasErrors('asset_id');
+
+        AssetStaffRequest::query()->delete();
+        [, $reported] = $this->report('issue');
+        $this->link($reported, $this->leader, null)->assertForbidden();
+    }
+
+    public function test_it_finds_an_asset_by_tag_name_serial_number_or_holder(): void
+    {
+        Asset::create(['name' => 'Printer', 'asset_tag' => 'ALB-00002', 'branch' => 'Alabang', 'condition' => 'Good', 'serial_no' => 'SN-77']);
+        $this->actingAs($this->associate);
+        foreach (['ana laptop' => 'ALB-00001', 'sn-77' => 'ALB-00002', '00002' => 'ALB-00002'] as $search => $tag) {
+            $this->getJson(route('tickets.assets.search', ['search' => $search]))->assertOk()->assertJsonCount(1)->assertJsonPath('0.asset_tag', $tag);
+        }
+        $this->getJson(route('tickets.assets.search', ['search' => '%']))->assertJsonCount(0);
+        $this->getJson(route('tickets.assets.search'))->assertJsonCount(0);
+    }
+
+    public function test_an_asset_update_that_is_not_approved_keeps_the_ticket_open_with_the_reason(): void
+    {
+        [$row, $ticket] = $this->report('issue');
+        $this->work($ticket, $this->leader, 'assign');
+        $this->work($ticket, $this->associate, 'acknowledge');
+        $this->travel(1)->hours();
+        $this->work($ticket, $this->associate, 'resolve', ['findings' => '', 'asset_condition' => 'Fair', 'asset_status' => 'Assigned'])->assertSessionHasErrors('findings');
+        $this->assertSame(0, AssetChangeRequest::count());
+        $this->work($ticket, $this->associate, 'resolve', ['asset_condition' => 'Fair', 'asset_status' => 'Assigned'])->assertSessionHasNoErrors();
+        $this->assertSame(['in_progress', 'in_progress'], [$ticket->fresh()->status, $row->fresh()->status]);
+        $this->get(route('tickets.all', ['selected_ticket' => $ticket->id]))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('selectedTicket.asset.resolves_when_approved', true)->etc());
+        $this->assertNull($ticket->fresh()->sla_state['running_since']);
+
+        $this->actingAs($this->leader)->post(route('admin.assets.approvals.reject', AssetChangeRequest::sole()), ['note' => 'Check the fan again.'])->assertSessionHasNoErrors();
+        $this->assertSame('in_progress', $ticket->fresh()->status);
+        $this->assertNotNull($ticket->fresh()->sla_state['running_since']);
+        // What was written is kept, so it does not have to be typed again.
+        $this->assertSame('Cleaned the fan.', $ticket->fresh()->sla_state['held_resolution']['data']['resolution_details']);
+        $this->get(route('tickets.all', ['selected_ticket' => $ticket->id]))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('selectedTicket.asset.resolves_when_approved', false)->etc());
+
+        // The supervisor saves directly, so nothing waits.
+        $this->work($ticket, $this->leader, 'resolve', ['asset_condition' => 'Fair', 'asset_status' => 'Assigned'])->assertSessionHasNoErrors();
+        $this->assertSame(['resolved', 'resolved'], [$ticket->fresh()->status, $row->fresh()->status]);
+        $this->assertArrayNotHasKey('held_resolution', $ticket->fresh()->sla_state);
+    }
+
+    public function test_waiting_for_the_approval_does_not_count_against_it_staff(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2027-01-04 09:00', 'Asia/Manila'));
+        [$row, $ticket] = $this->report('issue');
+        $this->work($ticket, $this->leader, 'assign');
+        $this->work($ticket, $this->associate, 'acknowledge');
+        $this->travelTo(\Carbon\Carbon::parse('2027-01-04 10:00', 'Asia/Manila'));
+        $this->work($ticket, $this->associate, 'resolve', ['asset_condition' => 'Fair', 'asset_status' => 'Assigned'])->assertSessionHasNoErrors();
+        $this->travelTo(\Carbon\Carbon::parse('2027-01-14 10:00', 'Asia/Manila'));
+        $this->actingAs($this->leader)->post(route('admin.assets.approvals.approve', AssetChangeRequest::sole()))->assertSessionHasNoErrors();
+
+        $state = $ticket->fresh()->sla_state;
+        $this->assertSame(['resolved', $this->associate->id, 3600], [$ticket->fresh()->status, $state['resolved_by'], (int) $state['elapsed']]);
+        $this->assertSame('2027-01-04T02:00:00+00:00', $state['resolved_at']);
+        $this->assertSame(0, $state['resolution_score']['lateness_seconds']);
+        $this->assertSame([$this->associate->id, 'Cleaned the fan.'], [$row->fresh()->handled_by, $row->fresh()->resolution_note]);
+    }
+
+    private function photo(string $type, string $status = 'approved'): AssetPhotoSubmission
+    {
+        $photo = AssetPhotoSubmission::create(['asset_id' => $this->asset->id, 'submission_type' => $type, 'submitted_by' => $this->leader->id,
+            'temporary_path' => '', 'status' => $status, 'reviewed_at' => now()->subDay(), 'onedrive_item_id' => $type.'-item']);
+        $url = route('assets.photo.show', ['asset' => $this->asset->id, 'v' => $photo->id], false);
+        $this->asset->update(['image_path' => $url, 'photo_path' => $url]);
+
+        return $photo;
+    }
+
+    private function breakAndRepair(): void
+    {
+        [, $ticket] = $this->report('issue');
+        $this->work($ticket, $this->leader, 'acknowledge', ['asset_condition' => 'Broken', 'asset_status' => 'Maintenance', 'broken_photo' => UploadedFile::fake()->image('broken.jpg')])->assertSessionHasNoErrors();
+        $this->assertSame('broken_photo', $this->asset->photoSubmissions()->current()->first()->submission_type);
+        $this->work($ticket, $this->leader, 'resolve', ['asset_condition' => 'Good', 'asset_status' => 'Assigned'])->assertSessionHasNoErrors();
+    }
+
+    public function test_a_repaired_asset_shows_its_earlier_photo_again(): void
+    {
+        $good = $this->photo('photo_update');
+        $url = $this->asset->fresh()->image_path;
+        $this->breakAndRepair();
+
+        $this->assertSame([$url, $url], [$this->asset->fresh()->image_path, $this->asset->fresh()->photo_path]);
+        $this->assertSame($good->id, $this->asset->photoSubmissions()->current()->first()->id);
+        // The damage photo is kept as a record.
+        $this->assertSame('repaired', AssetPhotoSubmission::where('submission_type', 'broken_photo')->sole()->status);
+    }
+
+    public function test_a_repaired_asset_gets_back_a_photo_from_before_photo_reviews(): void
+    {
+        $this->asset->update(['image_path' => '/storage/assets/laptop.jpg', 'photo_path' => '/storage/assets/laptop.jpg']);
+        $this->breakAndRepair();
+        $this->assertSame('/storage/assets/laptop.jpg', $this->asset->fresh()->image_path);
+        $this->assertNull($this->asset->photoSubmissions()->current()->first());
+    }
+
+    public function test_a_repaired_asset_that_had_no_photo_has_none_again(): void
+    {
+        $this->breakAndRepair();
+        $this->assertSame([null, null], [$this->asset->fresh()->image_path, $this->asset->fresh()->photo_path]);
+    }
+
+    public function test_a_photo_added_after_the_damage_stays_after_the_repair(): void
+    {
+        [, $ticket] = $this->report('issue');
+        $this->work($ticket, $this->leader, 'acknowledge', ['asset_condition' => 'Broken', 'asset_status' => 'Maintenance', 'broken_photo' => UploadedFile::fake()->image('broken.jpg')]);
+        $new = $this->photo('photo_update');
+        $new->update(['reviewed_at' => now()->addMinute()]);
+        $url = $this->asset->fresh()->image_path;
+        $this->work($ticket, $this->leader, 'resolve', ['asset_condition' => 'Good', 'asset_status' => 'Assigned'])->assertSessionHasNoErrors();
+        $this->assertSame($url, $this->asset->fresh()->image_path);
+    }
+
+    public function test_an_asset_that_is_only_being_checked_keeps_its_damage_photo(): void
+    {
+        $this->photo('photo_update');
+        [, $ticket] = $this->report('issue');
+        $this->work($ticket, $this->leader, 'acknowledge', ['asset_condition' => 'Broken', 'asset_status' => 'Maintenance', 'broken_photo' => UploadedFile::fake()->image('broken.jpg')]);
+        $this->asset->refresh()->update(['condition' => 'For Checking']);
+        $this->assertSame('broken_photo', $this->asset->photoSubmissions()->current()->first()->submission_type);
+        // The edit form restores it too, not only the ticket.
+        $this->asset->update(['condition' => 'Good']);
+        $this->assertSame('photo_update', $this->asset->photoSubmissions()->current()->first()->submission_type);
+    }
+
+    public function test_the_photos_trade_places_in_onedrive_after_the_repair(): void
+    {
+        config(['services.onedrive' => [
+            'enabled' => true, 'tenant_id' => 't', 'client_id' => 'c', 'client_secret' => 's', 'user_id' => 'u', 'site_id' => null,
+            'folder_path' => 'Assets', 'old_images_folder' => 'Old Images', 'branch_folders' => ['ALB' => 'Alabang'],
+        ]]);
+        Http::fake(fn ($request) => match (true) {
+            str_contains($request->url(), 'login.microsoftonline.com') => Http::response(['access_token' => 'token']),
+            str_ends_with($request->url(), 'root:/Assets/Alabang/Old%20Images') => Http::response(['id' => 'old-folder']),
+            str_ends_with($request->url(), 'root:/Assets/Alabang') => Http::response(['id' => 'branch-folder']),
+            $request->method() === 'PUT' => Http::response(['id' => 'broken-item', 'webUrl' => 'https://example.test/new']),
+            default => Http::response(['id' => 'x', 'name' => 'photo.jpg']),
+        });
+        $good = $this->photo('photo_update');
+        $this->breakAndRepair();
+        $broken = AssetPhotoSubmission::where('submission_type', 'broken_photo')->sole();
+        $moved = fn (string $item, string $folder, string $name) => Http::assertSent(fn ($request) => $request->method() === 'PATCH' && str_ends_with($request->url(), "/items/{$item}")
+            && $request->data() === ['parentReference' => ['id' => $folder], 'name' => $name]);
+        $moved('broken-item', 'old-folder', "ALB-00001-old-{$broken->id}.jpg");
+        $moved('photo_update-item', 'branch-folder', "ALB-00001-{$good->id}.jpg");
     }
 }

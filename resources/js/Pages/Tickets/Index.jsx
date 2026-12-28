@@ -5,6 +5,7 @@ import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import TicketAssetPanel, { AssetFindings } from '@/Components/TicketAssetPanel';
+import TicketAssetLink from '@/Components/TicketAssetLink';
 import { becomesBroken, reportedCondition, statusFor } from '@/Utils/assetFindings.mjs';
 import TicketSubmissionAcknowledgement from '@/Components/TicketSubmissionAcknowledgement';
 import TicketFeedbackQueue, { TicketRatingDialog } from '@/Components/TicketFeedbackQueue';
@@ -171,7 +172,7 @@ function TicketSlaSummary({ ticket }) {
     </div>;
 }
 
-export function TicketEditor({ ticket, role, members, onClose, ticketRoute, actor, canAssignDuringHandover, handoverMembers = [] }) {
+export function TicketEditor({ ticket, role, members, onClose, onChanged, ticketRoute, actor, canAssignDuringHandover, handoverMembers = [] }) {
     const priorityLabels = usePage().props.priorityLabels || defaultPriorityLabels;
     const selectablePriorityLabels = usePage().props.selectablePriorityLabels || priorityLabels;
     const onReviewHold = ['revision_requested', 'rejected'].includes(ticket.status);
@@ -212,12 +213,21 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
         const condition = asksFindings(value) && value === 'acknowledge' ? reportedCondition(ticket.asset, assetConditions) : '';
         return { asset_condition: condition, asset_status: condition ? statusFor(condition, ticket.asset, assetStatuses) : '' };
     };
+    // Written before the approver sent the asset update back, or while it still waits.
+    const draft = ticket.sla_state?.held_resolution?.data || {};
     const form = useForm({ action: actions[0]?.[0] || 'save', priority: ticket.priority || 'low', assigned_to: ticket.assigned_to || '', status: '',
         priority_reason: '', note: '', assessment: '', next_steps: '',
         delay_reason: '', actions_taken: '', assistance_required: '',
-        ...findingsFor(actions[0]?.[0]), broken_photo: null, findings: '', troubleshooting_performed: '', corrective_actions: '', resolution_details: '',
+        ...findingsFor(actions[0]?.[0]), broken_photo: null, findings: draft.findings || '', troubleshooting_performed: '', corrective_actions: '', resolution_details: draft.resolution_details || '',
         workaround: '', recovery_plan: '', vendor: '', vendor_reference: '', vendor_notified_at: '', next_update_at: '', linked_ticket_id: '', rating: 5 });
     const action = form.data.action;
+    const linkedAsset = useRef(ticket.asset?.asset_id);
+    useEffect(() => {
+        // Another asset was linked: what was chosen for the first one does not apply to it.
+        if (linkedAsset.current === ticket.asset?.asset_id) return;
+        linkedAsset.current = ticket.asset?.asset_id;
+        form.setData(data => ({ ...data, ...findingsFor(data.action), broken_photo: null }));
+    }, [ticket.asset?.asset_id]);
     const errorSummary = useRef(null);
     const field = (key, label, required = false, rows = 3) => <label key={key}>{label}<textarea required={required} rows={rows} maxLength={key === 'note' ? 10000 : 5000} value={form.data[key]} onChange={e => form.setData(key, e.target.value)} /></label>;
     const submit = e => {
@@ -272,6 +282,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
             <p className="ticket-description">{ticket.description}</p>
             <div className="ticket-dialog-intake"><TicketIntakeDetails ticket={ticket} /></div>
             {ticket.asset && <TicketAssetPanel asset={ticket.asset} staff={role !== 'employee'} ticketDone={['resolved', 'closed', 'rejected'].includes(ticket.status)} onDone={onClose} />}
+            {ticket.can_link_asset && <TicketAssetLink ticket={ticket} onChanged={onChanged} />}
             {/* Native validation otherwise stops submission before Inertia can
                 display errors. Surface its message beside the save controls too. */}
             {actions.length > 0 && <form onSubmit={submit} onInvalidCapture={e => form.setError('validation', e.target.validationMessage)}>
@@ -307,7 +318,7 @@ export function TicketEditor({ ticket, role, members, onClose, ticketRoute, acto
                 </>}
                 {/* One fix summary includes actions and verification instead of three overlapping fields. */}
                 {action === 'resolve' && <><p className="ticket-form-note">The underlying issue is fixed. Resolving stops the resolution timer and asks the requester to verify; closure remains a separate leader action.</p>{field('findings', 'Issue found', tracked)}{field('resolution_details', 'Fix applied and verification', tracked)}</>}
-                {asksFindings(action) && <AssetFindings asset={ticket.asset} condition={form.data.asset_condition} status={form.data.asset_status}
+                {asksFindings(action) && <AssetFindings asset={ticket.asset} resolving={action === 'resolve'} condition={form.data.asset_condition} status={form.data.asset_status}
                     photo={form.data.broken_photo} onPhoto={file => form.setData('broken_photo', file)} error={form.errors.broken_photo}
                     onChange={(asset_condition, asset_status) => form.setData(data => ({ ...data, asset_condition, asset_status }))} />}
                 {action === 'update' && <>
@@ -812,7 +823,8 @@ export function TicketScreen({ canViewLeaderboard = false, selectedTicket = null
         {receipt && <TicketSubmissionAcknowledgement ticket={receipt} supportHours={slaPolicy} onClose={() => setReceipt(null)} />}
         {!receipt && !selected && !reviewTicket && !creationPage && <TicketFeedbackQueue key={`${actor.id}`} tickets={pendingFeedback.filter(ticket=>!manualFeedbackDone.includes(ticket.id))} ticketRoute={ticketRoute} />}
         {reviewTicket && <TicketRatingDialog key={reviewTicket.id} ticket={reviewTicket} remaining={1} ticketRoute={ticketRoute} onSkip={skipManualReview} onDone={finishManualReview} />}
-        {selected && !revisions && <TicketEditor key={selected.id} ticket={selected} role={ticketRole} members={members} canAssignDuringHandover={canAssignDuringHandover} handoverMembers={handoverMembers} actor={actor} ticketRoute={ticketRoute} onClose={() => setSelected(null)} />}
+        {selected && !revisions && <TicketEditor key={selected.id} ticket={selected} role={ticketRole} members={members} canAssignDuringHandover={canAssignDuringHandover} handoverMembers={handoverMembers} actor={actor} ticketRoute={ticketRoute} onClose={() => setSelected(null)}
+            onChanged={page => setSelected([page.props.selectedTicket, ...(page.props.tickets?.data || [])].find(row => row?.id === selected.id) || null)} />}
         <TicketFaqChat questions={faqQuestions}/>
     </SidebarLayout>;
 }

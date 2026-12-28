@@ -462,7 +462,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                             {change.action === 'admin.assets.confirm-return' ? 'Return ticket' : 'Ticket'}: {change.ticket.can_open
                                 ? <Link href={route('tickets.all', { selected_ticket: change.ticket.id })} className="font-semibold text-indigo-700 underline underline-offset-2">#{change.ticket.code}</Link>
                                 : <span className="font-semibold">#{change.ticket.code}</span>}
-                            {pending ? `. ${change.action === 'admin.assets.confirm-return' ? 'Approving moves the asset to In Storage. ' : ''}Rejecting sends your reason to the ticket.` : ''}
+                            {pending ? `. ${change.action === 'admin.assets.confirm-return' ? 'Approving moves the asset to In Storage. ' : change.ticket.resolves ? 'Approving also resolves the ticket. ' : ''}Rejecting sends your reason to the ticket.` : ''}
                         </p>
                     )}
                     {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} total={change.newer_total} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}

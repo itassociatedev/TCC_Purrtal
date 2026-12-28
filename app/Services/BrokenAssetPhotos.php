@@ -22,6 +22,9 @@ class BrokenAssetPhotos
     /** The same list is in resources/js/Utils/assetFindings.mjs. */
     private const CONDITIONS = ['broken', 'for repair', 'defective'];
 
+    /** Only these end a repair; an asset being checked is not fixed yet. The same list is in assetFindings.mjs. */
+    private const WORKING = ['excellent', 'good', 'fair'];
+
     /** Only the change from working to broken; an asset already marked as broken can still be edited freely. */
     public static function becomesBroken(Asset $asset, ?string $condition): bool
     {
@@ -72,6 +75,8 @@ class BrokenAssetPhotos
             'reviewed_at' => now(),
             'status' => 'approved',
             'temporary_path' => $path,
+            // A photo from before photo reviews has no row of its own to go back to.
+            'asset_data' => ['image_path_before' => $asset->image_path],
         ])->id;
         // The number makes browsers load the new picture instead of the one they remember.
         $url = route('assets.photo.show', ['asset' => $asset->id, 'v' => $id], false);
@@ -81,6 +86,41 @@ class BrokenAssetPhotos
         app()->terminating(function () use ($id) {
             if ($saved = AssetPhotoSubmission::waitingForOneDrive()->find($id)) {
                 $this->upload($saved);
+            }
+        });
+    }
+
+    /**
+     * A working asset shows its last photo from before the damage, or none if it had none. The damage photo is kept
+     * as a record. Call before the asset is saved.
+     */
+    public function restoreAfterRepair(Asset $asset): void
+    {
+        $photos = AssetPhotoSubmission::current()->where('asset_id', $asset->id);
+        if (!in_array(mb_strtolower(trim((string) $asset->condition)), self::WORKING, true)
+            || (clone $photos)->first()?->submission_type !== 'broken_photo') {
+            return;
+        }
+
+        $damage = (clone $photos)->where('submission_type', 'broken_photo')->get();
+        AssetPhotoSubmission::whereKey($damage->modelKeys())->update(['status' => 'repaired']);
+        $earlier = (clone $photos)->first();
+        $before = $damage->last()->asset_data['image_path_before'] ?? null;
+        $url = $earlier ? route('assets.photo.show', ['asset' => $asset->id, 'v' => $earlier->id], false) : $before;
+        $asset->fill(['image_path' => $url, 'photo_path' => $url]);
+
+        app()->terminating(function () use ($damage, $earlier) {
+            if (!config('services.onedrive.enabled')) {
+                return;
+            }
+            $oneDrive = app(OneDriveAssetPhotoService::class);
+            // Read again: the change may have been undone by then. One not uploaded yet moves after its upload.
+            foreach (AssetPhotoSubmission::with('asset')->whereKey($damage->modelKeys())->where('status', 'repaired')->whereNotNull('onedrive_item_id')->get() as $photo) {
+                $oneDrive->moveToOldImages($photo->asset, $photo);
+            }
+            $used = $earlier ? AssetPhotoSubmission::current()->where('asset_id', $earlier->asset_id)->first() : null;
+            if ($used && $used->is($earlier) && filled($used->onedrive_item_id)) {
+                $oneDrive->moveBackFromOldImages($used->asset, $used);
             }
         });
     }
@@ -113,6 +153,12 @@ class BrokenAssetPhotos
         $photo->update(['onedrive_item_id' => $file['item_id'], 'onedrive_url' => $file['url'], 'temporary_path' => '']);
         Storage::disk('local')->delete($path);
 
+        // Repaired before the picture reached OneDrive.
+        if ($photo->fresh()->status !== 'approved') {
+            $oneDrive->moveToOldImages($photo->asset, $photo);
+
+            return;
+        }
         $photos = AssetPhotoSubmission::current()->where('asset_id', $photo->asset_id)->get();
         $position = $photos->search(fn (AssetPhotoSubmission $row) => $row->id === $photo->id);
         if ($older = $photos->slice($position + 1)->first(fn (AssetPhotoSubmission $row) => filled($row->onedrive_item_id))) {

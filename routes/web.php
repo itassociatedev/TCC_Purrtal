@@ -179,6 +179,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::delete('/handover/{handover}', [\App\Http\Controllers\TicketController::class, 'revokeHandover'])->whereNumber('handover')->name('handover.revoke');
         Route::patch('/{ticket}/handover-assignment', [\App\Http\Controllers\TicketController::class, 'assignDuringHandover'])->whereNumber('ticket')->name('handover.assign');
         Route::patch('/revisions/{ticket}', [\App\Http\Controllers\TicketController::class, 'resubmitRevision'])->whereNumber('ticket')->name('revisions.update');
+        Route::get('/assets/search', [\App\Http\Controllers\TicketController::class, 'searchAssets'])->name('assets.search');
+        Route::put('/{ticket}/asset', [\App\Http\Controllers\TicketController::class, 'linkAsset'])->whereNumber('ticket')->name('asset');
         Route::post('/locations', [\App\Http\Controllers\TicketController::class, 'storeLocation'])->name('locations.store');
         Route::delete('/locations/{ticketLocation}', [\App\Http\Controllers\TicketController::class, 'destroyLocation'])->whereNumber('ticketLocation')->name('locations.destroy');
         Route::get('/import-template', [\App\Http\Controllers\TicketController::class, 'workbookTemplate'])->name('template');

@@ -57,7 +57,7 @@ class AssetStaffRequest extends Model
         return $this->belongsTo(User::class);
     }
 
-    /** The IT ticket that handles this request. Requests without one stay in Asset Approvals. */
+    /** The IT ticket that handles this request. Older requests without one stay in Asset Approvals. */
     public function ticket(): BelongsTo
     {
         return $this->belongsTo(Ticket::class);

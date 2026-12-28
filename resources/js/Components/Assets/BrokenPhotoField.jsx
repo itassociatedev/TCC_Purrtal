@@ -28,7 +28,7 @@ export default function BrokenPhotoField({ tag, file, onChange, error, reported 
             <AssetImageSourceButtons onSelect={choose} />
             {file && <button type="button" onClick={() => onChange(null)} className="text-xs font-bold text-red-600 hover:underline">Remove</button>}
         </div>
-        <p className="mt-2 text-xs text-gray-500">{reported ? 'A picture was already sent and is used unless you add a new one. ' : ''}This becomes the asset's photo. The old photo is kept in the Old Images folder in OneDrive.</p>
+        <p className="mt-2 text-xs text-gray-500">{reported ? 'A picture was already sent and is used unless you add a new one. ' : ''}This becomes the asset's photo until it is repaired. The old photo is kept in the Old Images folder in OneDrive.</p>
         {(wrongType || error) && <p role="alert" className="mt-1 text-xs font-bold text-red-600">{wrongType ? 'Use a JPG, PNG or WebP picture.' : error}</p>}
     </div>;
 }

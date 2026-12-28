@@ -22,7 +22,7 @@ function ReturnSteps({ asset }) {
 }
 
 /** The condition and status IT found, saved to the asset together with the ticket. */
-export function AssetFindings({ asset, condition, status, photo, onPhoto, error, onChange }) {
+export function AssetFindings({ asset, resolving = false, condition, status, photo, onPhoto, error, onChange }) {
     const { assetConditions = [], assetStatuses = [] } = usePage().props;
     const choices = (options, current) => [...new Set([current, ...options])].filter(Boolean);
     // Assigned and In Storage follow the holder.
@@ -41,7 +41,7 @@ export function AssetFindings({ asset, condition, status, photo, onPhoto, error,
         {becomesBroken(condition, asset.condition) && <BrokenPhotoField tag={asset.asset_tag} file={photo} onChange={onPhoto} error={error} reported={asset.has_photo} />}
         <p className="ticket-form-note">{asset.updates_directly
             ? 'Saved to the asset right away, so the asset list and its history show the same.'
-            : 'Sent to Asset Approvals first. The asset changes after the IT Supervisor or EVP approves it.'}</p>
+            : `If you change these, they go to Asset Approvals first. The asset changes after the IT Supervisor or EVP approves it${resolving ? ', and this ticket is resolved at the same time. Waiting does not use up your SLA time' : ''}.`}</p>
     </>;
 }
 
@@ -79,9 +79,9 @@ export default function TicketAssetPanel({ asset, staff = false, ticketDone = fa
         {asset.not_approved && <p className="ticket-error" role="alert">The return was not approved: {asset.not_approved}</p>}
         {guided && asset.kind === 'return' && asset.status !== 'rejected' && <ReturnSteps asset={asset} />}
         {guided && asset.kind === 'return' && asset.status === 'rejected' && <p role="status"><strong>Next:</strong> The employee keeps the asset. Resolve this ticket.</p>}
-        {guided && asset.kind === 'issue' && <p role="status"><strong>Next:</strong> Check the asset. The condition and status you choose below when you acknowledge or resolve this ticket are saved to the asset too.</p>}
-        {staff && asset.update_waiting && <p role="status">Waiting for approval in Asset Approvals: {asset.update_waiting}. {asset.can_update && <Link href={route('admin.assets.approvals.index')}>Open Asset Approvals</Link>}</p>}
-        {staff && asset.update_not_approved && <p className="ticket-error" role="alert">The asset update was not approved: {asset.update_not_approved}</p>}
+        {guided && asset.kind === 'issue' && !asset.resolves_when_approved && <p role="status"><strong>Next:</strong> Check the asset. The condition and status you choose below when you acknowledge or resolve this ticket are saved to the asset too.</p>}
+        {staff && asset.update_waiting && <p role="status">Waiting for approval in Asset Approvals: {asset.update_waiting}. {asset.resolves_when_approved && 'This ticket will be resolved once it is approved. '}{asset.can_update && <Link href={route('admin.assets.approvals.index')}>Open Asset Approvals</Link>}</p>}
+        {staff && asset.update_not_approved && <p className="ticket-error" role="alert">The asset update was not approved: {asset.update_not_approved}{!ticketDone && ' Fix this, then resolve the ticket again.'}</p>}
         {!guided && asset.already_released && <p role="status">This asset is no longer with the employee.</p>}
         {!guided && asset.waiting_approval && <p role="status">The return is waiting for approval in Asset Approvals.</p>}
         {asset.kind === 'return' && asset.status === 'resolved' && <p role="status">Return confirmed. The asset was received.</p>}
