@@ -124,7 +124,7 @@ export default function ArchivedAssets({ auth, assets, canRestore = false }) {
                                             <td data-label="Photo" className="px-2 py-4">
                                                 {asset.proof_url ? (
                                                     <a href={asset.proof_url} target="_blank" rel="noreferrer">
-                                                        <img src={asset.proof_url} alt={`Photo of ${asset.name}`} className="h-12 w-12 rounded object-cover" />
+                                                        <img loading="lazy" decoding="async" src={asset.proof_url} alt={`Photo of ${asset.name}`} className="h-12 w-12 rounded object-cover" />
                                                     </a>
                                                 ) : '-'}
                                             </td>

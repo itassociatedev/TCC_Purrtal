@@ -112,7 +112,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
                     <div className="flex flex-wrap gap-3">
                         {photos.map((file, index) => (
                             <a key={`${file.name}-${index}`} href={file.download_url} target="_blank" rel="noreferrer" title={`${file.name} — open full size`}>
-                                <img src={file.download_url} alt={file.name} className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-white object-contain" />
+                                <img loading="lazy" decoding="async" src={file.download_url} alt={file.name} className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-white object-contain" />
                             </a>
                         ))}
                     </div>
@@ -124,7 +124,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
                     <div className="flex flex-wrap gap-2">
                         {relatedAssets.map(asset => (
                             <span key={asset.id} className="flex items-center gap-3 rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm">
-                                {assetPhotoUrl(asset) && <img src={assetPhotoUrl(asset)} alt="" onError={event => { event.currentTarget.style.display = 'none'; }} className="h-12 w-12 rounded-md border border-gray-200 object-cover" />}
+                                {assetPhotoUrl(asset) && <img loading="lazy" decoding="async" src={assetPhotoUrl(asset)} alt="" onError={event => { event.currentTarget.style.display = 'none'; }} className="h-12 w-12 rounded-md border border-gray-200 object-cover" />}
                                 <span><span className="font-mono font-bold text-indigo-700">{asset.asset_tag || `Asset #${asset.id}`}</span>
                                 {asset.name && <span className="ml-2 text-gray-700">{asset.name}</span>}</span>
                             </span>
@@ -578,7 +578,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
                     <div className="flex flex-wrap items-start gap-4">
                         {row.photo_url && (
                             <a href={row.photo_url} target="_blank" rel="noreferrer" title="Open full photo">
-                                <img src={row.photo_url} alt="" className="h-24 w-24 rounded-lg border border-gray-200 object-cover" />
+                                <img loading="lazy" decoding="async" src={row.photo_url} alt="" className="h-24 w-24 rounded-lg border border-gray-200 object-cover" />
                             </a>
                         )}
                         <div className="min-w-[14rem] flex-1 space-y-1 text-sm text-gray-700">

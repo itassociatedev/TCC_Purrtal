@@ -679,7 +679,7 @@ export default function Announcements({ auth, announcements = [], branches = [],
                                 onMouseUp={() => stopCropDrag(setCropState)}
                                 onMouseLeave={() => stopCropDrag(setCropState)}
                             >
-                                <img
+                                <img loading="lazy" decoding="async"
                                     src={imageSrc}
                                     alt="Cover Preview"
                                     draggable={false}

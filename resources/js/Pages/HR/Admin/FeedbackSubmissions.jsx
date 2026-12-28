@@ -313,7 +313,7 @@ export default function FeedbackSubmissions({ auth, submissions }) {
                             <div className="mb-6 shrink-0">
                                 <h3 className="text-sm font-bold text-gray-700 mb-2">Attached Image:</h3>
                                 <div className="relative w-full h-64 md:h-80 bg-gray-100 rounded-lg border border-gray-200 overflow-hidden">
-                                    <img 
+                                    <img loading="lazy" decoding="async" 
                                         src={`/storage/${viewingFeedback.image_path}`} 
                                         alt="Feedback Attachment" 
                                         className="absolute inset-0 w-full h-full object-contain p-2"

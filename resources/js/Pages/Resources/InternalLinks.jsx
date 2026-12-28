@@ -34,7 +34,7 @@ const ResourceLogo = ({ link }) => {
     // Render image
     return (
         <div className="relative z-10 flex-shrink-0 flex items-center justify-center w-28 h-28 rounded-full bg-white shadow-sm border border-gray-100 group-hover:shadow-md transition-all duration-500 p-4">
-            <img
+            <img loading="lazy" decoding="async"
                 src={logoUrl}
                 alt={`${link.title} logo`}
                 onError={() => setHasError(true)} 

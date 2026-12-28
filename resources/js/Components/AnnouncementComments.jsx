@@ -53,7 +53,7 @@ export default function AnnouncementComments({ announcement }) {
                                 {/* 🔥 FIXED: The Comment Bubble */}
                                 <div className="h-10 w-10 shrink-0 rounded-full overflow-hidden bg-gray-100 flex items-center justify-center text-sm font-bold text-gray-900">
                                     {comment.user?.image_path ? (
-                                        <img src={`/storage/${comment.user.image_path}`} alt={comment.user?.name || 'User'} className="h-full w-full object-cover" />
+                                        <img loading="lazy" decoding="async" src={`/storage/${comment.user.image_path}`} alt={comment.user?.name || 'User'} className="h-full w-full object-cover" />
                                     ) : (
                                         <span>{(comment.user?.name || 'U').charAt(0)}</span>
                                     )}

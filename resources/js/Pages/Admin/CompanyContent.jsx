@@ -941,7 +941,7 @@ export default function CompanyContent({ auth, contents = [], contentTypes = [] 
                                 >
                                     <div className={`${FRAME_RATIO_CLASS} relative overflow-hidden bg-gray-100`}>
                                         {item.image_path ? (
-                                            <img
+                                            <img loading="lazy" decoding="async"
                                                 src={`/storage/${item.image_path}`}
                                                 alt={item.title}
                                                 className="absolute left-1/2 top-1/2"

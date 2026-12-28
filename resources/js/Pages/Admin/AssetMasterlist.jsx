@@ -851,7 +851,7 @@ export default function AssetMasterlist({ auth, assets }) {
                             <div className="mt-8 pt-6 border-t border-gray-100">
                                 <h4 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-4">Attached Image</h4>
                                 <div className="w-full bg-gray-100 rounded-xl border border-gray-200 overflow-hidden flex items-center justify-center shadow-inner p-2">
-                                    <img 
+                                    <img loading="lazy" decoding="async" 
                                         src={assetPhotoUrl(viewingAsset)}
                                         alt={viewingAsset?.name} 
                                         className="w-full h-auto max-h-[800px] object-contain rounded-lg" 

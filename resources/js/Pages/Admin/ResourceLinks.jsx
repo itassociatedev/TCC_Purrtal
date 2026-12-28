@@ -170,7 +170,7 @@ export default function ResourceLinks({ auth, links }) {
             
             <td className="px-6 py-4 whitespace-nowrap pointer-events-none">
                 {link.image_path ? (
-                    <img src={`/storage/${link.image_path}`} alt="logo" draggable="false" className="h-8 w-8 object-contain rounded bg-white shadow-sm p-1 border border-gray-200" />
+                    <img loading="lazy" decoding="async" src={`/storage/${link.image_path}`} alt="logo" draggable="false" className="h-8 w-8 object-contain rounded bg-white shadow-sm p-1 border border-gray-200" />
                 ) : (
                     <span className="text-xs text-gray-400 italic">Auto</span>
                 )}

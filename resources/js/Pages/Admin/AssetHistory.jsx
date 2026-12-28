@@ -214,7 +214,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                             <td data-label="Photo" className={td}>
                                                 {asset.proof_url ? (
                                                     <a href={asset.proof_url} target="_blank" rel="noreferrer">
-                                                        <img src={asset.proof_url} alt={`Photo of ${asset.name}`} className="h-10 w-10 rounded object-cover" />
+                                                        <img loading="lazy" decoding="async" src={asset.proof_url} alt={`Photo of ${asset.name}`} className="h-10 w-10 rounded object-cover" />
                                                     </a>
                                                 ) : '—'}
                                             </td>
