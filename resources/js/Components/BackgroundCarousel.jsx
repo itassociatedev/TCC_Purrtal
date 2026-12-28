@@ -67,6 +67,8 @@ export default function BackgroundCarousel() {
                     <img
                         src={slide.src}
                         alt={`Slide ${index + 1}`}
+                        decoding="async"
+                        fetchPriority={index === 0 ? 'high' : 'low'}
                         className="w-full h-full object-cover"
                         style={{ objectPosition: slide.position }}
                     />
