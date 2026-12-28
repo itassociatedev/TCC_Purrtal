@@ -279,7 +279,13 @@ class AssetPhotoController extends Controller
                         }
                         // Set when the Accountability Type was changed on the edit form.
                         $accountability = $assetData['_accountability'] ?? null;
-                        unset($assetData['_accountability'], $assetData['image_path'], $assetData['photo_path'], $assetData['id'], $assetData['created_at'], $assetData['updated_at']);
+                        // Set when its set was changed there. A main item archived while the photo waited changes nothing.
+                        $toSet = $assetData['_set'] ?? null;
+                        $setMain = ($toSet['main_id'] ?? null) ? Asset::active()->find($toSet['main_id']) : null;
+                        if ($toSet && ($setMain || ! $toSet['main_id'])) {
+                            app(AssetAccountabilityService::class)->removeFromSet([$asset->id]);
+                        }
+                        unset($assetData['_set'], $assetData['_accountability'], $assetData['image_path'], $assetData['photo_path'], $assetData['id'], $assetData['created_at'], $assetData['updated_at']);
                         // Same rule as AssetController::update(): only a different user_id changes the holder,
                         // and that is refused on shared assets. Imported free-text names stay as they are.
                         $changesHolder = false;
@@ -302,7 +308,9 @@ class AssetPhotoController extends Controller
                         $this->applyDerivedAssetFields($asset);
                         $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
                         $asset->save();
-                        if (($accountability['type'] ?? null) === 'shared') {
+                        if ($setMain) {
+                            app(AssetAccountabilityService::class)->addToSet($setMain, [$asset->id], $this->photoAccountabilityContext($locked));
+                        } elseif (($accountability['type'] ?? null) === 'shared') {
                             // The team as it is now; people may have moved while the photo waited.
                             app(AssetAccountabilityService::class)->assignTeam($asset, $accountability['team_leader_id'], $this->photoAccountabilityContext($locked), $accountability['excluded_user_ids']);
                         } elseif ($movesTeam && ! $changesHolder) {

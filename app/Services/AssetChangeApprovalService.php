@@ -139,6 +139,14 @@ class AssetChangeApprovalService
             }
         }
 
+        if ($change->action === 'admin.assets.update' && !empty($payload['changes_set'])) {
+            $label = fn (?Asset $main) => $main ? "{$main->name} ({$main->asset_tag})" : '';
+            [$now, $then] = [$label($asset->setMain()->first()), $label(empty($payload['set_main_id']) ? null : Asset::find($payload['set_main_id']))];
+            if ($now !== $then) {
+                $rows[] = ['label' => 'Part of set', 'now' => $now, 'then' => $then];
+            }
+        }
+
         return [...$rows, ...self::holderChanges($change->action, $payload, $asset, $usersById)];
     }
 

@@ -18,13 +18,15 @@ import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal'; 
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import AssetEditSetFields, { savedSet } from '@/Pages/Admin/AssetEditSetFields';
 import AssetEditAccountabilityFields, { savedAccountability } from '@/Pages/Admin/AssetEditAccountabilityFields';
 import AssetSetField from '@/Components/Assets/AssetSetField';
 import ImportFilesModal from '@/Components/Assets/ImportFilesModal';
 import MakeSetModal from '@/Components/Assets/MakeSetModal';
+import AssetSetModal, { SetButton } from '@/Components/Assets/AssetSetModal';
 import AddToSet from '@/Components/Assets/AddToSet';
 import AssetSetPicker from '@/Components/Assets/AssetSetPicker';
-import { setOf, setPrices } from '@/Utils/assetSets.mjs';
+import { setOf, setPrices, setSize, setSizes } from '@/Utils/assetSets.mjs';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
@@ -192,7 +194,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const createFilterState = () => ({
         search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
         filterWarranty: '', filterPersonnel: '', dateRangeType: 'All Time', customStartDate: '', customEndDate: '',
-        filterAcknowledgment: '', filterClearance: '', filterPhoto: '',
+        filterAcknowledgment: '', filterClearance: '', filterPhoto: '', filterSet: '',
     });
     const [activeTab, setActiveTab] = useState('overview');
     const [filters, setFilters] = useState(createFilterState);
@@ -204,7 +206,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     };
     const {
         search, filterCategory, filterDept, filterBranch, filterCondition, filterWarranty,
-        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance, filterPhoto,
+        filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance, filterPhoto, filterSet,
     } = activeFilters;
     
     const [selectedAssets, setSelectedAssets] = useState([]);
@@ -370,6 +372,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         return true;
     };
 
+    const sizesOfSets = useMemo(() => setSizes(safeAssets), [safeAssets]);
     const matchesAssetFilters = (asset, filters) => {
         if (!asset) return false;
 
@@ -424,7 +427,9 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         const hasPhoto = Boolean(String(asset?.image_path || '').trim());
         const matchesPhoto = !filters.filterPhoto || (filters.filterPhoto === 'with' ? hasPhoto : !hasPhoto);
 
-        return matchesSearch && matchesBranch && matchesCategory && matchesDept && matchesPhoto
+        const matchesSet = !filters.filterSet || (filters.filterSet === 'in') === (setSize(asset, sizesOfSets) > 0);
+
+        return matchesSearch && matchesBranch && matchesCategory && matchesDept && matchesPhoto && matchesSet
             && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
     };
 
@@ -493,7 +498,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
     // 10 rows per page normally. While searching or filtering, the user picks the number of rows (10 at first), or shows every
     // match at once. Showing thousands of rows freezes the page, so that is not the default. The Old version always shows every match.
-    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
+    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterSet || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
     const pageSize = !isFiltering ? 10 : (searchVersion === 'old' || showAllMatches) ? Math.max(10, displayedAssets.length) : searchRows;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
     const [sortedAssets, sorting] = useSort(displayedAssets, {
@@ -628,7 +633,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         </div>
     );
 
-    const filterCount = [filterCategory, filterDept, filterBranch, filterCondition, filterWarranty, filterPersonnel, filterAcknowledgment, filterClearance, filterPhoto, dateRangeType !== 'All Time']
+    const filterCount = [filterCategory, filterDept, filterBranch, filterCondition, filterWarranty, filterPersonnel, filterAcknowledgment, filterClearance, filterPhoto, filterSet, dateRangeType !== 'All Time']
         .filter(Boolean).length;
     // Below lg both rows melt into one two-column grid: search first, then the Filters button, then the filters it opens.
     const foldedOnPhone = filtersOpen ? '' : 'max-lg:hidden';
@@ -666,6 +671,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             <div className="w-full"><InputLabel value="Condition" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCondition} onChange={e => { updateActiveFilter('filterCondition', e.target.value); setCurrentPage(1); }}><option value="">All</option>{conditions.map(condition => <option key={condition} value={condition}>{condition}</option>)}</select></div>
             <div className="w-full"><InputLabel value="Branch" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterBranch} onChange={e => { updateActiveFilter('filterBranch', e.target.value); setCurrentPage(1); }}><option value="">All Branches</option>{branchOptions.map((branch, idx) => { const location = safeBranches.find(item => branchName(item) === branch); return <option key={idx} value={branch}>{branchLabel(location) || branch}</option>; })}</select></div>
             <div className="w-full"><InputLabel value="Photo" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterPhoto} onChange={e => { updateActiveFilter('filterPhoto', e.target.value); setCurrentPage(1); }}><option value="">All</option><option value="with">With photo</option><option value="without">Without photo</option></select></div>
+            <div className="w-full"><InputLabel htmlFor="filter-set" value="Set" className="font-black tracking-tighter text-xs" /><select id="filter-set" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterSet} onChange={e => { updateActiveFilter('filterSet', e.target.value); setCurrentPage(1); }}><option value="">All</option><option value="in">Part of a set</option><option value="out">Not in a set</option></select></div>
             <div className="w-full"><InputLabel value="Category" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCategory} onChange={e => { updateActiveFilter('filterCategory', e.target.value); setCurrentPage(1); }}><option value="">All Categories</option>{allCategories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
             {showDepartmentFilter && (
                 <div className="w-full">
@@ -836,6 +842,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
         openViewModal(asset);
     }, [safeAssets]);
+    const [setShown, setSetShown] = useState(null);
     const closeViewModal = () => {
         setIsViewModalOpen(false);
         setIsAssetPhotoExpanded(false);
@@ -847,7 +854,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const openEditModal = (asset) => {
         setIsEditMode(true); clearErrors(); setEditedAsset({ ...asset, branch: getBranchValue(asset?.branch) });
         setData({ 
-            ...asset, supplier_id: asset?.supplier_id || '', ...savedAccountability(asset), branch: getBranchValue(asset?.branch), image: null, saved_condition: asset?.condition || ''
+            ...asset, supplier_id: asset?.supplier_id || '', ...savedAccountability(asset), ...savedSet(asset), branch: getBranchValue(asset?.branch), image: null, saved_condition: asset?.condition || ''
         });
         setImagePreview(assetPhotoUrl(asset));
         setIsModalOpen(true);
@@ -1311,7 +1318,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                                     <td className={`asset-list-main sticky left-0 z-[5] ${pinBg} px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-100`}><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
                                                 )}
 
-                                                <td className={`asset-list-main sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 pl-4 border-r border-gray-100`}><button type="button" onClick={() => openViewModal(asset)} className="cell-text text-left font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button>
+                                                <td className={`asset-list-main sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 pl-4 border-r border-gray-100`}><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><button type="button" onClick={() => openViewModal(asset)} className="cell-text text-left font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button>
+                                                    <SetButton asset={asset} size={setSize(asset, sizesOfSets)} onOpen={setSetShown} /></div>
                                                     {/* Phone: the other columns do not fit, so the main details sit under the name. Tapping the name shows the rest. */}
                                                     <div className="mt-1 space-y-0.5 text-xs text-gray-600 sm:hidden">
                                                         <p><span className="font-mono font-bold">{asset?.asset_tag}</span> · {asset?.condition || 'Unknown'} · {asset?.asset_status || 'New'}</p>
@@ -1552,15 +1560,26 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             <h3 className="text-xs font-black text-amber-500 uppercase tracking-widest border-b border-amber-100 pb-2">Location & Records</h3>
                             {!isEditMode && <AssetSetPicker assets={safeAssets} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
 
+                            {isEditMode && (
+                                <AssetEditSetFields
+                                    asset={editedAsset}
+                                    assets={safeAssets}
+                                    data={data}
+                                    errors={errors}
+                                    canAssign={canAssign}
+                                    onChange={changes => { clearErrors('set_main_id', 'asset', 'user_id', 'user_ids', 'team_leader_id'); setData(current => ({ ...current, ...changes })); }}
+                                />
+                            )}
+
                             <div>
                                 <InputLabel value={isEditMode ? 'Branch' : 'Branch *'} />
-                                <select required={!isEditMode} disabled={!isEditMode && !!data.set_main_id} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
+                                <select required={!isEditMode} disabled={!!data.set_main_id} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
                                     <option value="">Select Branch</option>
                                     {safeBranches.map((branch, idx) => { const name = branchName(branch); return name ? <option key={idx} value={name}>{branchLabel(branch)}</option> : null; })}
                                 </select>
                             </div>
                             
-                            {(isEditMode || !data.set_main_id) && <><div>
+                            {!data.set_main_id && <><div>
                                 <InputLabel value="Department" />
                                 <select className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.department || ''} onChange={e => setData('department', e.target.value)}>
                                     <option value="">Select Department</option>
@@ -1702,6 +1721,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 <div>
                                     <h2 className="text-2xl font-black text-gray-900">{viewingAsset?.name}</h2>
                                     <p className="text-sm font-bold text-indigo-600 mt-1 uppercase tracking-wider">{viewingAsset?.asset_tag}</p>
+                                    <SetButton asset={viewingAsset} size={setSize(viewingAsset, sizesOfSets)} onOpen={asset => { setIsViewModalOpen(false); setSetShown(asset); }} className="mt-2" />
                                 </div>
                             </div>
                             <div className="flex flex-col items-end gap-2">
@@ -1910,6 +1930,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                 </div>
             </Modal>
 
+            <AssetSetModal asset={setShown} assets={safeAssets} onClose={() => setSetShown(null)} onOpen={asset => { setSetShown(null); openViewModal(asset); }} />
             <MakeSetModal
                 show={isMakeSetOpen}
                 assets={safeAssets.filter(asset => selectedAssets.includes(asset.id))}

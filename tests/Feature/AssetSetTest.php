@@ -259,4 +259,98 @@ class AssetSetTest extends TestCase
         $this->assertSame(['Keyboard'], $this->inSet());
         $this->assertSame($this->ana->id, Asset::firstWhere('name', 'Keyboard')->user_id);
     }
+
+    private function edit(Asset $asset, array $changes = [])
+    {
+        $asset = $asset->fresh();
+
+        return $this->put(route('admin.assets.update', $asset), $changes + [
+            ...$asset->only(['name', 'asset_tag', 'condition', 'asset_status', 'branch', 'department', 'area', 'user_id', 'accountability_type', 'qty']),
+            'set_main_id' => $asset->setMain()->first()?->id,
+        ]);
+    }
+
+    public function test_the_edit_form_puts_an_asset_into_a_set_and_takes_it_out(): void
+    {
+        $this->give($this->tower, $this->ana);
+        $this->give($this->mouse, $this->lead);
+
+        // The main item decides the holder and place, whatever else the form sent.
+        $this->edit($this->mouse, ['changes_set' => true, 'set_main_id' => $this->tower->id, 'color' => 'Black', 'user_id' => $this->lead->id, 'changes_accountability' => true, 'accountability_type' => 'shared'])->assertSessionHasNoErrors();
+        $this->assertSame(['Mouse'], $this->inSet());
+        $mouse = $this->mouse->fresh();
+        $this->assertSame([$this->ana->id, 'individual', 'Front Desk', 'Black'], [$mouse->user_id, $mouse->accountability_type, $mouse->area, $mouse->color]);
+
+        // Taken out, it can get its own place and holder in the same save.
+        $this->edit($this->mouse, ['changes_set' => true, 'set_main_id' => '', 'area' => 'Storage', 'user_id' => $this->lead->id])->assertSessionHasNoErrors();
+        $this->assertSame([], $this->inSet());
+        $this->assertSame([$this->lead->id, 'Storage'], [$this->mouse->fresh()->user_id, $this->mouse->fresh()->area]);
+    }
+
+    public function test_other_edits_never_change_the_set(): void
+    {
+        $this->makeSet();
+        $this->edit($this->mouse, ['color' => 'Black'])->assertSessionHasNoErrors();
+        // An old or changed form without the mark.
+        $this->edit($this->mouse, ['color' => 'White', 'set_main_id' => ''])->assertSessionHasNoErrors();
+        $this->edit($this->tower, ['color' => 'White'])->assertSessionHasNoErrors();
+
+        $this->assertSame(['Monitor', 'Mouse'], $this->inSet());
+        $this->assertSame('White', $this->mouse->fresh()->color);
+    }
+
+    public function test_the_edit_form_moves_an_asset_to_another_set_and_refuses_wrong_ones(): void
+    {
+        $this->makeSet();
+        $other = $this->asset('Second tower', ['area' => 'Back Office']);
+        $this->edit($this->mouse, ['changes_set' => true, 'set_main_id' => $other->id])->assertSessionHasNoErrors();
+        $this->assertSame(['Monitor'], $this->inSet());
+        $this->assertSame($other->id, $this->mouse->setMain()->first()->id);
+        $this->assertSame('Back Office', $this->mouse->fresh()->area);
+
+        $far = $this->asset('Far tower', ['branch' => 'Alabang']);
+        $wrong = [[$this->mouse, $far], [$this->mouse, $this->mouse], [$this->mouse, $this->monitor], [$this->tower, $other]];
+        foreach ($wrong as [$asset, $main]) {
+            $this->edit($asset, ['changes_set' => true, 'set_main_id' => $main->id, 'color' => 'Pink'])->assertSessionHasErrors('set_main_id');
+            $this->assertNull($asset->fresh()->color);
+        }
+        $this->assertSame($other->id, $this->mouse->setMain()->first()->id);
+    }
+
+    public function test_changing_the_set_on_the_edit_form_waits_for_approval_and_needs_the_right_to_assign(): void
+    {
+        $this->actingAs($this->ana);
+        $this->edit($this->mouse, ['changes_set' => true, 'set_main_id' => $this->tower->id])->assertSessionHasNoErrors();
+        $this->assertSame([], $this->inSet());
+        $change = AssetChangeRequest::sole();
+        $this->assertSame([['label' => 'Part of set', 'now' => '', 'then' => "PC tower ({$this->tower->asset_tag})"]], $change->comparison[0]['changes']);
+        $this->actingAs($this->lead)->post(route('admin.assets.approvals.approve', $change))->assertSessionHasNoErrors();
+        $this->assertSame(['Mouse'], $this->inSet());
+
+        $this->actingAs($this->user('Inventory Assistant'));
+        $this->edit($this->mouse, ['changes_set' => true, 'set_main_id' => ''])->assertForbidden();
+        $this->edit($this->mouse, ['color' => 'Black'])->assertSessionHasNoErrors();
+        $this->assertSame(['Mouse'], $this->inSet());
+    }
+
+    public function test_a_photo_sent_with_the_set_change_applies_it_when_the_photo_is_approved(): void
+    {
+        Storage::fake('local');
+        config(['services.onedrive.enabled' => true]);
+        $upload = \Mockery::mock(OneDriveAssetPhotoService::class);
+        $upload->shouldReceive('upload')->andReturn(['item_id' => 'item', 'url' => 'https://example.test/photo']);
+        $this->app->instance(OneDriveAssetPhotoService::class, $upload);
+        $this->give($this->tower, $this->ana);
+
+        foreach ([$this->tower->id => ['Mouse'], '' => []] as $mainId => $expected) {
+            $before = $this->inSet();
+            $this->actingAs($this->user('President'));
+            $this->edit($this->mouse, ['changes_set' => true, 'set_main_id' => $mainId, 'image' => UploadedFile::fake()->image('mouse.jpg', 10, 10)])->assertSessionHasNoErrors();
+            $this->assertSame($before, $this->inSet());
+            $this->actingAs($this->lead);
+            $this->post(route('asset-photo-review.decide', AssetPhotoSubmission::where('status', 'pending')->sole()), ['decision' => 'approved'])->assertSessionHasNoErrors();
+            $this->assertSame($expected, $this->inSet());
+        }
+        $this->assertSame($this->ana->id, $this->mouse->fresh()->user_id);
+    }
 }

@@ -104,6 +104,7 @@ class QueueAssetChangesForApproval
                 'condition' => 'required|string|max:255',
                 'asset_status' => 'required|string|max:255',
                 'accountability_type' => 'nullable|required_if_accepted:changes_accountability|in:individual,shared',
+                'set_main_id' => 'nullable|integer|exists:assets,id',
             ],
             'admin.assets.accountability' => ['type' => 'required|in:individual,shared'],
             'admin.assets.bulk-transfer', 'admin.assets.unassign' => ['ids' => 'required|array|min:1'],
@@ -137,6 +138,11 @@ class QueueAssetChangesForApproval
 
             case 'admin.assets.update':
                 abort_if($request->boolean('changes_accountability') && !AssetAccess::allows($user, AssetAccess::ASSIGN), 403, 'You cannot change who is accountable for an asset.');
+                if ($request->boolean('changes_set')) {
+                    // Joining a set changes the holder.
+                    abort_unless(AssetAccess::allows($user, AssetAccess::ASSIGN), 403, 'You cannot change the set of an asset.');
+                    AssetAccess::assertVisibleIds($user, array_filter([$request->input('set_main_id')]));
+                }
                 // no break
             case 'admin.assets.accountability':
                 $this->assertAsset($user, $route->parameter('asset'));

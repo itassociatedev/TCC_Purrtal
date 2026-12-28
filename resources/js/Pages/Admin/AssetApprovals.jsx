@@ -34,7 +34,7 @@ const requestDetailGroups = [
 ];
 
 const hiddenRequestFields = new Set([
-    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'changes_accountability', 'supplier_id', 'units', 'set_main_id',
+    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'changes_accountability', 'changes_set', 'supplier_id', 'units', 'set_main_id',
     'file', 'image', 'image_path', 'photo_path', 'accountability_form',
     'user', 'supplier', 'created_at', 'updated_at', '_token', '_method',
     'accountable_users', 'accountableUsers', 'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status',

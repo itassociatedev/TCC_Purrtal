@@ -419,6 +419,8 @@ class AssetController extends Controller
             'area' => 'nullable|string|max:255',
             'purchase_date' => 'nullable|date',
             'user_id' => 'nullable|exists:users,id',
+            'changes_set' => 'nullable|boolean',
+            'set_main_id' => 'nullable|integer|exists:assets,id',
             'changes_accountability' => 'nullable|boolean',
             'accountability_type' => 'nullable|required_if_accepted:changes_accountability|in:individual,shared',
             'team_leader_id' => 'nullable|integer|exists:users,id',
@@ -453,6 +455,27 @@ class AssetController extends Controller
         if ($request->has('user_id')) {
             $newHolderId = $request->filled('user_id') ? (int) $request->input('user_id') : null;
             $changesHolder = $newHolderId !== ($asset->user_id ? (int) $asset->user_id : null);
+        }
+
+        // The form always sends set_main_id, so it only counts when the user changed it. Null: not in a set.
+        $toSet = null;
+        if ($request->boolean('changes_set')) {
+            $mainId = isset($validated['set_main_id']) ? (int) $validated['set_main_id'] : null;
+            if ($mainId !== $asset->setMain()->first()?->id) {
+                if ($mainId) {
+                    if (!$this->isApprovalReplay($request)) {
+                        AssetAccess::assertVisibleIds($user, [$mainId]);
+                    }
+                    $setMain = Asset::active()->find($mainId);
+                    if (!$setMain || $mainId === $asset->id || $setMain->branch !== ($validated['branch'] ?? null) || $setMain->setMain()->exists() || $asset->setParts()->exists()) {
+                        return back()->withErrors(['set_main_id' => 'This asset cannot be the main item: it must be in the same branch and not part of another set.']);
+                    }
+                    // The main item decides the holder.
+                    $changesHolder = false;
+                    $request->merge(['changes_accountability' => false]);
+                }
+                $toSet = ['main_id' => $mainId];
+            }
         }
 
         // The form always sends accountability_type, so it only counts when the user changed it (or the shared team).
@@ -502,6 +525,12 @@ class AssetController extends Controller
                     $changes['_accountability'] = $toTeam ?? ['type' => 'individual', 'user_ids' => array_filter([$newHolderId])];
                 }
             }
+            if ($toSet) {
+                $changes['_set'] = $toSet;
+                if ($toSet['main_id']) {
+                    unset($changes['user_id'], $changes['accountability_type']);
+                }
+            }
             $path = $this->stageAssetPhoto($request, $asset->id, 'asset_update', $changes);
             if ($this->approvesOwnPhotos($request)) {
                 [, $error] = $this->approveOwnPhotos($request, [$path]);
@@ -517,7 +546,7 @@ class AssetController extends Controller
 
         // Holder columns are written only by AssetAccountabilityService. Free-text personnel (imported
         // names with no linked user) can still be edited while the asset has no linked holder.
-        $except = ['image', 'user_id', 'changes_accountability', 'accountability_type', 'team_leader_id', 'excluded_user_ids'];
+        $except = ['image', 'user_id', 'changes_accountability', 'accountability_type', 'team_leader_id', 'excluded_user_ids', 'changes_set', 'set_main_id'];
         if ($asset->user_id || $changesHolder || $toTeam) {
             $except[] = 'assigned_personnel';
         }
@@ -534,12 +563,18 @@ class AssetController extends Controller
         $asset->total_value = ($asset->unit_value * $asset->qty);
         $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
 
-        DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam, $toTeam) {
+        DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam, $toTeam, $toSet) {
             $this->refuseIfChangedSinceOpened($request, $asset);
+            if ($toSet) {
+                // First, because an asset in a set cannot get another place or holder.
+                app(AssetAccountabilityService::class)->removeFromSet([$asset->id]);
+            }
             app(BrokenAssetPhotos::class)->keep($asset, $asset->condition, $request->file('image'));
             $asset->save();
             $ctx = AccountabilityContext::fromRequest($request, 'edit');
-            if ($toTeam) {
+            if ($toSet && $toSet['main_id']) {
+                app(AssetAccountabilityService::class)->addToSet(Asset::findOrFail($toSet['main_id']), [$asset->id], $ctx);
+            } elseif ($toTeam) {
                 app(AssetAccountabilityService::class)->assignTeam($asset, $toTeam['team_leader_id'], $ctx, $toTeam['excluded_user_ids']);
             } elseif ($changesHolder) {
                 app(AssetAccountabilityService::class)->assign($asset, 'individual', $newHolderId ? [$newHolderId] : [], $newHolderId, $ctx);
