@@ -51,9 +51,8 @@ class AssetAccountabilityService
         $members = SharedTeam::without($team, $excludedIds ?? self::excludedIds($asset));
         DB::transaction(function () use ($asset, $team, $members, $leaderId, $ctx, $excludedIds) {
             $this->lockHolders($asset);
-            if ($excludedIds !== null) {
-                $this->saveExcluded($asset, $team->pluck('id')->intersect($excludedIds)->all());
-            }
+            $excluded = $excludedIds === null ? self::excludedIds($asset) : $team->pluck('id')->intersect($excludedIds)->all();
+            $this->saveExcluded($asset, array_diff($excluded, SharedTeam::fixedIds($team)));
             $this->assign($asset, 'shared', $members->pluck('id')->all(), SharedTeam::leaderId($members, $leaderId), $ctx);
         });
     }
@@ -113,7 +112,7 @@ class AssetAccountabilityService
             }
 
             $disabled = array_values(array_filter(array_keys($before), fn ($id) => $people->get($id)?->status === 'Disabled'));
-            $staying = $members->whereNotIn('id', ($excludedOf->get($asset->id) ?? collect())->pluck('user_id'))->values();
+            $staying = SharedTeam::staying($members, ($excludedOf->get($asset->id) ?? collect())->pluck('user_id')->all());
             $leader = $staying->isEmpty() ? null : SharedTeam::leaderId($staying, $asset->user_id);
             $after = [];
             foreach ([...$staying->pluck('id')->all(), ...$disabled] as $id) {
@@ -132,7 +131,7 @@ class AssetAccountabilityService
                 if ($asset?->accountability_type !== 'shared') {
                     return;
                 }
-                $members = $members->whereNotIn('id', self::excludedIds($asset))->values();
+                $members = SharedTeam::staying($members, self::excludedIds($asset));
                 if ($members->isNotEmpty()) {
                     $this->assign($asset, 'shared', [...$members->pluck('id')->all(), ...$disabled], SharedTeam::leaderId($members, $asset->user_id), $ctx);
                 } elseif ($disabled === []) {

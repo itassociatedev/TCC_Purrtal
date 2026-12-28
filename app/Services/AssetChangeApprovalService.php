@@ -233,7 +233,7 @@ class AssetChangeApprovalService
             $key = "{$branch} / {$department}";
             // A missing branch or department is refused on approval, with its own message.
             $known[$key] ??= rescue(fn () => SharedTeam::members($branch, $department), collect(), false);
-            $members = $known[$key]->whereNotIn('id', (array) ($payload['excluded_user_ids'] ?? []))->values();
+            $members = SharedTeam::staying($known[$key], (array) ($payload['excluded_user_ids'] ?? []));
             $teams[$key] = [
                 'members' => $members->pluck('name', 'id')->all(),
                 'leader' => SharedTeam::leaderId($members, (int) ($payload['team_leader_id'] ?? 0) ?: null),

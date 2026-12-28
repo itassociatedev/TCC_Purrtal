@@ -14,7 +14,7 @@ use Illuminate\Validation\ValidationException;
  * Who holds a shared asset: the whole department, in the asset's branch only. Departments that move between
  * branches (config asset-accountability.roving_departments) count in full for every branch.
  *
- * IT can leave people out of a single asset (asset_team_exclusions).
+ * IT can leave people out of a single asset (asset_team_exclusions), but never the one who leads the team.
  *
  * This is the only place the rule is written. The forms ask for it through admin.assets.shared-team.
  */
@@ -59,12 +59,31 @@ final class SharedTeam
     /** The team without the people IT left out of one asset. Somebody must stay accountable. */
     public static function without(Collection $members, array $excludedIds): Collection
     {
-        $left = $members->whereNotIn('id', $excludedIds)->values();
+        $left = self::staying($members, $excludedIds);
         if ($members->isNotEmpty() && $left->isEmpty()) {
             throw ValidationException::withMessages(['user_ids' => 'Keep at least one person accountable for this asset.']);
         }
 
         return $left;
+    }
+
+    /** The people who are left. Whoever leads the team stays, also when an older choice left them out. */
+    public static function staying(Collection $members, array $excludedIds): Collection
+    {
+        return $excludedIds === [] ? $members : $members->whereNotIn('id', array_diff($excludedIds, self::fixedIds($members)))->values();
+    }
+
+    /**
+     * Who cannot be left out: the team leaders. A team without one keeps its supervisors, and without those its
+     * managers and heads. In a team with none of them, anyone can be left out.
+     *
+     * @return list<int>
+     */
+    public static function fixedIds(Collection $members): array
+    {
+        $ranks = $members->mapWithKeys(fn (User $user) => [$user->id => self::leaderRank($user)])->reject(fn ($rank) => $rank === null);
+
+        return $ranks->filter(fn ($rank) => $rank === $ranks->min())->keys()->all();
     }
 
     /**

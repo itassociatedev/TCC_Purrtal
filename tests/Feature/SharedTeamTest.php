@@ -367,7 +367,7 @@ class SharedTeamTest extends TestCase
         // The form opens with the saved list, and an update without a list keeps it.
         $query = ['branch' => 'Makati', 'department' => 'Cashier'];
         $this->getJson(route('admin.assets.shared-team', $query + ['asset_id' => $asset->id]))->assertJsonPath('excluded_ids', [$mia->id]);
-        $this->getJson(route('admin.assets.shared-team', $query + ['excluded' => [$leader->id]]))->assertJsonMissing(['leader_ids' => [$leader->id]]);
+        $this->getJson(route('admin.assets.shared-team', $query + ['excluded' => [$leader->id]]))->assertJson(['leader_ids' => [$leader->id], 'fixed_ids' => [$leader->id], 'excluded_ids' => []]);
         $this->share($asset->fresh());
         $this->assertSame(['Lea Leader', 'Nina New'], $this->holderNames($asset));
 
@@ -377,11 +377,59 @@ class SharedTeamTest extends TestCase
 
     public function test_somebody_must_stay_accountable(): void
     {
-        $leader = $this->staff('Lea Leader', 'Cashier Team Leader');
+        $only = $this->staff('Mia Member');
         $asset = $this->asset();
 
-        $this->actingAs($this->admin())->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'excluded_user_ids' => [$leader->id]])->assertSessionHasErrors('user_ids');
+        $this->actingAs($this->admin())->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'excluded_user_ids' => [$only->id]])->assertSessionHasErrors('user_ids');
         $this->assertSame([], $this->holderNames($asset));
+    }
+
+    public function test_the_team_leader_cannot_be_left_out_of_a_shared_asset(): void
+    {
+        $leader = $this->staff('Lea Leader', 'Cashier Team Leader');
+        $supervisor = $this->staff('Sue Supervisor', 'Cashier Supervisor');
+        $mia = $this->staff('Mia Member');
+        $asset = $this->asset();
+        $this->actingAs($this->admin());
+
+        // Transfer, bulk transfer and a new asset: the leader stays, the others can be left out.
+        $out = ['excluded_user_ids' => [$leader->id, $supervisor->id, $mia->id]];
+        $this->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'team_leader_id' => $supervisor->id] + $out)->assertSessionHasNoErrors();
+        $this->assertSame(['Lea Leader'], $this->holderNames($asset));
+        $this->assertSame([$supervisor->id, $mia->id], AssetAccountabilityService::excludedIds($asset));
+
+        $bulk = $this->asset('MKT-00002');
+        $this->post(route('admin.assets.bulk-transfer'), ['ids' => [$bulk->id], 'accountability_type' => 'shared'] + $out)->assertSessionHasNoErrors();
+        $this->assertSame(['Lea Leader'], $this->holderNames($bulk));
+
+        $this->post(route('admin.assets.store'), ['name' => 'New printer', 'condition' => 'Good', 'asset_status' => 'New', 'qty' => 1, 'branch' => 'Makati', 'department' => 'Cashier', 'accountability_type' => 'shared'] + $out)->assertSessionHasNoErrors();
+        $this->assertSame(['Lea Leader'], $this->holderNames(Asset::where('name', 'New printer')->sole()));
+
+        // A leader left out before this rule comes back with the next change of staff.
+        \DB::table('asset_team_exclusions')->insert(['asset_id' => $bulk->id, 'user_id' => $leader->id]);
+        $bulk->accountableUsers()->sync([$mia->id]);
+        app(AssetAccountabilityService::class)->refreshTeams(['Cashier'], $this->ctx());
+        $this->assertContains('Lea Leader', $this->holderNames($bulk));
+
+        // The shown person can still be changed, and the whole asset can still go to one person.
+        $this->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'team_leader_id' => $supervisor->id, 'excluded_user_ids' => []])->assertSessionHasNoErrors();
+        $this->assertSame($supervisor->id, (int) $asset->fresh()->user_id);
+        $this->post(route('admin.assets.accountability', $asset), ['type' => 'individual', 'user_ids' => [$mia->id], 'updated_at' => null])->assertSessionHasNoErrors();
+        $this->assertSame(['Mia Member'], $this->holderNames($asset));
+    }
+
+    public function test_without_a_team_leader_the_next_in_rank_stays(): void
+    {
+        $supervisor = $this->staff('Sue Supervisor', 'Cashier Supervisor');
+        $manager = $this->staff('Max Manager', 'Cashier Manager');
+        $mia = $this->staff('Mia Member');
+        $noel = $this->staff('Noel Member');
+        $kept = fn (User ...$team) => \App\Support\SharedTeam::without(User::with('position')->findMany(array_column($team, 'id')), array_column($team, 'id'))->pluck('name')->all();
+
+        $this->assertSame(['Sue Supervisor'], $kept($supervisor, $manager, $mia));
+        $this->assertSame(['Max Manager'], $kept($manager, $mia));
+        // Nobody leads this team, so anyone can be left out, as long as somebody stays.
+        $this->assertSame(['Noel Member'], \App\Support\SharedTeam::without(User::with('position')->findMany([$mia->id, $noel->id]), [$mia->id])->pluck('name')->all());
     }
 
     public function test_removed_people_stay_out_after_archive_and_restore_and_are_forgotten_once_unassigned(): void

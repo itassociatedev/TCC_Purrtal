@@ -544,8 +544,9 @@ class AssetController extends Controller
 
         return response()->json([
             'members' => $members->map(fn (User $member) => ['id' => $member->id, 'name' => $member->name, 'position' => $member->position?->name]),
-            'leader_ids' => SharedTeam::leaders($members->whereNotIn('id', $excluded)->values())->pluck('id'),
-            'excluded_ids' => $members->pluck('id')->intersect($excluded)->values(),
+            'leader_ids' => SharedTeam::leaders(SharedTeam::staying($members, $excluded))->pluck('id'),
+            'fixed_ids' => $fixed = SharedTeam::fixedIds($members),
+            'excluded_ids' => $members->pluck('id')->intersect($excluded)->diff($fixed)->values(),
         ]);
     }
 
