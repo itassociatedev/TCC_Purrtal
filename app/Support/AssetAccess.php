@@ -324,6 +324,32 @@ class AssetAccess
             || self::hasActiveHandoffs($user);
     }
 
+    /** How many waiting changes, photos and staff requests this user can decide on. Shown beside Asset Approvals in the menu. */
+    public static function pendingApprovalCount($user): int
+    {
+        $changes = AssetChangeRequest::where('status', 'pending');
+        $photos = AssetPhotoSubmission::where('status', 'pending');
+
+        if (self::canApprove($user) || self::activeAssetDelegation($user) !== null) {
+            return $changes->count() + $photos->count() + AssetStaffRequest::queuedFor($user)->count();
+        }
+        if (!self::isItStaff($user)) {
+            return 0;
+        }
+
+        // Without a full queue: only the tasks the supervisor handed over.
+        $handoffs = AssetApprovalHandoff::where('to_user_id', $user->id)
+            ->where('status', AssetApprovalHandoff::ACTIVE)
+            ->get(['asset_change_request_id', 'asset_photo_submission_id', 'asset_staff_request_id']);
+        if ($handoffs->isEmpty()) {
+            return 0;
+        }
+
+        return $changes->whereIn('id', $handoffs->pluck('asset_change_request_id')->filter())->count()
+            + $photos->whereIn('id', $handoffs->pluck('asset_photo_submission_id')->filter())->count()
+            + AssetStaffRequest::queuedFor($user)->whereIn('id', $handoffs->pluck('asset_staff_request_id')->filter())->count();
+    }
+
     /** The approvals page: reviewers, plus anyone who can send requests (to follow their own). */
     public static function canViewAssetApprovals($user): bool
     {

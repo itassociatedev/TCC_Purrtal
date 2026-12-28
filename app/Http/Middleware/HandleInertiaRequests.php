@@ -66,6 +66,10 @@ class HandleInertiaRequests extends Middleware
                 'timezone' => config('app.timezone'),
             ],
             'devAccountSwitcher' => fn () => $load()['devAccountSwitcher'],
+            // Counted only on asset pages, the only ones with Asset Approvals in the menu.
+            'pendingAssetApprovals' => fn () => $request->user() && $request->routeIs('admin.assets.*')
+                ? rescue(fn () => \App\Support\AssetAccess::pendingApprovalCount($request->user()), 0, false)
+                : 0,
         ];
     }
 

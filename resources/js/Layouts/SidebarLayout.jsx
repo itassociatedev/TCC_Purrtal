@@ -38,7 +38,7 @@ export default function SidebarLayout({
     return date.toLocaleDateString();
     };
 
-    const { auth, devAccountSwitcher } = usePage().props;
+    const { auth, devAccountSwitcher, pendingAssetApprovals = 0 } = usePage().props;
     const [settingsOpen,setSettingsOpen]=useState(false);
     const [installPrompt, setInstallPrompt] = useState(null);
     const [supportsHomeScreenInstall, setSupportsHomeScreenInstall] = useState(false);
@@ -729,6 +729,12 @@ export default function SidebarLayout({
                                         ) : (
                                             <Link prefetch cacheFor="5s" href={link.href} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition ease-in-out duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 focus-visible:ring-offset-1 ${(activeSidebarLinkLabel ? link.label === activeSidebarLinkLabel : link.active) ? 'bg-gray-100 pl-3 font-bold text-gray-900 shadow-[inset_3px_0_0_#000]' : ''}`}>
                                                 {renderSidebarIcon(link)} <span>{link.label}</span>
+                                                {link.showsPendingApprovals && pendingAssetApprovals > 0 && (
+                                                    <span className="ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-bold tabular-nums text-white">
+                                                        <span aria-hidden="true">{pendingAssetApprovals > 99 ? '99+' : pendingAssetApprovals}</span>
+                                                        <span className="sr-only">{pendingAssetApprovals} waiting for approval</span>
+                                                    </span>
+                                                )}
                                             </Link>
                                         )}
                                     </li>

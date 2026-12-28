@@ -736,7 +736,7 @@ export default function AssetApprovals({
     });
     const staffChanged = () => {
         setStaffKey(key => key + 1);
-        router.reload({ only: ['requests', 'pendingChangeIds', 'pendingTotal', 'openStaffRequestCount'], preserveScroll: true });
+        router.reload({ only: ['requests', 'pendingChangeIds', 'pendingTotal', 'openStaffRequestCount', 'pendingAssetApprovals'], preserveScroll: true });
     };
     const [selectedIds, setSelectedIds] = useState([]);
     // Import approvals running in the background: show them in the progress box, once each.
@@ -749,7 +749,7 @@ export default function AssetApprovals({
     useEffect(() => {
         if (!anyApplying) return undefined;
         const timer = setTimeout(() => router.reload({
-            only: ['requests', 'myRequests', 'pendingChangeIds', 'pendingTotal', 'startedTasks'],
+            only: ['requests', 'myRequests', 'pendingChangeIds', 'pendingTotal', 'startedTasks', 'pendingAssetApprovals'],
             onFinish: () => setChecks(count => count + 1),
         }), 4000);
         return () => clearTimeout(timer);

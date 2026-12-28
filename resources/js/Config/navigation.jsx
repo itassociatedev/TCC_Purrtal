@@ -801,6 +801,7 @@ export const getAssetLinks = (auth) => {
             label: 'Asset Approvals',
             href: route('admin.assets.approvals.index'),
             active: route().current('admin.assets.approvals.*'),
+            showsPendingApprovals: true,
         });
     }
 
