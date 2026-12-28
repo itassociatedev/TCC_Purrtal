@@ -35,7 +35,7 @@ export function describeSave(config) {
     return JSON.stringify([config.method, config.url, body], (key, value) => (typeof File !== 'undefined' && value instanceof File ? `${value.name}:${value.size}:${value.lastModified}` : value));
 }
 
-const newKey = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+export const newKey = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
 
 function state() {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';

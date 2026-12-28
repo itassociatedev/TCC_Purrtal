@@ -54,14 +54,17 @@ class AssetPhotoController extends Controller
 
         $photo = $request->file('photo');
         if (AssetPhotoSubmission::where('asset_id', $data['asset_id'])->where('status', 'pending')->exists()) {
-            return back()->withErrors(['photo' => 'This asset already has a photo waiting for IT review.']);
+            throw ValidationException::withMessages(['photo' => 'This asset already has a photo waiting for IT review.']);
         }
         $contents = $this->compressedJpeg($photo);
         $path = $this->storePendingPhoto($photo, $contents);
         AssetPhotoSubmission::create(['asset_id' => $data['asset_id'], 'submission_type' => 'photo_update', 'submitted_by' => $request->user()->id, 'temporary_path' => $path]);
         AssetChangeApprovalService::notifyApprovers($user, 'sent an asset photo for review.', (string) Asset::find($data['asset_id'])?->name, 'photos');
 
-        return back()->with('success', 'Photo submitted for IT review.');
+        // A photo round (resources/js/Utils/photoQueue.mjs) sends its photos one by one behind the page.
+        return $request->wantsJson()
+            ? response()->json(['message' => 'Photo submitted for IT review.'])
+            : back()->with('success', 'Photo submitted for IT review.');
     }
 
     private const ONEDRIVE_UNREACHABLE = 'OneDrive cannot be reached. The photo is safe here and stays pending. Approve it again when the internet is back.';

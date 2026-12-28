@@ -64,7 +64,7 @@ final class AssetPageRows
             'list' => AssetListRows::for($query),
             'missing-details' => AssetMissingDetailsController::rows($query),
             'stickers' => $query->toBase()->get(['id', 'name', 'asset_tag', 'branch', 'department'])->all(),
-            'entry' => $query->select(['id', 'name', 'asset_tag', 'image_path', 'branch'])
+            'entry' => $query->select(['id', 'name', 'asset_tag', 'image_path', 'branch', 'area'])
                 ->addSelect(['set_main_id' => DB::table('asset_set_items')->select('main_asset_id')->whereColumn('asset_id', 'assets.id')])
                 ->withExists([
                     'photoSubmissions as has_pending_photo' => fn ($photos) => $photos->where('status', 'pending'),

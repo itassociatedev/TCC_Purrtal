@@ -1,13 +1,16 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { Head, useForm, usePage } from '@inertiajs/react';
+import React, { useState, useMemo, useEffect, useSyncExternalStore } from 'react';
+import { Head, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
-import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import AssetRegisterForm from '@/Pages/Admin/AssetRegisterForm';
-import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import PaginationControls from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
 import { Figure } from '@/Components/Assets/ProgressBar';
+import PhotoRound, { RefusedPhotos, sendingText } from '@/Components/Assets/PhotoRound';
+import { photoQueueFor } from '@/Utils/photoQueue.mjs';
+import { addToRound, again, loadRound, placeInRound, saveRound } from '@/Utils/photoRound.mjs';
+import useConfirm from '@/Utils/useConfirm';
+import useLeaveWarning from '@/Utils/useLeaveWarning';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 
 export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
@@ -33,12 +36,37 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
     const tabs = [canAdd && { key: 'register', label: 'Register New Asset' }, canPhoto && { key: 'photo', label: 'Submit Photo' }].filter(Boolean);
     const currentTab = tabs.some(tab => tab.key === activeTab) ? activeTab : (tabs[0]?.key || 'register');
 
-    // Form for photo submission
+    // Photo round: the ticked assets, in the order they were ticked, are photographed one after another.
     const [search, setSearch] = useState('');
     const [photoBranch, setPhotoBranch] = useState('');
-    const [successMessage, setSuccessMessage] = useState('');
-    const [previewUrl, setPreviewUrl] = useState('');
-    const form = useForm({ asset_id: '', photo: null });
+    const [picked, setPicked] = useState([]);
+    const [retakeId, setRetakeId] = useState(null);
+    const [round, setRound] = useState(() => loadRound(auth?.user?.id));
+    const [roundOpen, setRoundOpen] = useState(() => Boolean(canPhoto && round));
+    const [confirmDialog, askConfirm] = useConfirm();
+    const queue = photoQueueFor(auth?.user?.id);
+    const sending = useSyncExternalStore(queue.subscribe, queue.snapshot);
+    useLeaveWarning(!sending.kept);
+
+    const changeRound = next => { saveRound(auth?.user?.id, next); setRound(next); };
+    const startRound = chosen => {
+        changeRound(addToRound(round, chosen));
+        setPicked([]);
+        setRoundOpen(true);
+    };
+    const endRound = () => { changeRound(null); setRoundOpen(false); };
+    const retake = photo => {
+        queue.remove(photo.key);
+        changeRound(again(addToRound(round, [assets.find(asset => asset.id === photo.asset.id) || photo.asset]), [photo.asset.id]));
+        setRoundOpen(true);
+    };
+    const unsent = sending.photos.filter(photo => photo.state !== 'refused').length;
+    // Once everything is sent and the round is over, the list is read again and shows these assets as waiting for review.
+    useEffect(() => {
+        if (round || unsent || !sending.sent.length) return;
+        const keys = sending.sent.map(photo => photo.key);
+        router.reload({ only: ['assets', 'assetIds'], onSuccess: () => queue.forgetSent(keys) });
+    }, [round, unsent, sending.sent]);
 
     useEffect(() => {
         const currentUrl = new URL(window.location.href);
@@ -49,7 +77,8 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
         setActiveTab('photo');
         setPhotoBranch(requestedAsset.branch || '');
         setSearch(requestedAsset.asset_tag || requestedAsset.name || '');
-        form.setData('asset_id', requestedAsset.id);
+        setRetakeId(requestedAsset.id);
+        setPicked([requestedAsset.id]);
         currentUrl.searchParams.delete('asset_id');
         window.history.replaceState(
             window.history.state,
@@ -59,11 +88,10 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
     }, [assets]);
 
     // Searchable asset list
-    const selectedAssetId = form.data.asset_id;
-    const photoEligibleAssets = useMemo(() => assets.filter(asset => (
-        (!asset.image_path && !asset.has_approved_photo && !asset.has_pending_photo) ||
-        String(asset.id) === String(selectedAssetId)
-    )), [assets, selectedAssetId]);
+    const onPhone = useMemo(() => new Set([...sending.photos.map(photo => photo.asset.id), ...sending.sent.map(photo => photo.id)]), [sending.photos, sending.sent]);
+    const photoEligibleAssets = useMemo(() => assets.filter(asset => !onPhone.has(asset.id) && (
+        (!asset.image_path && !asset.has_approved_photo && !asset.has_pending_photo) || asset.id === retakeId
+    )), [assets, onPhone, retakeId]);
     const allMatches = useMemo(() => photoEligibleAssets.filter(asset =>
         (!photoBranch || String(asset.branch || '').trim().toLowerCase() === photoBranch.trim().toLowerCase()) &&
         `${asset.name} ${asset.asset_tag}`.toLowerCase().includes(search.trim().toLowerCase())
@@ -78,8 +106,20 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
     useEffect(() => { setPhotoPage(1); }, [search, photoBranch]);
     useEffect(() => { if (photoPage > photoTotalPages) setPhotoPage(photoTotalPages); }, [photoPage, photoTotalPages]);
 
+    const allPicked = matches.length > 0 && matches.every(asset => picked.includes(asset.id));
+    const togglePicked = id => setPicked(old => (old.includes(id) ? old.filter(one => one !== id) : [...old, id]));
+    const togglePage = () => {
+        const onPage = matches.map(asset => asset.id);
+        setPicked(old => (allPicked ? old.filter(id => !onPage.includes(id)) : [...old, ...onPage.filter(id => !old.includes(id))]));
+    };
+    const pickedAssets = useMemo(() => {
+        const byId = new Map(photoEligibleAssets.map(asset => [asset.id, asset]));
+        return picked.map(id => byId.get(id)).filter(Boolean);
+    }, [picked, photoEligibleAssets]);
+    const pickedPlace = useMemo(() => new Map(pickedAssets.map((asset, index) => [asset.id, index + 1])), [pickedAssets]);
+    const roundPlace = round && placeInRound(round);
+
     // Progress: which assets (in the chosen branch, or all) already have a photo, are waiting for IT review, or still need one.
-    const selectedAsset = assets.find(asset => String(asset.id) === String(selectedAssetId));
     const sameBranch = (asset, name) => String(asset.branch || '').trim().toLowerCase() === String(name || '').trim().toLowerCase();
     const hasPhoto = asset => Boolean(asset.image_path) || Boolean(asset.has_approved_photo);
     const progress = useMemo(() => {
@@ -96,27 +136,6 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
         return { name, total: rows.length, needed: rows.length - submitted, percent: rows.length ? Math.round((submitted / rows.length) * 100) : 0 };
     }).filter(branch => assetRows.loading || branch.total > 0), [assets, branchOptions, assetRows.loading]);
 
-    const choosePhoto = file => {
-        form.setData('photo', file);
-        form.clearErrors('photo');
-        setPreviewUrl(file ? URL.createObjectURL(file) : '');
-    };
-
-    const submit = event => {
-        event.preventDefault();
-        setSuccessMessage('');
-        form.post(route('asset-photo-review.submit'), {
-            forceFormData: true,
-            preserveScroll: true,
-            onSuccess: () => {
-                form.reset('asset_id', 'photo');
-                setPreviewUrl('');
-                setSearch('');
-                setSuccessMessage('Photo submitted successfully and is now waiting for IT review.');
-            }
-        });
-    };
-
     if (!canEnter) {
         return <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={<h2 className="font-semibold text-xl text-gray-800">Asset Entry</h2>}>
             <Head title="Asset Entry" />
@@ -131,6 +150,8 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
 
     return <SidebarLayout activeModule="Assets" sidebarLinks={assetLinks} header={<h2 className="font-semibold text-xl text-gray-800">Asset Entry</h2>}>
         <Head title="Asset Entry" />
+        {confirmDialog}
+        {canPhoto && round && roundOpen && <PhotoRound round={round} queue={queue} sending={sending} onChange={changeRound} onRetake={retake} onClose={() => setRoundOpen(false)} onFinish={endRound} />}
         <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
             {tabs.length > 1 && (
                 <div role="tablist" aria-label="Asset entry" className="flex gap-1 border-b border-gray-200">
@@ -164,12 +185,28 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
 
             {/* Photo Capture Section */}
             {canPhoto && <section role="tabpanel" id="entry-panel-photo" aria-labelledby="entry-tab-photo" hidden={currentTab !== 'photo'} className="rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm sm:p-6">
-                <form onSubmit={submit} className="space-y-5">
+                <div className="space-y-5">
                     <div>
-                        <h1 className="text-lg font-black text-gray-900">Submit an asset photo</h1>
-                        <p className="mt-1 text-sm text-gray-500">Use the phone camera or choose an existing image. Photos remain private until IT approves them. Assets with an existing or pending photo are hidden from this selection.</p>
+                        <h1 className="text-lg font-black text-gray-900">Submit asset photos</h1>
+                        <p className="mt-1 text-sm text-gray-500">Tick one or more assets, then take their photos one after another. Photos remain private until IT approves them. Assets with an existing or pending photo are hidden from this selection.</p>
                     </div>
-                    {successMessage && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{successMessage}</div>}
+                    {round && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3">
+                            <p className="text-sm font-bold text-indigo-900">{roundPlace.left ? `Photo round paused: ${roundPlace.left} of ${roundPlace.total} left.` : 'Your photo round is done.'}</p>
+                            <span className="flex flex-wrap gap-2">
+                                {roundPlace.left > 0 && <button type="button" onClick={() => askConfirm({ title: 'End this photo round?', message: 'Photos you already took are kept and sent. The assets without a photo go back to the list.', confirmText: 'End round', cancelText: 'Keep round', onConfirm: endRound })} className="min-h-[2.75rem] px-2 text-sm font-bold text-indigo-900 underline">End round</button>}
+                                <button type="button" onClick={() => setRoundOpen(true)} className="min-h-[2.75rem] rounded-md bg-indigo-600 px-4 text-sm font-bold text-white hover:bg-indigo-700">{roundPlace.left ? 'Continue' : 'See result'}</button>
+                            </span>
+                        </div>
+                    )}
+                    {sendingText(sending) && (
+                        <p role="status" className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
+                            {sendingText(sending)} {sending.signedOut
+                                ? <button type="button" onClick={() => queue.retry()} className="font-bold underline">Try again</button>
+                                : sending.kept ? 'You can keep working while Purrtal is open.' : 'Keep this page open, because this phone could not store them.'}
+                        </p>
+                    )}
+                    <RefusedPhotos photos={sending.photos} onRetry={photo => queue.retry(photo.key)} onRetake={retake} onRemove={photo => queue.remove(photo.key)} />
 
                     <AssetRowsNotice rows={assetRows} className="" />
 
@@ -205,7 +242,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                                     <button
                                         type="button"
                                         key={branch.name}
-                                        onClick={() => { setPhotoBranch(branch.name); form.setData('asset_id', ''); }}
+                                        onClick={() => { setPhotoBranch(branch.name); }}
                                         className="rounded-lg border border-gray-200 bg-white p-3 text-left hover:border-indigo-300 hover:bg-indigo-50"
                                     >
                                         <span className="flex items-center justify-between gap-2 text-sm font-black text-gray-900"><span>{branch.name}</span><span className="text-xs font-bold text-gray-500"><Figure loading={assetRows.loading}>{branch.needed} left</Figure></span></span>
@@ -222,10 +259,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                             <select
                                 id="photo-capture-branch"
                                 value={photoBranch}
-                                onChange={event => {
-                                    setPhotoBranch(event.target.value);
-                                    form.setData('asset_id', '');
-                                }}
+                                onChange={event => setPhotoBranch(event.target.value)}
                                 className="mt-1 w-full rounded-md border-gray-300 py-3 text-base sm:py-2 sm:text-sm"
                             >
                                 <option value="">All branches</option>
@@ -233,25 +267,32 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-bold text-gray-700">Search & Select Asset</label>
-                            <TextInput value={search} onChange={event => setSearch(event.target.value)} className="mt-1 w-full !py-3 !text-base sm:!py-2 sm:!text-sm" placeholder="Search by asset tag or name" />
+                            <label htmlFor="photo-capture-search" className="block text-sm font-bold text-gray-700">Search assets</label>
+                            <TextInput id="photo-capture-search" value={search} onChange={event => setSearch(event.target.value)} className="mt-1 w-full !py-3 !text-base sm:!py-2 sm:!text-sm" placeholder="Search by asset tag or name" />
                         </div>
                     </div>
                     <div>
-                        <div className="mt-2 rounded-md border sm:max-h-[28rem] sm:overflow-y-auto">
+                        {matches.length > 0 && (
+                            <div className="flex min-h-[2.75rem] flex-wrap items-center justify-between gap-x-4">
+                                <button type="button" onClick={togglePage} className="min-h-[2.75rem] text-sm font-bold text-indigo-700 underline">{allPicked ? `Unselect these ${matches.length.toLocaleString()}` : `Select ${isFilteringPhotos ? 'all' : 'these'} ${matches.length.toLocaleString()}`}</button>
+                                {pickedAssets.length > 0 && <button type="button" onClick={() => setPicked([])} className="min-h-[2.75rem] text-sm font-bold text-gray-600 underline">Clear selection</button>}
+                            </div>
+                        )}
+                        <div className="rounded-md border sm:max-h-[28rem] sm:overflow-y-auto">
                             {matches.map(asset => (
                                 <button
                                     type="button"
                                     key={asset.id}
-                                    onClick={() => form.setData('asset_id', asset.id)}
-                                    aria-pressed={String(form.data.asset_id) === String(asset.id)}
-                                    className={`flex min-h-[3.5rem] w-full items-center justify-between gap-3 border-b border-gray-100 px-3 py-3 text-left text-sm last:border-b-0 hover:bg-indigo-50 ${String(form.data.asset_id) === String(asset.id) ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-500' : ''}`}
+                                    onClick={() => togglePicked(asset.id)}
+                                    role="checkbox"
+                                    aria-checked={pickedPlace.has(asset.id)}
+                                    className={`flex min-h-[3.5rem] w-full items-center justify-between gap-3 border-b border-gray-100 px-3 py-3 text-left text-sm last:border-b-0 hover:bg-indigo-50 ${pickedPlace.has(asset.id) ? 'bg-indigo-50 ring-2 ring-inset ring-indigo-500' : ''}`}
                                 >
                                     <span className="min-w-0">
                                         <span className="block break-words font-black text-gray-900">{asset.name}</span>
                                         <span className="block truncate text-xs text-gray-500"><span className="font-mono font-bold">{asset.asset_tag}</span>{asset.branch ? ` · ${asset.branch}` : ''}</span>
                                     </span>
-                                    {String(form.data.asset_id) === String(asset.id) && <span className="shrink-0 rounded-full bg-indigo-600 px-2.5 py-1 text-xs font-black text-white">Selected</span>}
+                                    <span aria-hidden="true" className={`flex h-7 min-w-[1.75rem] shrink-0 items-center justify-center rounded-full border-2 px-1.5 text-xs font-black tabular-nums ${pickedPlace.has(asset.id) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-gray-300'}`}>{pickedPlace.get(asset.id)}</span>
                                 </button>
                             ))}
                             {matches.length === 0 && (
@@ -270,19 +311,12 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                         </div>
                     </div>
 
-                    <div>
-                        {selectedAsset && <p className="mb-2 rounded-lg bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-900">Photo for: <span className="font-mono">{selectedAsset.asset_tag}</span> — {selectedAsset.name}</p>}
-                        <label className="block text-sm font-bold text-gray-700">Take a photo or upload one</label>
-                        <div className="mt-2"><AssetImageSourceButtons onSelect={choosePhoto} /></div>
-                        <p className="mt-1 text-xs text-gray-500">Choose an existing image or take a picture. JPG, PNG, or WebP photos up to 10 MB are accepted.</p>
-                        {previewUrl && <div className="mt-3 rounded-lg border bg-gray-50 p-3"><p className="mb-2 text-xs font-black uppercase tracking-wide text-gray-500">Photo preview</p><img src={previewUrl} alt="Selected asset preview" className="max-h-64 w-full rounded-md object-contain" /></div>}
-                        {form.errors.photo && <p className="mt-1 text-sm font-bold text-red-600">{form.errors.photo}</p>}
+                    <div className={`z-10 -mx-4 border-t ${pickedAssets.length ? 'photo-round-bar' : ''} border-gray-200 bg-white/95 px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] backdrop-blur sm:mx-0 sm:px-0`}>
+                        <button type="button" disabled={!pickedAssets.length} onClick={() => startRound(pickedAssets)} className="min-h-[3rem] w-full rounded-md bg-indigo-600 px-5 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:w-auto">
+                            {!pickedAssets.length ? 'Tick the assets to photograph' : `${roundPlace?.left ? 'Add to the round' : 'Take photos'} (${pickedAssets.length.toLocaleString()})`}
+                        </button>
                     </div>
-
-                    <div className={`z-10 -mx-4 border-t ${form.data.asset_id && form.data.photo ? 'sticky bottom-0' : ''} border-gray-200 bg-white/95 px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none`}>
-                        <PrimaryButton className="w-full justify-center !py-3 text-sm sm:w-auto sm:!py-2" disabled={form.processing || !form.data.asset_id || !form.data.photo}>{form.processing ? 'Submitting…' : 'Submit for review'}</PrimaryButton>
-                    </div>
-                </form>
+                </div>
             </section>}
         </div>
     </SidebarLayout>;

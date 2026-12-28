@@ -87,3 +87,18 @@ html[data-clinic-motion=off] .progress-moving::after { display: none; }
 @keyframes settle-in { from { opacity: 0; transform: translateY(-4px); } }
 .number-pop { animation: number-pop 320ms ease-out; }
 @keyframes number-pop { 40% { transform: scale(1.25); } }
+
+/* Photo round: the asset's name above the camera or photo, on black in both themes. On a phone held sideways the name goes beside it. */
+.photo-round-view { display: flex; flex-direction: column; background: #000; }
+.photo-round-name { flex-shrink: 0; max-height: 40%; overflow-y: auto; }
+.photo-round-name p { color: #fff !important; }
+@media (orientation: landscape) and (max-height: 500px) {
+    .photo-round-view { flex-direction: row; }
+    .photo-round-name { width: 38%; max-height: none; }
+    .photo-round-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.5rem; padding-block: 0.5rem; }
+    .photo-round-buttons > * { margin: 0 !important; }
+    .photo-round-buttons > p { align-self: center; }
+}
+/* Down to the edge of the screen: sticking counts from inside the page's own bottom padding. */
+.photo-round-bar { position: sticky; bottom: 0; }
+html[data-clinic-appearance=updated] .photo-round-bar { bottom: -36px; }
