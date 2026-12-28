@@ -52,4 +52,19 @@ class AssetPhotoRoundTest extends TestCase
     {
         $this->get(route('admin.assets.entry'))->assertInertia(fn ($page) => $page->where('assets.0.area', 'Lobby'));
     }
+
+    public function test_the_entry_page_names_everyone_an_asset_is_assigned_to(): void
+    {
+        [$leader, $member] = User::factory()->count(2)->sequence(['name' => 'Ana Cruz'], ['name' => 'Ben Lim'])->create();
+        $this->asset->forceFill(['user_id' => $leader->id, 'assigned_personnel' => 'Ana Cruz', 'accountability_type' => 'shared'])->saveQuietly();
+        $this->asset->accountableUsers()->attach([$leader->id => ['is_team_leader' => true], $member->id => ['is_team_leader' => false]]);
+        Asset::create(['name' => 'Rug', 'asset_tag' => 'ALB-00003', 'branch' => 'Alabang', 'assigned_personnel' => 'Typed Name']);
+        Asset::create(['name' => 'Desk', 'asset_tag' => 'ALB-00004', 'branch' => 'Alabang']);
+
+        $this->get(route('admin.assets.entry'))->assertInertia(fn ($page) => $page
+            ->where('assets.0.assigned_to', ['Ana Cruz', 'Ben Lim'])
+            ->where('assets.1.assigned_to', ['Typed Name'])
+            ->where('assets.2.assigned_to', [])
+            ->missing('assets.0.user_id'));
+    }
 }

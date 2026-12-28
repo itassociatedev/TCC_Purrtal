@@ -3,15 +3,20 @@ import { Head, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import TextInput from '@/Components/TextInput';
 import AssetRegisterForm from '@/Pages/Admin/AssetRegisterForm';
+import PageNumberInput from '@/Components/PageNumberInput';
 import PaginationControls from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
 import { Figure } from '@/Components/Assets/ProgressBar';
 import PhotoRound, { RefusedPhotos, sendingText } from '@/Components/Assets/PhotoRound';
 import { photoQueueFor } from '@/Utils/photoQueue.mjs';
 import { addToRound, again, loadRound, placeInRound, saveRound } from '@/Utils/photoRound.mjs';
+import { choicesIn, matchesChoice } from '@/Utils/filterOptions.mjs';
 import useConfirm from '@/Utils/useConfirm';
 import useLeaveWarning from '@/Utils/useLeaveWarning';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
+
+const areaOf = asset => asset.area;
+const peopleOf = asset => asset.assigned_to;
 
 export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
@@ -39,6 +44,9 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
     // Photo round: the ticked assets, in the order they were ticked, are photographed one after another.
     const [search, setSearch] = useState('');
     const [photoBranch, setPhotoBranch] = useState('');
+    const [photoArea, setPhotoArea] = useState(null); // { key, label }, as in the list of choices
+    const [photoPerson, setPhotoPerson] = useState(null);
+    const chooseBranch = name => { setPhotoBranch(name); setPhotoArea(null); setPhotoPerson(null); };
     const [picked, setPicked] = useState([]);
     const [retakeId, setRetakeId] = useState(null);
     const [round, setRound] = useState(() => loadRound(auth?.user?.id));
@@ -75,7 +83,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
         if (!requestedAsset) return;
 
         setActiveTab('photo');
-        setPhotoBranch(requestedAsset.branch || '');
+        chooseBranch(requestedAsset.branch || '');
         setSearch(requestedAsset.asset_tag || requestedAsset.name || '');
         setRetakeId(requestedAsset.id);
         setPicked([requestedAsset.id]);
@@ -92,25 +100,33 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
     const photoEligibleAssets = useMemo(() => assets.filter(asset => !onPhone.has(asset.id) && (
         (!asset.image_path && !asset.has_approved_photo && !asset.has_pending_photo) || asset.id === retakeId
     )), [assets, onPhone, retakeId]);
-    const allMatches = useMemo(() => photoEligibleAssets.filter(asset =>
-        (!photoBranch || String(asset.branch || '').trim().toLowerCase() === photoBranch.trim().toLowerCase()) &&
+    // Area and Assigned To belong to one branch, so they show only after it is chosen, with what is in that branch.
+    const branchAssets = useMemo(() => photoEligibleAssets.filter(asset => !photoBranch || String(asset.branch || '').trim().toLowerCase() === photoBranch.trim().toLowerCase()), [photoEligibleAssets, photoBranch]);
+    const areaAssets = useMemo(() => branchAssets.filter(asset => matchesChoice(asset, areaOf, photoArea?.key)), [branchAssets, photoArea]);
+    const areaChoices = useMemo(() => (photoBranch ? choicesIn(branchAssets, areaOf, 'No area', photoArea) : []), [photoBranch, branchAssets, photoArea]);
+    const personChoices = useMemo(() => (photoBranch ? choicesIn(areaAssets, peopleOf, 'Unassigned', photoPerson) : []), [photoBranch, areaAssets, photoPerson]);
+    const allMatches = useMemo(() => areaAssets.filter(asset =>
+        matchesChoice(asset, peopleOf, photoPerson?.key) &&
         `${asset.name} ${asset.asset_tag}`.toLowerCase().includes(search.trim().toLowerCase())
-    ), [photoEligibleAssets, search, photoBranch]);
+    ), [areaAssets, search, photoPerson]);
 
-    // Same paging as the other asset lists: 10 per page, and while searching or filtering the page grows to fit every match.
+    // Same paging as the asset list (New-Miel): 10 per page; while searching or filtering, a chosen number of rows or every match.
     const [photoPage, setPhotoPage] = useState(1);
+    const [photoRows, setPhotoRows] = useState(10);
+    const [showAllMatches, setShowAllMatches] = useState(false);
     const isFilteringPhotos = Boolean(search.trim() || photoBranch);
-    const photoPageSize = isFilteringPhotos ? Math.max(10, allMatches.length) : 10;
+    const photoPageSize = !isFilteringPhotos ? 10 : showAllMatches ? Math.max(10, allMatches.length) : photoRows;
     const photoTotalPages = Math.max(1, Math.ceil(allMatches.length / photoPageSize));
     const matches = useMemo(() => allMatches.slice((photoPage - 1) * photoPageSize, photoPage * photoPageSize), [allMatches, photoPage, photoPageSize]);
-    useEffect(() => { setPhotoPage(1); }, [search, photoBranch]);
+    useEffect(() => { setPhotoPage(1); }, [search, photoBranch, photoArea, photoPerson]);
     useEffect(() => { if (photoPage > photoTotalPages) setPhotoPage(photoTotalPages); }, [photoPage, photoTotalPages]);
 
-    const allPicked = matches.length > 0 && matches.every(asset => picked.includes(asset.id));
     const togglePicked = id => setPicked(old => (old.includes(id) ? old.filter(one => one !== id) : [...old, id]));
-    const togglePage = () => {
-        const onPage = matches.map(asset => asset.id);
-        setPicked(old => (allPicked ? old.filter(id => !onPage.includes(id)) : [...old, ...onPage.filter(id => !old.includes(id))]));
+    // Picks stay when the page or the filters change, so "all" can reach past the page that is shown.
+    const isPicked = list => { const ids = new Set(picked); return list.length > 0 && list.every(asset => ids.has(asset.id)); };
+    const toggleList = list => {
+        const ids = new Set(list.map(asset => asset.id));
+        setPicked(old => (isPicked(list) ? old.filter(id => !ids.has(id)) : [...new Set([...old, ...ids])]));
     };
     const pickedAssets = useMemo(() => {
         const byId = new Map(photoEligibleAssets.map(asset => [asset.id, asset]));
@@ -242,7 +258,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                                     <button
                                         type="button"
                                         key={branch.name}
-                                        onClick={() => { setPhotoBranch(branch.name); }}
+                                        onClick={() => chooseBranch(branch.name)}
                                         className="rounded-lg border border-gray-200 bg-white p-3 text-left hover:border-indigo-300 hover:bg-indigo-50"
                                     >
                                         <span className="flex items-center justify-between gap-2 text-sm font-black text-gray-900"><span>{branch.name}</span><span className="text-xs font-bold text-gray-500"><Figure loading={assetRows.loading}>{branch.needed} left</Figure></span></span>
@@ -259,13 +275,30 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                             <select
                                 id="photo-capture-branch"
                                 value={photoBranch}
-                                onChange={event => setPhotoBranch(event.target.value)}
+                                onChange={event => chooseBranch(event.target.value)}
                                 className="mt-1 w-full rounded-md border-gray-300 py-3 text-base sm:py-2 sm:text-sm"
                             >
                                 <option value="">All branches</option>
                                 {branchOptions.map(branch => <option key={branch} value={branch}>{branch}</option>)}
                             </select>
                         </div>
+                        {photoBranch && [
+                            { id: 'photo-capture-area', label: 'Area', all: 'All areas', chosen: photoArea, choices: areaChoices, choose: choice => { setPhotoArea(choice); setPhotoPerson(null); } },
+                            { id: 'photo-capture-person', label: 'Assigned To', all: 'Everyone', chosen: photoPerson, choices: personChoices, choose: setPhotoPerson },
+                        ].map(filter => (
+                            <div key={filter.id} className="min-w-0">
+                                <label htmlFor={filter.id} className="block text-sm font-bold text-gray-700">{filter.label}</label>
+                                <select
+                                    id={filter.id}
+                                    value={filter.chosen?.key || ''}
+                                    onChange={event => filter.choose(filter.choices.find(choice => choice.key === event.target.value) || null)}
+                                    className="mt-1 w-full rounded-md border-gray-300 py-3 text-base sm:py-2 sm:text-sm"
+                                >
+                                    <option value="">{filter.all}</option>
+                                    {filter.choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label} ({choice.count.toLocaleString()})</option>)}
+                                </select>
+                            </div>
+                        ))}
                         <div>
                             <label htmlFor="photo-capture-search" className="block text-sm font-bold text-gray-700">Search assets</label>
                             <TextInput id="photo-capture-search" value={search} onChange={event => setSearch(event.target.value)} className="mt-1 w-full !py-3 !text-base sm:!py-2 sm:!text-sm" placeholder="Search by asset tag or name" />
@@ -274,7 +307,10 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                     <div>
                         {matches.length > 0 && (
                             <div className="flex min-h-[2.75rem] flex-wrap items-center justify-between gap-x-4">
-                                <button type="button" onClick={togglePage} className="min-h-[2.75rem] text-sm font-bold text-indigo-700 underline">{allPicked ? `Unselect these ${matches.length.toLocaleString()}` : `Select ${isFilteringPhotos ? 'all' : 'these'} ${matches.length.toLocaleString()}`}</button>
+                                <span className="flex flex-wrap gap-x-5">
+                                    <button type="button" onClick={() => toggleList(matches)} className="min-h-[2.75rem] text-sm font-bold text-indigo-700 underline">{isPicked(matches) ? 'Unselect' : 'Select'} {photoTotalPages > 1 ? 'this page' : 'all'} ({matches.length.toLocaleString()})</button>
+                                    {isFilteringPhotos && photoTotalPages > 1 && <button type="button" onClick={() => toggleList(allMatches)} className="min-h-[2.75rem] text-sm font-bold text-indigo-700 underline">{isPicked(allMatches) ? 'Unselect' : 'Select'} all matches ({allMatches.length.toLocaleString()})</button>}
+                                </span>
                                 {pickedAssets.length > 0 && <button type="button" onClick={() => setPicked([])} className="min-h-[2.75rem] text-sm font-bold text-gray-600 underline">Clear selection</button>}
                             </div>
                         )}
@@ -290,7 +326,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                                 >
                                     <span className="min-w-0">
                                         <span className="block break-words font-black text-gray-900">{asset.name}</span>
-                                        <span className="block truncate text-xs text-gray-500"><span className="font-mono font-bold">{asset.asset_tag}</span>{asset.branch ? ` · ${asset.branch}` : ''}</span>
+                                        <span className="block break-words text-xs text-gray-500"><span className="font-mono font-bold">{asset.asset_tag}</span>{[asset.branch, asset.area].filter(Boolean).map(place => ` · ${place}`).join('')}</span>
                                     </span>
                                     <span aria-hidden="true" className={`flex h-7 min-w-[1.75rem] shrink-0 items-center justify-center rounded-full border-2 px-1.5 text-xs font-black tabular-nums ${pickedPlace.has(asset.id) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-gray-300'}`}>{pickedPlace.get(asset.id)}</span>
                                 </button>
@@ -306,7 +342,15 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                             )}
                         </div>
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-                            <p className="text-sm font-medium text-gray-500">Showing <span className="font-bold text-gray-900">{allMatches.length ? ((photoPage - 1) * photoPageSize) + 1 : 0}–{Math.min(photoPage * photoPageSize, allMatches.length)}</span> of <span className="font-bold text-gray-900">{allMatches.length}</span> asset(s) without a photo.</p>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                                {isFilteringPhotos && (
+                                    <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
+                                        {!showAllMatches && <span className="flex items-center gap-1">Rows <PageNumberInput label="Rows per page" value={photoRows} max={Math.max(10, assets.length)} onChange={rows => { setPhotoRows(rows); setPhotoPage(1); }} /></span>}
+                                        <button type="button" onClick={() => { setShowAllMatches(!showAllMatches); setPhotoPage(1); }} className="rounded border px-3 py-2 text-xs sm:px-2 sm:py-1">{showAllMatches ? `Show ${photoRows} rows` : 'Show all matches'}</button>
+                                    </div>
+                                )}
+                                <p className="text-sm font-medium text-gray-500">Showing <span className="font-bold text-gray-900">{allMatches.length ? ((photoPage - 1) * photoPageSize) + 1 : 0}–{Math.min(photoPage * photoPageSize, allMatches.length)}</span> of <span className="font-bold text-gray-900">{allMatches.length}</span> asset(s) without a photo.</p>
+                            </div>
                             <PaginationControls currentPage={photoPage} totalPages={photoTotalPages} onChange={page => setPhotoPage(Math.max(1, Math.min(photoTotalPages, page)))} />
                         </div>
                     </div>
