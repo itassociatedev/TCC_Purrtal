@@ -627,7 +627,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     );
 
     const renderFilterPanel = () => (
-        <div className="bg-gray-50 p-4 rounded-lg border border-gray-200 mb-2">
+        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm mb-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4 items-end">
             <div className="w-full">
                 <InputLabel value="Date Range" className="font-black tracking-tighter text-xs" />
@@ -1074,21 +1074,17 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                 <div className="max-w-[100rem] mx-auto sm:px-6 lg:px-8">
 
                     {activeTab !== 'addAsset' && (
-                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 mb-6 overflow-visible">
-                            <div className="flex items-center gap-2 px-4 pt-3 border-b border-gray-200" role="tablist" aria-label="Asset views">
-                                <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { closeModal(); setActiveTab('overview'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'overview' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Overview</button>
-                                <button type="button" role="tab" aria-selected={activeTab === 'assetList'} onClick={() => { closeModal(); setActiveTab('assetList'); setCurrentPage(1); }} className={`px-4 py-2 rounded-t-lg text-xs font-black uppercase tracking-wider transition border-b-2 ${activeTab === 'assetList' ? 'bg-indigo-50 text-indigo-700 border-indigo-600' : 'text-gray-500 border-transparent hover:bg-gray-50'}`}>Asset List</button>
-                            </div>
-                            <div className="p-4">
-                                {activeTab === 'overview' && renderFilterPanel()}
-                                {activeTab === 'assetList' && renderFilterPanel()}
-                            </div>
+                        <div className="mb-4 flex flex-wrap gap-2 border-b border-gray-200" role="tablist" aria-label="Asset views">
+                            <button type="button" role="tab" aria-selected={activeTab === 'overview'} onClick={() => { closeModal(); setActiveTab('overview'); setCurrentPage(1); }} className={`border-b-2 px-4 py-3 text-sm font-bold transition ${activeTab === 'overview' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Overview</button>
+                            <button type="button" role="tab" aria-selected={activeTab === 'assetList'} onClick={() => { closeModal(); setActiveTab('assetList'); setCurrentPage(1); }} className={`border-b-2 px-4 py-3 text-sm font-bold transition ${activeTab === 'assetList' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>Asset List</button>
                         </div>
                     )}
 
+                    {activeTab !== 'addAsset' && renderFilterPanel()}
+
                     {activeTab !== 'addAsset' && <AssetRowsNotice rows={assetRows} />}
                     {activeTab === 'overview' && <>
-                    <div className="grid gap-6 mb-6" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
+                    <div className="mb-6 grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg></div>
                             <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.totalRecords}</Figure></p>{!assetRows.loading && stats.totalItems !== stats.totalRecords && <p className="text-[11px] font-bold text-gray-500">{stats.totalItems} units (counting quantity)</p>}</div>

@@ -37,7 +37,10 @@ it('renders the empty state and acknowledgment without assigned assets', functio
         ->toContain('IT Dept. Representative:')
         ->toContain('Date:')
         ->toContain('%%EOF')
-        ->and(substr_count($pdf, ' re S'))->toBe(10);
+        ->and(substr_count($pdf, ' re S'))->toBe(10)
+        ->and(substr_count($pdf, 'Serial Number'))->toBe(2);
+
+    expect(str_contains($pdf, 'Serial Number / Model'))->toBeFalse();
 });
 
 it('renders a row only for each listed asset', function () {

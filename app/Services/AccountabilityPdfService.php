@@ -106,7 +106,7 @@ class AccountabilityPdfService
         $this->sectionHeading($title);
         // Match the supplied DOCX's 1830/1665/1830/1305/2909 twip column grid.
         $widths = [91.5, 83.25, 91.5, 65.25, 145.45];
-        $headers = ['Item', 'Tag', 'Serial Number / Model', 'Condition', 'Remarks'];
+        $headers = ['Item', 'Tag', 'Serial Number', 'Condition', 'Remarks'];
         $this->tableHeader($widths, $headers);
         $rows = $assets->map(fn ($asset) => [
                 $this->clean($asset->name ?? null),
