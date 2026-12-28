@@ -13,6 +13,7 @@ import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import { trackTask } from '@/Utils/assetTasks';
 import RequestAssets from '@/Components/Assets/RequestAssets';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
+import useConfirm from '@/Utils/useConfirm';
 
 const localDateTime = date => {
     const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -757,6 +758,7 @@ export default function AssetApprovals({
     const queueActive = requestView === 'queue' && canApprove;
     const pagePendingIds = requestRows.filter(change => change.status === 'pending' && !change.applying && !needsCheck(change)).map(change => change.id);
     const [approving, setApproving] = useState(false);
+    const [confirmDialog, askConfirm] = useConfirm();
     const groups = queueActive ? [...requestRows
         .filter(change => change.same_key && pagePendingIds.includes(change.id))
         .reduce((all, change) => all.set(change.same_key, [...(all.get(change.same_key) || []), change]), new Map())
@@ -773,12 +775,17 @@ export default function AssetApprovals({
         : [...new Set([...current, ...pagePendingIds])]);
     const approveMany = ids => {
         if (ids.length === 0) return;
-        if (!window.confirm(`Approve and apply ${ids.length} asset request(s)?`)) return;
-        router.post(route('admin.assets.approvals.bulk-approve'), { ids }, {
-            preserveScroll: true,
-            onStart: () => setApproving(true),
-            onSuccess: () => setSelectedIds([]),
-            onFinish: () => setApproving(false),
+        const label = ids.length === 1 ? '1 request' : `${ids.length} requests`;
+        askConfirm({
+            title: `Approve ${label}?`,
+            message: 'The asset changes will be applied.',
+            confirmText: 'Approve',
+            onConfirm: () => router.post(route('admin.assets.approvals.bulk-approve'), { ids }, {
+                preserveScroll: true,
+                onStart: () => setApproving(true),
+                onSuccess: () => setSelectedIds([]),
+                onFinish: () => setApproving(false),
+            }),
         });
     };
     const isActive = delegation => !delegation.revoked_at && new Date(delegation.starts_at) <= new Date() && new Date(delegation.ends_at) > new Date();
@@ -1062,6 +1069,7 @@ export default function AssetApprovals({
                     />
                 )}
             </div>
+            {confirmDialog}
         </SidebarLayout>
     );
 }

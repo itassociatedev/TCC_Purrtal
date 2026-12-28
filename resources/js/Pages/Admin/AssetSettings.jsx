@@ -4,6 +4,7 @@ import InputError from '@/Components/InputError';
 import PaginationControls from '@/Components/PaginationControls';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
+import useConfirm from '@/Utils/useConfirm';
 
 const sections = [
     { key: 'branchPrefix', label: 'Branch Tag Prefixes' },
@@ -36,6 +37,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
     const [newCode, setNewCode] = useState('');
     const [editing, setEditing] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
+    const [confirmDialog, askConfirm] = useConfirm();
 
     const currentSection = sections.find(section => section.key === activeSection) || sections[0];
     const items = useMemo(() => {
@@ -131,9 +133,13 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
 
     const removeItem = item => {
         const label = item.name || item.value;
-        if (!window.confirm(`Remove "${label}" from ${currentSection.label}?`)) return;
-
-        router.delete(route(activeSection === 'location' ? 'admin.assets.settings.locations.destroy' : 'admin.assets.settings.options.destroy', item.id), { preserveScroll: true });
+        askConfirm({
+            title: `Remove ${singularLabels[activeSection].toLowerCase()}?`,
+            message: `"${label}" will be removed from ${currentSection.label}${auth?.user?.asset_access?.canApprove ? '' : ' once the IT Supervisor or EVP approves it'}. ${activeSection === 'location' ? 'Its areas are removed too.' : 'Existing assets keep it.'}`,
+            confirmText: 'Remove',
+            danger: true,
+            onConfirm: () => router.delete(route(activeSection === 'location' ? 'admin.assets.settings.locations.destroy' : 'admin.assets.settings.options.destroy', item.id), { preserveScroll: true }),
+        });
     };
 
     const changePage = page => setCurrentPage(Math.max(1, Math.min(totalPages, page)));
@@ -329,6 +335,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                     </section>
                 </div>
             </div>
+            {confirmDialog}
         </SidebarLayout>
     );
 }

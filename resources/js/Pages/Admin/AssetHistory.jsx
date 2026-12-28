@@ -4,6 +4,7 @@ import StackRow from '@/Components/StackRow';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { ServerPagination } from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
+import useConfirm from '@/Utils/useConfirm';
 
 const formatDate = value => value ? new Date(value).toLocaleString() : '—';
 
@@ -53,6 +54,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
     const [to, setTo] = useState(filters.to || '');
     const [status, setStatus] = useState(filters.status || '');
     const [action, setAction] = useState(filters.action || '');
+    const [confirmDialog, askConfirm] = useConfirm();
     const addedRows = added?.data || [];
     const archivedRows = archived?.data || [];
     const requestRows = requests?.data || [];
@@ -92,13 +94,14 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
         });
     };
 
-    const restore = (asset, asRequest) => {
-        const message = asRequest
-            ? `Send a request to restore ${asset.name} (${asset.asset_tag})? The IT Supervisor or EVP must approve it.`
-            : `Restore ${asset.name} (${asset.asset_tag}) to the asset list?`;
-        if (!window.confirm(message)) return;
-        router.post(route('admin.assets.archived.restore', asset.id), {}, { preserveScroll: true });
-    };
+    const restore = (asset, asRequest) => askConfirm({
+        title: asRequest ? 'Request restore?' : 'Restore asset?',
+        message: asRequest
+            ? `${asset.name} (${asset.asset_tag}) goes back to the asset list once the IT Supervisor or EVP approves it.`
+            : `${asset.name} (${asset.asset_tag}) will go back to the asset list.`,
+        confirmText: asRequest ? 'Send request' : 'Restore',
+        onConfirm: () => router.post(route('admin.assets.archived.restore', asset.id), {}, { preserveScroll: true }),
+    });
 
     const tabs = [
         ['archived', `Archived (${counts.archived ?? 0})`],
@@ -358,6 +361,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                     {tab === 'rejected' && <Pager page={rejected} pageName="rejected_page" label="rejected item(s)" />}
                 </section>
             </div>
+            {confirmDialog}
         </SidebarLayout>
     );
 }

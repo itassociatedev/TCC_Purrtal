@@ -6,10 +6,12 @@ import StackRow from '@/Components/StackRow';
 import { getAssetLinks } from '@/Config/navigation';
 import PaginationControls from '@/Components/PaginationControls';
 import { nextSort } from '@/Utils/sortRows.mjs';
+import useConfirm from '@/Utils/useConfirm';
 
 export default function ArchivedAssets({ auth, assets, total, filters, canRestore = false }) {
     const [search, setSearch] = useState(filters.search);
     const typing = useRef(null);
+    const [confirmDialog, askConfirm] = useConfirm();
     const sort = filters.sort && { col: filters.sort, direction: filters.direction };
 
     // Without a page this opens page 1, as a new search or sort should.
@@ -30,10 +32,12 @@ export default function ArchivedAssets({ auth, assets, total, filters, canRestor
     useEffect(() => () => clearTimeout(typing.current), []);
     const sorting = { sort, onSort: col => load({ by: nextSort(sort, col) }) };
 
-    const restoreAsset = asset => {
-        if (!window.confirm(`Restore ${asset.name} (${asset.asset_tag}) to the asset list?`)) return;
-        router.post(route('admin.assets.archived.restore', asset.id), {}, { preserveScroll: true });
-    };
+    const restoreAsset = asset => askConfirm({
+        title: 'Restore asset?',
+        message: `${asset.name} (${asset.asset_tag}) will go back to the asset list.`,
+        confirmText: 'Restore',
+        onConfirm: () => router.post(route('admin.assets.archived.restore', asset.id), {}, { preserveScroll: true }),
+    });
 
     return (
         <SidebarLayout
@@ -147,6 +151,7 @@ export default function ArchivedAssets({ auth, assets, total, filters, canRestor
                     </div>
                 </div>
             </div>
+            {confirmDialog}
         </SidebarLayout>
     );
 }

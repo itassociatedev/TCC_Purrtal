@@ -6,6 +6,7 @@ import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import ProgressBar from '@/Components/Assets/ProgressBar';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import { getAssetLinks } from '@/Config/navigation';
+import useConfirm from '@/Utils/useConfirm';
 
 // The import's columns, in the order shown. `none` is the answer for a detail that does not exist or is not known.
 const FIELDS = [
@@ -303,6 +304,8 @@ function MissingDetails({ assets = [], users = [], departments = [], suppliers =
     const mine = useRef(new Map()); // "id:field" => value saved on this page, which may be corrected or undone
     const chain = useRef(Promise.resolve());
     const heading = useRef(null);
+    const leaving = useRef(false);
+    const [confirmDialog, askConfirm] = useConfirm();
 
     const rows = useMemo(() => [...byId.values()], [byId]);
     const fields = canAssign ? FIELDS : FIELDS.filter(field => field.key !== 'accountability');
@@ -344,7 +347,23 @@ function MissingDetails({ assets = [], users = [], departments = [], suppliers =
         if (!drafts.length) return undefined;
         const warn = event => { event.preventDefault(); event.returnValue = ''; };
         window.addEventListener('beforeunload', warn);
-        const stop = router.on('before', event => event.detail.visit.method !== 'get' || window.confirm('Your entries were not sent for approval yet. Leave this page and lose them?'));
+        const stop = router.on('before', ({ detail: { visit } }) => {
+            // Preloading a hovered link and background refreshes do not leave the page.
+            if (leaving.current || visit.method !== 'get' || visit.prefetch || visit.async) return true;
+            askConfirm({
+                title: 'Leave this page?',
+                message: 'Your entries were not sent for approval yet. They will be lost if you leave.',
+                confirmText: 'Leave page',
+                cancelText: 'Stay',
+                danger: true,
+                onConfirm: () => {
+                    leaving.current = true;
+                    router.visit(visit.url, visit);
+                    leaving.current = false; // the check above has already run for this visit
+                },
+            });
+            return false;
+        });
         return () => { window.removeEventListener('beforeunload', warn); stop(); };
     }, [drafts.length]);
 
@@ -693,6 +712,7 @@ function MissingDetails({ assets = [], users = [], departments = [], suppliers =
                     {(problems.send || problems.undo) && <p role="alert" className="w-full font-semibold text-red-300">{problems.send || problems.undo}</p>}
                 </div>
             )}
+            {confirmDialog}
             {/* Last, so the page spacing does not count them. */}
             {Object.entries(options).map(([key, list]) => FIELD[key].type === 'text' && <datalist key={key} id={`options-${key}`}>{list.map(option => <option key={option} value={option} />)}</datalist>)}
         </>
