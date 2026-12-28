@@ -8,6 +8,8 @@ import PaginationControls from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
 import { Figure } from '@/Components/Assets/ProgressBar';
 import PhotoRound, { RefusedPhotos, sendingText } from '@/Components/Assets/PhotoRound';
+import PhotoTray, { ChoosePhoto } from '@/Components/Assets/PhotoTray';
+import { photoTrayFor } from '@/Utils/preparePhoto';
 import { photoQueueFor } from '@/Utils/photoQueue.mjs';
 import { addToRound, again, loadRound, placeInRound, saveRound } from '@/Utils/photoRound.mjs';
 import { choicesIn, matchesChoice } from '@/Utils/filterOptions.mjs';
@@ -56,7 +58,10 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
     const [confirmDialog, askConfirm] = useConfirm();
     const queue = photoQueueFor(auth?.user?.id);
     const sending = useSyncExternalStore(queue.subscribe, queue.snapshot);
-    useLeaveWarning(!sending.kept);
+    const tray = photoTrayFor(auth?.user?.id);
+    const trayState = useSyncExternalStore(tray.subscribe, tray.snapshot);
+    const [choosing, setChoosing] = useState(null); // { ids, at }: the ticked assets, each getting a photo that is already here
+    useLeaveWarning(!sending.kept || !trayState.kept || Boolean(trayState.adding));
 
     const changeRound = next => { saveRound(auth?.user?.id, next); setRound(next); };
     const startRound = chosen => {
@@ -69,6 +74,12 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
         queue.remove(photo.key);
         changeRound(again(addToRound(round, [assets.find(asset => asset.id === photo.asset.id) || photo.asset]), [photo.asset.id]));
         setRoundOpen(true);
+    };
+    const backToTray = async photo => {
+        const file = await queue.file(photo.key);
+        if (!file) return;
+        await tray.add([file]);
+        await queue.remove(photo.key);
     };
     const unsent = sending.photos.filter(photo => photo.state !== 'refused').length;
     // Once everything is sent and the round is over, the list is read again and shows these assets as waiting for review.
@@ -135,6 +146,16 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
         return picked.map(id => byId.get(id)).filter(Boolean);
     }, [picked, photoEligibleAssets]);
     const pickedPlace = useMemo(() => new Map(pickedAssets.map((asset, index) => [asset.id, index + 1])), [pickedAssets]);
+    const unmatchedPhotos = trayState.rows.filter(row => !row.asset).length;
+    const choosingAsset = choosing && photoEligibleAssets.find(asset => asset.id === choosing.ids[choosing.at]);
+    const chooseNext = () => setChoosing(now => (now.at + 1 < now.ids.length ? { ...now, at: now.at + 1 } : null));
+    // The asset got a photo from someone else meanwhile.
+    useEffect(() => { if (choosing && !choosingAsset) chooseNext(); }, [choosing, choosingAsset]);
+    const choosePhoto = row => {
+        tray.match(row.key, choosingAsset);
+        setPicked(old => old.filter(id => id !== choosingAsset.id));
+        unmatchedPhotos > 1 ? chooseNext() : setChoosing(null);
+    };
     const roundPlace = round && placeInRound(round);
 
     // Progress: which assets (in the chosen branch, or all) already have a photo, are waiting for IT review, or still need one.
@@ -170,6 +191,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
         <Head title="Asset Entry" />
         {confirmDialog}
         {canPhoto && round && roundOpen && <PhotoRound round={round} queue={queue} sending={sending} onChange={changeRound} onRetake={retake} onClose={() => setRoundOpen(false)} onFinish={endRound} />}
+        {choosingAsset && <ChoosePhoto asset={choosingAsset} number={choosing.at + 1} total={choosing.ids.length} rows={trayState.rows} onChoose={choosePhoto} onSkip={chooseNext} onClose={() => setChoosing(null)} />}
         <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
             {tabs.length > 1 && (
                 <div role="tablist" aria-label="Asset entry" className="flex gap-1 border-b border-gray-200">
@@ -206,7 +228,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                 <div className="space-y-5">
                     <div>
                         <h1 className="text-lg font-black text-gray-900">Submit asset photos</h1>
-                        <p className="mt-1 text-sm text-gray-500">Tick one or more assets, then take their photos one after another. Photos remain private until IT approves them. Assets with an existing or pending photo are hidden from this selection.</p>
+                        <p className="mt-1 text-sm text-gray-500">Tick one or more assets, then take their photos one after another. You can also use photos you already have. Photos remain private until IT approves them. Assets with an existing or pending photo are hidden from this selection.</p>
                     </div>
                     {round && (
                         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3">
@@ -224,7 +246,9 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                                 : sending.kept ? 'You can keep working while Purrtal is open.' : 'Keep this page open, because this phone could not store them.'}
                         </p>
                     )}
-                    <RefusedPhotos photos={sending.photos} onRetry={photo => queue.retry(photo.key)} onRetake={retake} onRemove={photo => queue.remove(photo.key)} />
+                    <RefusedPhotos photos={sending.photos} onRetry={photo => queue.retry(photo.key)} onRetake={retake} onReturn={backToTray} onRemove={photo => queue.remove(photo.key)} />
+
+                    <PhotoTray tray={tray} state={trayState} queue={queue} assets={assets} free={photoEligibleAssets} loading={assetRows.loading} active={currentTab === 'photo'} askConfirm={askConfirm} />
 
                     <AssetRowsNotice rows={assetRows} className="" />
 
@@ -361,6 +385,9 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                         <button type="button" disabled={!pickedAssets.length} onClick={() => startRound(pickedAssets)} className="min-h-[3rem] w-full rounded-md bg-indigo-600 px-5 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:w-auto">
                             {!pickedAssets.length ? 'Tick the assets to photograph' : `${roundPlace?.left ? 'Add to the round' : 'Take photos'} (${pickedAssets.length.toLocaleString()})`}
                         </button>
+                        {pickedAssets.length > 0 && unmatchedPhotos > 0 && (
+                            <button type="button" onClick={() => setChoosing({ ids: pickedAssets.map(asset => asset.id), at: 0 })} className="mt-2 min-h-[3rem] w-full rounded-md border border-gray-300 bg-white px-5 py-3 text-sm font-bold text-gray-700 hover:bg-gray-50 sm:ml-2 sm:mt-0 sm:w-auto">Choose from my photos</button>
+                        )}
                     </div>
                 </div>
             </section>}

@@ -142,6 +142,11 @@ export function createPhotoQueue({ user, store, send, waits = WAITS }) {
             run();
             return key;
         },
+        /** The photo itself, to match it to another asset. Null when it is no longer here. */
+        async file(key) {
+            const photo = unsaved.get(key) ?? await store.get(key).catch(() => null);
+            return photo ? new File([photo.bytes], photo.name, { type: photo.type }) : null;
+        },
         remove: drop,
         retry(key) {
             if (key) change(key, { state: 'waiting', tries: 0, reason: null });

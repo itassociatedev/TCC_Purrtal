@@ -66,7 +66,7 @@ export function sendingText({ photos, signedOut, waiting }) {
 }
 
 /** Photos the server did not accept, with what to do about them. */
-export function RefusedPhotos({ photos, onRetry, onRetake, onRemove }) {
+export function RefusedPhotos({ photos, onRetry, onRetake, onReturn, onRemove }) {
     const refused = photos.filter(photo => photo.state === 'refused');
     if (!refused.length) return null;
     return (
@@ -80,6 +80,7 @@ export function RefusedPhotos({ photos, onRetry, onRetake, onRemove }) {
                         <span className="flex flex-wrap gap-x-5">
                             <button type="button" onClick={() => onRetry(photo)} className="min-h-[2.75rem] font-bold underline">Send again</button>
                             <button type="button" onClick={() => onRetake(photo)} className="min-h-[2.75rem] font-bold underline">Take again</button>
+                            {onReturn && <button type="button" onClick={() => onReturn(photo)} className="min-h-[2.75rem] font-bold underline">Choose another asset</button>}
                             <button type="button" onClick={() => onRemove(photo)} className="min-h-[2.75rem] font-bold underline">Remove photo</button>
                         </span>
                     </li>
