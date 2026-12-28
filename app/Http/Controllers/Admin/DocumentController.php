@@ -22,8 +22,8 @@ class DocumentController extends Controller
     {
         $categories = DocumentCategory::orderBy('name', 'asc')->get();
 
-        $departments = Department::all(); 
-        $branches = Branch::all(); 
+        $departments = Department::cachedAll(); 
+        $branches = Branch::cachedAll(); 
         $activeCategory = $request->query('category', 'Overview');
         
         $user = Auth::user();

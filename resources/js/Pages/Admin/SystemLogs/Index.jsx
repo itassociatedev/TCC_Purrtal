@@ -18,12 +18,13 @@ export default function SystemLogsIndex({ auth, logs, filters, dutyLogs=false, m
     // --- SILENT REAL-TIME POLLING LOGIC ---
     useEffect(() => {
         const interval = setInterval(() => {
+            if (document.hidden) return; // skip while the tab is in the background
             router.reload({
                 only: ['logs'], // Only fetch the 'logs' prop to save bandwidth
                 preserveState: true, // Keep search terms/filters intact
                 preserveScroll: true, // Don't snap the user back to the top
             });
-        }, 5000); // Polls every 5 seconds
+        }, 15000); // Polls every 15 seconds
         
         // Cleanup interval on unmount
         return () => clearInterval(interval);

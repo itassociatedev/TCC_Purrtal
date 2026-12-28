@@ -43,9 +43,9 @@ class EmployeeController extends Controller
     public function index()
     {
         $users = User::with(['department', 'position', 'branches'])->get();
-        $positions = Position::all();
-        $departments = Department::all();
-        $branches = Branch::all();
+        $positions = Position::cachedAll();
+        $departments = Department::cachedAll();
+        $branches = Branch::cachedAll();
         $roles = Role::all();
 
         return Inertia::render('Admin/EmployeeManagement', [
