@@ -9,6 +9,13 @@
     </FilesMatch>
 </IfModule>
 
+# Uploaded org-chart SVGs are requested as ...svg?v=<time>, so a changed chart gets a new URL and can be kept for a year.
+<IfModule mod_headers.c>
+    <If "%{QUERY_STRING} =~ /^v=[0-9]+$/ && %{REQUEST_URI} =~ /\.svg$/">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </If>
+</IfModule>
+
 <IfModule mod_rewrite.c>
     <IfModule mod_negotiation.c>
         Options -MultiViews -Indexes
