@@ -3,6 +3,7 @@ import { usePage } from '@inertiajs/react';
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
 import TextInput from '@/Components/TextInput';
 import LineIcon from '@/Components/LineIcon';
+import { choicesIn, matchesChoice } from '@/Utils/filterOptions.mjs';
 import { matchesWords, submitMatched, suggestionsFor, tagFinder } from '@/Utils/photoTray.mjs';
 
 const SHOWN = 20;
@@ -11,6 +12,11 @@ const primary = 'min-h-[2.75rem] rounded-md bg-indigo-600 px-4 py-2 text-sm font
 const secondary = 'min-h-[2.75rem] rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50';
 const link = 'min-h-[2.75rem] text-sm font-bold text-indigo-700 underline';
 const photos = count => `${count.toLocaleString()} ${count === 1 ? 'photo' : 'photos'}`;
+
+const branchOf = asset => asset.branch;
+const areaOf = asset => asset.area;
+const peopleOf = asset => asset.assigned_to;
+const NO_FILTER = { branch: null, area: null, person: null }; // each { key, label }, as in filterOptions.mjs
 
 /** On a phone the keyboard would cover the photo, so there the person taps the search first. */
 const typesAtOnce = () => window.matchMedia('(pointer: fine)').matches;
@@ -33,23 +39,41 @@ function Window({ title, onClose, children, footer }) {
     );
 }
 
-function AssetLine({ asset }) {
+function AssetLine({ asset, details = false }) {
+    const people = details ? [asset.assigned_to].flat().filter(Boolean).join(', ') : '';
     return (
         <span className="min-w-0">
             <span className="block break-words font-black text-gray-900">{asset.name}</span>
-            <span className="block break-words text-xs text-gray-500"><span className="font-mono font-bold">{asset.asset_tag}</span>{asset.branch ? ` · ${asset.branch}` : ''}</span>
+            <span className="block break-words text-xs text-gray-500"><span className="font-mono font-bold">{asset.asset_tag}</span>{asset.branch ? ` · ${asset.branch}` : ''}{details && asset.area ? ` · ${asset.area}` : ''}</span>
+            {people && <span className="block break-words text-xs text-gray-500">Assigned to {people}</span>}
         </span>
     );
 }
 
-/** One photo, large, with a search for its asset. */
-function MatchPhoto({ tray, row, suggestion, assets, loading, left, onMatch, onSkip, onRemove, onClose }) {
+function Choice({ id, label, all, chosen, choices, onChoose, className = '' }) {
+    return (
+        <div className={`min-w-0 ${className}`}>
+            <label htmlFor={id} className="block text-sm font-bold text-gray-700">{label}</label>
+            <select id={id} value={chosen?.key || ''} onChange={event => onChoose(choices.find(choice => choice.key === event.target.value) || null)} className="mt-1 w-full rounded-md border-gray-300 py-3 text-base sm:py-2 sm:text-sm">
+                <option value="">{all}</option>
+                {choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label} ({choice.count.toLocaleString()})</option>)}
+            </select>
+        </div>
+    );
+}
+
+/** One photo with the assets it can be. The filters stay for the next photo, because photos of one place are often taken together. */
+function MatchPhoto({ tray, row, suggestion, assets, filters, onFilter, loading, left, onMatch, onSkip, onRemove, onClose }) {
     const [search, setSearch] = useState('');
+    const [shown, setShown] = useState(SHOWN);
     const [large, setLarge] = useState(null);
+    const [enlarged, setEnlarged] = useState(false);
+    const list = useRef(null);
     const input = useRef(null);
 
     useEffect(() => {
         setSearch('');
+        setEnlarged(false);
         if (typesAtOnce()) input.current?.focus();
         let url;
         let closed = false;
@@ -61,13 +85,21 @@ function MatchPhoto({ tray, row, suggestion, assets, loading, left, onMatch, onS
         return () => { closed = true; setLarge(null); if (url) URL.revokeObjectURL(url); };
     }, [row.key]);
 
-    const matches = useMemo(() => (search.trim() ? assets.filter(asset => matchesWords(`${asset.name} ${asset.asset_tag}`, search)) : []), [assets, search]);
+    const { branch, area, person } = filters;
+    const branches = useMemo(() => choicesIn(assets, branchOf, 'No branch', branch), [assets, branch]);
+    const inBranch = useMemo(() => assets.filter(asset => matchesChoice(asset, branchOf, branch?.key)), [assets, branch]);
+    const inArea = useMemo(() => inBranch.filter(asset => matchesChoice(asset, areaOf, area?.key)), [inBranch, area]);
+    const areas = useMemo(() => (branch ? choicesIn(inBranch, areaOf, 'No area', area) : []), [inBranch, branch, area]);
+    const people = useMemo(() => (branch ? choicesIn(inArea, peopleOf, 'Unassigned', person) : []), [inArea, branch, person]);
+    const matches = useMemo(() => inArea.filter(asset => matchesChoice(asset, peopleOf, person?.key)
+        && matchesWords([asset.name, asset.asset_tag, asset.branch, asset.area, asset.assigned_to].flat().join(' '), search)), [inArea, person, search]);
+    useEffect(() => { setShown(SHOWN); if (list.current) list.current.scrollTop = 0; }, [row.key, filters, search]);
     const suggested = suggestion && !suggestion.problem ? suggestion.asset : null;
 
     return (
         <Window
             title={row.asset ? 'Change the asset of this photo' : 'Which asset is this?'}
-            onClose={onClose}
+            onClose={() => (enlarged ? setEnlarged(false) : onClose())}
             footer={<>
                 {left > 1 && <button type="button" onClick={onSkip} className={secondary}>Next photo</button>}
                 {row.asset && <button type="button" onClick={() => onMatch(null)} className={secondary}>Remove match</button>}
@@ -75,9 +107,11 @@ function MatchPhoto({ tray, row, suggestion, assets, loading, left, onMatch, onS
             </>}
         >
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain sm:grid sm:grid-cols-2">
-                <figure className="bg-gray-100 p-3">
-                    <img src={large || row.url} alt={`Photo ${row.name}`} draggable={false} className="mx-auto h-[34dvh] w-full object-contain sm:h-[55dvh]" />
-                    <figcaption className="mt-2 text-center text-xs text-gray-600 [overflow-wrap:anywhere]">{row.name}</figcaption>
+                <figure className="flex items-center gap-3 bg-gray-100 p-3 sm:block">
+                    <button type="button" onClick={() => setEnlarged(true)} aria-label={`Enlarge ${row.name}`} className="block shrink-0 cursor-zoom-in sm:w-full">
+                        <img src={large || row.url} alt={`Photo ${row.name}`} draggable={false} className="h-[18dvh] max-h-40 w-[40vw] object-contain sm:h-[55dvh] sm:max-h-none sm:w-full" />
+                    </button>
+                    <figcaption className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere] sm:mt-2 sm:text-center">{row.name}<span className="mt-1 block font-bold sm:hidden">Tap the photo to enlarge it.</span></figcaption>
                 </figure>
                 <div className="space-y-3 p-4">
                     {row.asset && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm"><p className="text-xs font-bold text-emerald-800">Matched to</p><AssetLine asset={row.asset} /></div>}
@@ -89,22 +123,33 @@ function MatchPhoto({ tray, row, suggestion, assets, loading, left, onMatch, onS
                         </div>
                     )}
                     {suggestion?.problem && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{suggestion.problem}</p>}
+                    <div className="grid grid-cols-2 gap-3">
+                        <Choice id="photo-tray-branch" label="Branch" all="All branches" chosen={branch} choices={branches} onChoose={value => onFilter({ ...NO_FILTER, branch: value })} className="col-span-2" />
+                        {branch && <Choice id="photo-tray-area" label="Area" all="All areas" chosen={area} choices={areas} onChoose={value => onFilter({ branch, area: value, person: null })} />}
+                        {branch && <Choice id="photo-tray-person" label="Assigned To" all="Everyone" chosen={person} choices={people} onChoose={value => onFilter({ branch, area, person: value })} />}
+                    </div>
                     <div>
                         <label htmlFor="photo-tray-asset" className="block text-sm font-bold text-gray-700">Search assets</label>
                         <TextInput ref={input} id="photo-tray-asset" type="search" autoComplete="off" value={search} onChange={event => setSearch(event.target.value)}
                             onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (matches.length === 1) onMatch(matches[0]); } }}
-                            className="mt-1 w-full !py-3 !text-base sm:!py-2 sm:!text-sm" placeholder="Search by asset tag or name" />
+                            className="mt-1 w-full !py-3 !text-base sm:!py-2 sm:!text-sm" placeholder="Tag, name, area or person" />
                     </div>
                     {matches.length > 0 && (
-                        <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 sm:max-h-[32dvh] sm:overflow-y-auto">
-                            {matches.slice(0, SHOWN).map(asset => (
-                                <li key={asset.id}><button type="button" onClick={() => onMatch(asset)} className="flex min-h-[3.25rem] w-full items-center px-3 py-2 text-left text-sm hover:bg-indigo-50"><AssetLine asset={asset} /></button></li>
+                        <ul ref={list} aria-label="Assets without a photo" className="divide-y divide-gray-100 rounded-lg border border-gray-200 sm:max-h-[32dvh] sm:overflow-y-auto">
+                            {matches.slice(0, shown).map(asset => (
+                                <li key={asset.id}><button type="button" onClick={() => onMatch(asset)} className="flex min-h-[3.25rem] w-full items-center px-3 py-2 text-left text-sm hover:bg-indigo-50"><AssetLine asset={asset} details /></button></li>
                             ))}
+                            {matches.length > shown && <li><button type="button" onClick={() => setShown(shown + SHOWN)} className={`${link} w-full px-3`}>Show more</button></li>}
                         </ul>
                     )}
-                    {search.trim() && <p role="status" className="text-xs text-gray-500">{matches.length > SHOWN ? `${matches.length.toLocaleString()} matches. Type more to narrow them down.` : matches.length ? '' : loading ? 'No match in the assets loaded so far.' : 'No matching asset without a photo.'}</p>}
+                    <p role="status" className="text-xs text-gray-500">{matches.length ? `Showing ${Math.min(shown, matches.length).toLocaleString()} of ${matches.length.toLocaleString()} without a photo.` : loading ? 'No match in the assets loaded so far.' : 'No matching asset without a photo.'}</p>
                 </div>
             </div>
+            {enlarged && (
+                <button type="button" autoFocus onClick={() => setEnlarged(false)} aria-label="Make the photo small again" className="fixed inset-0 z-10 cursor-zoom-out bg-black pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
+                    <img src={large || row.url} alt={`Photo ${row.name}`} draggable={false} className="h-full w-full object-contain" />
+                </button>
+            )}
         </Window>
     );
 }
@@ -159,6 +204,7 @@ function Grid({ rows, onOpen, label, children }) {
 export default function PhotoTray({ tray, state, queue, assets, free, loading, active, askConfirm }) {
     const direct = Boolean(usePage().props.auth?.user?.asset_access?.savesOwnPhotos);
     const [openKey, setOpenKey] = useState(null);
+    const [filters, setFilters] = useState(NO_FILTER);
     const [over, setOver] = useState(false);
     const [search, setSearch] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -292,7 +338,7 @@ export default function PhotoTray({ tray, state, queue, assets, free, loading, a
             )}
 
             {open && (
-                <MatchPhoto tray={tray} row={open} suggestion={suggestions.get(open.key)} assets={matchable} loading={loading} left={unmatched.length} onMatch={match}
+                <MatchPhoto tray={tray} row={open} suggestion={suggestions.get(open.key)} assets={matchable} filters={filters} onFilter={setFilters} loading={loading} left={unmatched.length} onMatch={match}
                     onSkip={() => setOpenKey(nextAfter(open.key))} onRemove={() => { setOpenKey(open.asset ? null : nextAfter(open.key)); tray.remove([open.key]); }} onClose={() => setOpenKey(null)} />
             )}
         </section>
