@@ -19,20 +19,20 @@ export default function AddToSet({ main, assets, needsApproval }) {
 
     if (!open) {
         return (
-            <button type="button" onClick={() => setOpen(true)} className="mt-2 rounded py-1 font-bold text-indigo-700 underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                + Add assets to this set
+            <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-[2.75rem] items-center rounded-md border border-gray-300 bg-white px-3 text-xs font-bold text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:min-h-[2rem]">
+                Add assets to this set
             </button>
         );
     }
 
     return (
-        <div className="mt-3 border-t border-indigo-100 pt-3">
+        <div className="w-full border-t border-gray-200 pt-3 text-xs">
             <AssetPicker multiple label={`Which assets go under ${main.name}?`} assets={canJoin(main, assets)} picked={form.data.ids} onPick={toggle} />
             <p className="mt-2 text-gray-600">They get the same holder, department and area as {main.name}.</p>
             {Object.keys(form.errors).length > 0 && <p role="alert" className="mt-2 text-red-600">{Object.values(form.errors)[0]}</p>}
             <div className="mt-3 flex justify-end gap-3">
                 <SecondaryButton type="button" onClick={close}>Cancel</SecondaryButton>
-                <PrimaryButton type="button" onClick={save} disabled={form.processing || !form.data.ids.length}>
+                <PrimaryButton type="button" className="text-xs" onClick={save} disabled={form.processing || !form.data.ids.length}>
                     {needsApproval ? 'Request' : 'Add'} {form.data.ids.length || ''} {form.data.ids.length === 1 ? 'asset' : 'assets'}
                 </PrimaryButton>
             </div>

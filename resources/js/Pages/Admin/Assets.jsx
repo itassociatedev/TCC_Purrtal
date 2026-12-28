@@ -20,6 +20,7 @@ import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal';
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
 import AssetEditSetFields, { savedSet } from '@/Pages/Admin/AssetEditSetFields';
 import AssetEditAccountabilityFields, { savedAccountability } from '@/Pages/Admin/AssetEditAccountabilityFields';
+import DetailSection, { FirstFew } from '@/Components/Assets/DetailSection';
 import AssetSetField from '@/Components/Assets/AssetSetField';
 import ImportFilesModal from '@/Components/Assets/ImportFilesModal';
 import MakeSetModal from '@/Components/Assets/MakeSetModal';
@@ -1025,6 +1026,9 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const includedInSet = asset => Boolean(asset?.set_main_id) && !Number(asset?.unit_value);
     const viewingSet = viewingAsset ? setOf(viewingAsset, safeAssets).parts : [];
     const viewingSetPrices = viewingSet.length ? setPrices(viewingAsset, viewingSet) : null;
+    const viewingPrice = parseFloat(viewingAsset?.total_value || (viewingAsset?.unit_value * viewingAsset?.qty)) || 0;
+    const viewingPriceLabel = viewingSetPrices ? 'Price of the whole set' : viewingPrice > 0 && viewingAsset.qty > 1 ? `Price (quantity ${viewingAsset.qty})` : 'Price';
+    const peso = amount => `₱${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const viewingAssetPhoto = viewingAsset ? assetPhotoUrl(viewingAsset) : null;
     const isInlineAddMode = activeTab === 'addAsset' && isModalOpen && !isEditMode;
     const displayedAssetLinks = assetLinks.map(link => {
@@ -1721,37 +1725,37 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
             <Modal show={isViewModalOpen} onClose={closeViewModal} maxWidth="3xl">
                 {viewingAsset && (
-                    <div className="p-8">
-                        <div className="flex justify-between items-start mb-6 border-b pb-4">
-                            <div className="flex gap-6 items-center">
-                                <div>
-                                    <h2 className="text-2xl font-black text-gray-900">{viewingAsset?.name}</h2>
-                                    <p className="text-sm font-bold text-indigo-600 mt-1 uppercase tracking-wider">{viewingAsset?.asset_tag}</p>
-                                    <SetButton asset={viewingAsset} size={setSize(viewingAsset, sizesOfSets)} onOpen={asset => { setIsViewModalOpen(false); setSetShown(asset); }} className="mt-2" />
+                    <div className="p-5 sm:p-8">
+                        <div className="mb-6 flex items-start justify-between gap-4 border-b border-gray-200 pb-4">
+                            <div className="min-w-0">
+                                <h2 className="break-words text-2xl font-black text-gray-900">{viewingAsset?.name}</h2>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                    <p className="text-sm font-bold uppercase tracking-wider text-indigo-600">{viewingAsset?.asset_tag}</p>
+                                    <SetButton asset={viewingAsset} size={setSize(viewingAsset, sizesOfSets)} onOpen={asset => { setIsViewModalOpen(false); setSetShown(asset); }} className="max-sm:!min-h-[2rem]" />
                                 </div>
                             </div>
-                            <div className="flex flex-col items-end gap-2">
-                                <span className={`px-4 py-1.5 inline-flex text-[10px] font-black uppercase tracking-widest rounded-full border ${
-                                    viewingAsset?.condition === 'Good' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                                    viewingAsset?.condition === 'Broken' ? 'bg-red-50 text-red-700 border-red-200' :
-                                    viewingAsset?.condition === 'For Repair' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                    viewingAsset?.condition === 'Defective' ? 'bg-orange-50 text-orange-700 border-orange-200' :
-                                    viewingAsset?.condition === 'For checking' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                                    viewingAsset?.condition === 'Missing' ? 'bg-gray-100 text-gray-700 border-gray-300' :
-                                    viewingAsset?.condition === 'Obsolete' ? 'bg-gray-200 text-gray-800 border-gray-400' :
-                                    'bg-yellow-50 text-yellow-700 border-yellow-200'
+                            <div className="flex shrink-0 flex-col items-end gap-2">
+                                <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-bold ${
+                                viewingAsset?.condition === 'Good' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                                viewingAsset?.condition === 'Broken' ? 'bg-red-50 text-red-700 border-red-200' :
+                                viewingAsset?.condition === 'For Repair' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                                viewingAsset?.condition === 'Defective' ? 'bg-orange-50 text-orange-700 border-orange-200' :
+                                viewingAsset?.condition === 'For checking' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                                viewingAsset?.condition === 'Missing' ? 'bg-gray-100 text-gray-700 border-gray-300' :
+                                viewingAsset?.condition === 'Obsolete' ? 'bg-gray-200 text-gray-800 border-gray-400' :
+                                'bg-yellow-50 text-yellow-700 border-yellow-200'
                                 }`}>
                                     {viewingAsset?.condition || 'Unknown'}
                                 </span>
-                                <span className="text-[10px] uppercase font-black text-gray-400 tracking-wider">
-                                    Status: <span className="text-gray-700">{viewingAsset?.asset_status || 'Assigned'}</span>
+                                <span className="text-xs text-gray-500">
+                                    Status: <span className="font-bold text-gray-700">{viewingAsset?.asset_status || 'Assigned'}</span>
                                 </span>
                             </div>
                         </div>
 
                         <AssetSetField asset={viewingAsset} assets={safeAssets} onOpen={openViewModal}>
                             {canAssign && viewingAsset.set_main_id && (
-                                <button type="button" onClick={() => handleRemoveFromSet(viewingAsset)} className="mt-2 rounded py-1 font-bold text-amber-700 underline underline-offset-2">
+                                <button type="button" onClick={() => handleRemoveFromSet(viewingAsset)} className="inline-flex min-h-[2.75rem] items-center rounded-md border border-gray-300 bg-white px-3 text-xs font-bold text-amber-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:min-h-[2rem]">
                                     Remove from set{access.assignNeedsApproval ? ' (request)' : ''}
                                 </button>
                             )}
@@ -1799,95 +1803,64 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             </div>
                         )}
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 text-sm">
-                            <div className="space-y-4 bg-gray-50 p-5 rounded-lg border border-gray-100">
-                                <h4 className="text-[11px] font-black text-gray-400 uppercase tracking-wider mb-2">Specifications</h4>
-                                <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Category:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.category || 'N/A'}</span></div>
-                                <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Classification:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.classification || 'N/A'}</span></div>
-                                <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Model No:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.model_no || 'N/A'}</span></div>
-                                {(viewingAsset?.sticker_code || viewingAsset?.t_number) && <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Sticker Code / T-Number:</span> <span className="font-black font-mono text-gray-900 text-xs">{[viewingAsset?.sticker_code, viewingAsset?.t_number].filter(Boolean).join(' / ')}</span></div>}
-                                <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Serial No:</span> <span className="font-black font-mono text-gray-900 text-xs">{viewingAsset?.serial_no || 'N/A'}</span></div>
-                                <div className="flex justify-between border-b border-gray-200 pb-2"><span className="text-gray-500 font-bold text-xs">Color:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.color || 'N/A'}</span></div>
-                                <div className="pb-1"><span className="text-gray-500 font-bold text-xs">Remarks:</span> <p className="mt-1 whitespace-pre-line break-words font-black text-gray-900 text-xs">{viewingAsset?.remarks || 'None'}</p></div>
-                            </div>
+                        <DetailSection title="Specifications" rows={[
+                            ['Category', viewingAsset.category],
+                            ['Classification', viewingAsset.classification],
+                            ['Model no.', viewingAsset.model_no],
+                            ...(viewingAsset.sticker_code || viewingAsset.t_number ? [['Sticker code / T-number', [viewingAsset.sticker_code, viewingAsset.t_number].filter(Boolean).join(' / ')]] : []),
+                            ['Serial no.', viewingAsset.serial_no],
+                            ['Color', viewingAsset.color],
+                            ['Remarks', viewingAsset.remarks, { wide: true, className: 'whitespace-pre-line text-gray-900' }],
+                        ]} />
 
-                            <div className="asset-detail-assignment-panel space-y-4 bg-indigo-50/50 p-5 rounded-lg border border-indigo-50">
-                                <h4 className="text-[11px] font-black text-indigo-400 uppercase tracking-wider mb-2">Assignment Details</h4>
-                                <div className="border-b border-indigo-100 pb-2">
-                                    <div className="flex justify-between gap-4">
-                                        <span className="shrink-0 text-gray-500 font-bold text-xs">Assigned To:</span>
-                                        <span className="min-w-0 break-words font-black text-indigo-700 text-xs text-right">
-                                            {viewingTeam.length
-                                                ? <>{viewingTeam[0].name}{viewingTeam[0].pivot?.is_team_leader ? ' (Team Leader)' : ''}</>
-                                                : (viewingAsset?.user?.name || viewingAsset?.assigned_personnel || '-')}
-                                        </span>
-                                    </div>
-                                    {viewingTeam.length > 1 && (
-                                        <details key={viewingAsset.id} className="group mt-1 text-xs">
-                                            <summary className="ml-auto w-fit cursor-pointer list-none rounded py-1 font-bold text-indigo-700 underline underline-offset-2 [&::-webkit-details-marker]:hidden">
-                                                <span className="group-open:hidden">See {viewingTeam.length - 1} more</span>
-                                                <span className="hidden group-open:inline">See less</span>
-                                            </summary>
-                                            <ul aria-label="Also assigned" className="mt-1 max-h-48 space-y-1.5 overflow-y-auto pr-1 text-right text-gray-800">
-                                                {viewingTeam.slice(1).map(user => <li key={user.id} className="break-words">{user.name}</li>)}
-                                            </ul>
-                                        </details>
-                                    )}
-                                </div>
-                                <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Accountability:</span><span className="font-black text-gray-900 text-xs capitalize">{viewingAsset?.accountability_type === 'shared' ? 'Shared' : 'Individual'}</span></div>
-                                <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Branch:</span> <span className="font-black text-gray-900 text-xs">{getBranchValue(viewingAsset?.branch) || 'N/A'}</span></div>
-                                <div className="flex justify-between border-b border-indigo-100 pb-2"><span className="text-gray-500 font-bold text-xs">Department:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.department || 'N/A'}</span></div>
-                                <div className="flex justify-between pb-1"><span className="text-gray-500 font-bold text-xs">Area:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.area || 'N/A'}</span></div>
-                            </div>
+                        <DetailSection title="Assignment" rows={[
+                            ['Assigned to', viewingTeam.length > 1
+                                ? <FirstFew
+                                    key={viewingAsset.id}
+                                    items={viewingTeam}
+                                    limit={6}
+                                    listClassName="flex flex-wrap gap-2"
+                                    renderItem={user => <li key={user.id} className="max-w-full break-words rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs text-gray-700">{user.name}{user.pivot?.is_team_leader ? ' (Team Leader)' : ''}</li>}
+                                />
+                                : viewingTeam.length
+                                    ? `${viewingTeam[0].name}${viewingTeam[0].pivot?.is_team_leader ? ' (Team Leader)' : ''}`
+                                    : viewingAsset.user?.name || viewingAsset.assigned_personnel, { wide: viewingTeam.length > 1 }],
+                            ['Accountability', viewingAsset.accountability_type === 'shared' ? 'Shared' : 'Individual'],
+                            ['Branch', getBranchValue(viewingAsset.branch)],
+                            ['Department', viewingAsset.department],
+                            ['Area', viewingAsset.area],
+                        ]} />
 
-                            <div className="asset-detail-financial-panel space-y-4 bg-emerald-50/50 p-5 rounded-lg border border-emerald-50 md:col-span-2">
-                                <h4 className="text-[11px] font-black text-emerald-500 uppercase tracking-wider mb-2">Procurement & Financials</h4>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                                    <div className="flex justify-between border-b border-emerald-100 pb-2"><span className="text-gray-500 font-bold text-xs">Supplier:</span> <span className="font-black text-gray-900 text-xs">{viewingAsset?.supplier_name || 'N/A'}</span></div>
-                                    <div className="flex justify-between border-b border-emerald-100 pb-2"><span className="text-gray-500 font-bold text-xs">Purchase Date:</span> <span className="font-black text-gray-900 text-xs">{safeFormatDate(viewingAsset?.purchase_date)}</span></div>
-                                    <div className="flex justify-between border-b border-emerald-100 pb-2">
-                                        <span className="text-gray-500 font-bold text-xs">Warranty Exp:</span> 
-                                        <span className={`font-black text-xs ${isWarrantyExpired(viewingAsset?.warranty_expiration) ? 'text-red-600' : 'text-gray-900'}`}>
-                                            {safeFormatDate(viewingAsset?.warranty_expiration)}
-                                        </span>
+                        <DetailSection title="Purchase and value" rows={[
+                            ['Supplier', viewingAsset.supplier_name],
+                            ['Purchase date', viewingAsset.purchase_date && safeFormatDate(viewingAsset.purchase_date)],
+                            ...(viewingAsset.purchase_date ? [['Depreciation time', calculateDepreciationMonths(viewingAsset.purchase_date)]] : []),
+                            ['Warranty', viewingAsset.warranty_expiration && `${isWarrantyExpired(viewingAsset.warranty_expiration) ? 'Expired' : 'Until'} ${safeFormatDate(viewingAsset.warranty_expiration)}`, { className: isWarrantyExpired(viewingAsset.warranty_expiration) ? 'text-red-600' : 'text-gray-900' }],
+                            [viewingPriceLabel, includedInSet(viewingAsset)
+                                ? `Included in ${setOf(viewingAsset, safeAssets).main?.name || 'its set'}`
+                                : viewingPrice > 0 && peso(viewingPrice)],
+                            ...(viewingSetPrices?.separate > 0 ? [
+                                ['Bought separately', peso(viewingSetPrices.separate)],
+                                ['Total spent on the set', peso(viewingSetPrices.total)],
+                            ] : []),
+                        ]}>
+                            {viewingPrice > 0 && !includedInSet(viewingAsset) && (
+                                <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+                                    <div>
+                                        <dt className="text-xs text-gray-500">Depreciation so far</dt>
+                                        <dd className="mt-1 whitespace-nowrap text-sm font-bold tabular-nums text-red-600 sm:text-base">−{peso(getDepreciationData(viewingAsset).accumulated)}</dd>
                                     </div>
-                                    <div className="flex justify-between border-b border-emerald-100 pb-2">
-                                        <span className="text-gray-500 font-bold text-xs">Depreciation Time:</span> 
-                                        <span className="font-black text-gray-900 text-xs">{calculateDepreciationMonths(viewingAsset?.purchase_date)}</span>
+                                    <div className="text-right">
+                                        <dt className="text-xs text-gray-500">Current book value</dt>
+                                        <dd className="mt-1 whitespace-nowrap text-sm font-bold tabular-nums text-emerald-700 sm:text-base">{peso(getDepreciationData(viewingAsset).current)}</dd>
                                     </div>
-                                    
-                                    {includedInSet(viewingAsset) ? (
-                                        <div className="flex justify-between border-b border-emerald-100 pb-2 mt-2">
-                                            <span className="text-gray-500 font-bold text-xs">Price:</span>
-                                            <span className="font-black text-gray-900 text-xs">Included in {setOf(viewingAsset, safeAssets).main?.name || 'its set'}</span>
-                                        </div>
-                                    ) : (<>
-                                    <div className="flex justify-between border-b border-emerald-100 pb-2 mt-2">
-                                        <span className="text-gray-500 font-bold text-xs">{viewingSetPrices ? 'Price of the whole set:' : `Original Value (Qty ${viewingAsset?.qty || 1}):`}</span> 
-                                        <span className="font-black text-gray-900 text-xs">₱{parseFloat(viewingAsset?.total_value || (viewingAsset?.unit_value * viewingAsset?.qty) || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
-                                    </div>
-                                    <div className="flex justify-between border-b border-emerald-100 pb-2">
-                                        <span className="text-gray-500 font-bold text-xs">Accumulated Depreciation:</span> 
-                                        <span className="font-black text-red-500 text-xs">- ₱{getDepreciationData(viewingAsset).accumulated.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
-                                    </div>
-                                    <div className="asset-detail-current-value flex justify-between pb-1 pt-2 bg-emerald-100/50 px-2 rounded -mx-2">
-                                        <span className="text-emerald-800 font-black text-xs uppercase">Current Book Value:</span> 
-                                        <span className="font-black text-emerald-700 text-sm">₱{getDepreciationData(viewingAsset).current.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
-                                    </div>
-                                    {viewingSetPrices?.separate > 0 && (
-                                        <div className="flex justify-between border-b border-emerald-100 pb-2">
-                                            <span className="text-gray-500 font-bold text-xs">Bought separately / total spent:</span>
-                                            <span className="font-black text-gray-900 text-xs">₱{viewingSetPrices.separate.toLocaleString('en-US', {minimumFractionDigits: 2})} / ₱{viewingSetPrices.total.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
-                                        </div>
-                                    )}
-                                    </>)}
-                                </div>
-                            </div>
-                        </div>
+                                </dl>
+                            )}
+                        </DetailSection>
 
                         <AssetAccountabilityHistory assetId={viewingAsset?.id} version={viewingAsset} canMarkPaper={acknowledgmentEnabled && canRecordPaperAcknowledgment} />
 
-                        <div className="mt-8 flex justify-end gap-3">
+                        <div className="mt-8 flex flex-wrap justify-end gap-3">
                             {viewingAsset?.image_path && (
                                 <a
                                     href={route('admin.assets.sticker', viewingAsset.id)}
