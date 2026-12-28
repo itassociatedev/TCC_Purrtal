@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { router } from '@inertiajs/react';
 import ProgressBar from '@/Components/Assets/ProgressBar';
+import LineIcon from '@/Components/LineIcon';
 import { forgetTask, trackedTasks } from '@/Utils/assetTasks';
 import useLeaveWarning from '@/Utils/useLeaveWarning';
 
@@ -65,9 +66,9 @@ export default function TaskProgress() {
             <div className="flex items-center bg-gray-100">
                 <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-w-0 flex-1 items-center justify-between px-4 py-3 text-left font-bold">
                     <span>{busy ? `${busy} in progress` : 'Finished'}</span>
-                    <span aria-hidden="true">{open ? '▾' : '▴'}</span>
+                    <LineIcon name={open ? 'down' : 'up'} />
                 </button>
-                {!busy && <button type="button" aria-label="Close" onClick={() => shown.forEach(forgetTask)} className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700">✕</button>}
+                {!busy && <button type="button" aria-label="Close" onClick={() => shown.forEach(forgetTask)} className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700"><LineIcon name="close" /></button>}
             </div>
             {open && busy > 0 && <p className="border-b border-gray-100 px-4 py-2 text-xs text-gray-600">You can open other pages. Please do not refresh until this is finished.</p>}
             {open && <ul className="max-h-72 divide-y divide-gray-100 overflow-auto">
@@ -79,7 +80,7 @@ export default function TaskProgress() {
                         <li key={id} className="space-y-1 px-4 py-3">
                             <div className="flex items-start justify-between gap-2">
                                 <p className="min-w-0 truncate font-semibold" title={task.label}>{finished(task) ? '' : `${titles[task.type]}: `}{task.label}</p>
-                                {(finished(task) || stuck) && <button type="button" aria-label={`Dismiss ${task.label}`} onClick={() => forgetTask(id)} className="-my-3 -mr-4 flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700">✕</button>}
+                                {(finished(task) || stuck) && <button type="button" aria-label={`Dismiss ${task.label}`} onClick={() => forgetTask(id)} className="-my-3 -mr-4 flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700"><LineIcon name="close" /></button>}
                             </div>
                             {!finished(task) && <>
                                 {!stuck && <ProgressBar value={percent} label={task.label} />}

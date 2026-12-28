@@ -3,6 +3,7 @@ import { router } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import LineIcon from '@/Components/LineIcon';
 import ProgressBar from '@/Components/Assets/ProgressBar';
 import { newTaskId, trackTask } from '@/Utils/assetTasks';
 import { csvTags } from '@/Utils/csvTags.mjs';
@@ -123,7 +124,7 @@ export default function ImportFilesModal({ show, branches, savedTags, needsAppro
                                         {branches.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
                                     </select>
                                     <button type="button" disabled={sending} aria-label={`Remove ${item.file.name}`} onClick={() => setFiles(old => old.filter(other => other.id !== item.id))}
-                                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-gray-400 hover:text-gray-700 disabled:opacity-40">✕</button>
+                                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-gray-400 hover:text-gray-700 disabled:opacity-40"><LineIcon name="close" /></button>
                                 </div>
                                 {noBranch && !item.branch && <p role="alert" className="mt-1 text-right text-xs text-red-600">Choose the branch of this file.</p>}
                                 {item.sent !== null && <div className="mt-2"><ProgressBar value={item.sent < 100 ? item.sent : null} label={`Uploading ${item.file.name}`} /></div>}

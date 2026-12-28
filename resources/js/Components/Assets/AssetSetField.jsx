@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import LineIcon from '@/Components/LineIcon';
 import { setItemLabel, setOf } from '@/Utils/assetSets.mjs';
 
 /** The set an asset belongs to, in the asset details windows. Clicking a name opens that asset in the same window. */
@@ -31,8 +32,9 @@ export default function AssetSetField({ asset, assets, onOpen, children }) {
     return (
         <div ref={ref} tabIndex={-1} className="mb-6 rounded-lg border border-indigo-100 bg-indigo-50/50 p-4 text-xs focus:outline-none">
             {main && cameFrom === main.id && (
-                <button type="button" onClick={() => open(main)} className="mb-3 rounded-md border border-gray-300 bg-white px-3 py-1.5 font-bold text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                    ← Back to {main.name}
+                <button type="button" onClick={() => open(main)} className="mb-3 inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-3 py-1.5 font-bold text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                    <LineIcon name="left" className="h-3.5 w-3.5" />
+                    Back to {main.name}
                 </button>
             )}
             {(main || parts.length > 0) && <div className="flex items-start justify-between gap-4">
