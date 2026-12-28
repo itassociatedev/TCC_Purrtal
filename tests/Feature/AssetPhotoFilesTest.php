@@ -74,6 +74,20 @@ class AssetPhotoFilesTest extends TestCase
         $this->actingAs(User::factory()->create())->get($this->url(['size' => 'small']))->assertForbidden();
     }
 
+    public function test_everyone_who_has_the_asset_in_my_assets_can_open_its_photo_until_it_is_taken_back(): void
+    {
+        $this->oneDrive();
+        $context = new \App\Support\AccountabilityContext(null, 'test');
+        $member = User::factory()->create();
+        $accountability = app(\App\Services\AssetAccountabilityService::class);
+        $accountability->assign($this->asset, 'shared', [$this->owner->id, $member->id], $this->owner->id, $context);
+
+        $this->actingAs($member)->get($this->url(['size' => 'medium']))->assertOk();
+
+        $accountability->assign($this->asset->fresh(), 'individual', [$this->owner->id], $this->owner->id, $context);
+        $this->get($this->url(['size' => 'medium']))->assertForbidden();
+    }
+
     public function test_only_the_address_of_the_current_photo_stays_on_the_device_for_days(): void
     {
         $this->oneDrive();

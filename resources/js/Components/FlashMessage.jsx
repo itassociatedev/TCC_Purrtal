@@ -92,8 +92,8 @@ export default function FlashMessage() {
             <div
                 ref={toastRef}
                 aria-live="assertive"
-                className={`transform transition-all duration-500 ease-in-out pointer-events-auto ${
-                    visible ? 'translate-y-0 opacity-100' : 'translate-y-12 opacity-0'
+                className={`transform transition-all duration-500 ease-in-out ${
+                    visible ? 'pointer-events-auto translate-y-0 opacity-100' : 'translate-y-12 opacity-0'
                 }`}
             >
                 <div className={`relative overflow-hidden bg-white border border-gray-200 border-l-4 rounded-md shadow-2xl pr-10 pl-4 py-4 min-w-[350px] max-w-md flex items-start gap-3 ${isSuccess ? 'border-l-green-500' : 'border-l-red-500'}`}>

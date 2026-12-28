@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
 import AssetSetField from '@/Components/Assets/AssetSetField';
@@ -26,9 +27,26 @@ const branchName = (branch) => {
     try { const parsed = JSON.parse(branch); return parsed.name || parsed.code; } catch { return branch; }
 };
 
+/** So the employee can tell which asset this is. The box keeps its height while the photo loads, so the text below stays still. */
+function AssetPhoto({ src, name }) {
+    const [failed, setFailed] = useState(false);
+
+    if (failed) {
+        return (
+            <p role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-600">
+                The photo did not load.
+                <button type="button" onClick={() => setFailed(false)} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">Try again</button>
+            </p>
+        );
+    }
+
+    return <LoadingImage src={src} alt={`Photo of ${name}`} onError={() => setFailed(true)} className="mb-6 h-56 w-full rounded-lg border border-gray-200 bg-gray-50 object-contain" />;
+}
+
 /** One asset the employee holds: its details, their accountability and the actions they can take. */
 export default function MyAssetDetailsModal({ show, asset, assets = [], onOpen, onClose, onAction }) {
     const mine = asset?.my_accountability;
+    const photo = photoSize(assetPhotoUrl(asset), 'medium');
     const details = asset ? [
         ['Category', asset.category],
         ['Model No.', asset.model_no],
@@ -53,6 +71,8 @@ export default function MyAssetDetailsModal({ show, asset, assets = [], onOpen, 
                     </div>
 
                     <AssetSetField asset={asset} assets={assets} onOpen={onOpen} />
+
+                    {photo && <AssetPhoto key={photo} src={photo} name={asset.name} />}
 
                     <dl className="grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
                         {details.map(([label, value]) => (
@@ -132,10 +152,6 @@ export default function MyAssetDetailsModal({ show, asset, assets = [], onOpen, 
                         )}
                     </div>
                 )}
-
-                    {assetPhotoUrl(asset) && (
-                        <LoadingImage loadingClassName="h-48" src={photoSize(assetPhotoUrl(asset), 'medium')} alt={asset.name} onError={(event) => { event.currentTarget.hidden = true; }} className="mt-6 max-h-96 w-full rounded-lg border border-gray-200 bg-gray-50 object-contain" />
-                    )}
 
                     <div className="mt-6 flex justify-end">
                         <SecondaryButton type="button" onClick={onClose}>Close</SecondaryButton>
