@@ -235,7 +235,7 @@ export default function AssetMissingDetails({ assets, assetIds, ...props }) {
         <SidebarLayout activeModule="Assets" sidebarLinks={getAssetLinks(props.auth)} header={<h2 className="text-xl font-semibold leading-tight text-gray-800">Missing Details</h2>}>
             <Head title="Missing Details" />
             <div className="mx-auto max-w-[100rem] space-y-4 px-3 pb-6 pt-2 sm:px-6 lg:px-8">
-                {!assetRows.loading ? <MissingDetails {...props} assets={assetRows.rows} />
+                {!assetRows.loading ? <div className="loaded-in space-y-4"><MissingDetails {...props} assets={assetRows.rows} /></div>
                     : assetRows.failed ? <AssetRowsNotice rows={assetRows} />
                         : <LoadingDetails rows={assetRows} canAssign={props.canAssign} />}
             </div>
@@ -246,7 +246,7 @@ export default function AssetMissingDetails({ assets, assetIds, ...props }) {
 /** The outline of the page below: same cards, columns and row heights, so it does not jump when the assets are in. */
 function LoadingDetails({ rows, canAssign }) {
     const percent = (rows.received / rows.total) * 100;
-    const block = 'rounded bg-gray-200';
+    const block = 'loading-block rounded bg-gray-200';
     return (
         <>
             <section className="rounded-lg border border-gray-200 bg-white p-4 shadow">

@@ -715,12 +715,12 @@ html:not([data-clinic-theme=dark]) .clinic-shell .ticketing.ticket-faq-admin but
 .ticket-asset-panel p { margin: 3px 0; overflow-wrap: anywhere; }
 .ticket-asset-panel a { color: #4f3ee7; text-decoration: underline; }
 .ticket-asset-panel img { width: 96px; height: 96px; margin-top: 8px; border-radius: 6px; object-fit: cover; }
-.ticket-asset-panel form { margin-top: 10px; padding: 0; }
+.ticket-asset-panel form { margin-top: 10px; padding: 0; animation: settle-in 180ms ease-out; }
 .ticket-asset-steps { margin-top: 10px; }
 .ticket-asset-steps ol { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 6px; padding-left: 18px; list-style: decimal; }
 .ticket-asset-steps li { margin-right: 6px; }
 .ticket-asset-steps li.done { text-decoration: line-through; opacity: .7; }
-.ticket-asset-steps li[aria-current] { font-weight: 700; }
+.ticket-asset-steps li[aria-current] { font-weight: 700; animation: settle-in 220ms ease-out; }
 :root[data-clinic-theme="dark"] .ticket-asset-panel { border-color: var(--g-3a475f,#3a475f); }
 :root[data-clinic-theme="dark"] .ticket-asset-panel a { color: #a9b4ff; }
 .ticket-asset-link :is(label, input) { display: block; width: 100%; }

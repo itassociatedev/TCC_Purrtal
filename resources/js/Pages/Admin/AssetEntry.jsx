@@ -191,8 +191,8 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                             aria-valuenow={progress.withPhoto + progress.pending}
                             className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-gray-200"
                         >
-                            <div className="h-full bg-emerald-500" style={{ width: `${progress.total && !assetRows.loading ? (progress.withPhoto / progress.total) * 100 : 0}%` }} />
-                            <div className="h-full bg-amber-400" style={{ width: `${progress.total && !assetRows.loading ? (progress.pending / progress.total) * 100 : 0}%` }} />
+                            <div className={`h-full bg-emerald-500 ${assetRows.loading ? '' : 'bar-fill'}`} style={{ width: `${progress.total && !assetRows.loading ? (progress.withPhoto / progress.total) * 100 : 0}%` }} />
+                            <div className={`h-full bg-amber-400 ${assetRows.loading ? '' : 'bar-fill'}`} style={{ width: `${progress.total && !assetRows.loading ? (progress.pending / progress.total) * 100 : 0}%` }} />
                         </div>
                         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-bold text-gray-600">
                             <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />With photo <Figure loading={assetRows.loading}>{progress.withPhoto}</Figure></span>

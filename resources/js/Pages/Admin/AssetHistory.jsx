@@ -205,7 +205,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                         {['Asset', 'Tag', 'Branch', 'Archived', 'By', 'Reason', 'Photo', 'Restore'].map(label => <th key={label} className={th}>{label}</th>)}
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-gray-100">
+                                <tbody key={archived?.current_page} className="loaded-in divide-y divide-gray-100">
                                     {archivedRows.length === 0 ? <Empty colSpan={8}>{hasActiveFilters ? 'No archived assets match these filters.' : 'No archived assets yet.'}</Empty> : archivedRows.map(asset => (
                                         <StackRow key={asset.id} title={asset.name} note={asset.asset_tag}>
                                             <td data-label="Asset" className={`${td} font-bold text-gray-900`}><div className="cell-text">{asset.name}</div></td>
@@ -248,7 +248,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                         {['Asset', 'Tag', 'What changed', 'Changed by', 'When', 'Ticket'].map(label => <th key={label} className={th}>{label}</th>)}
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-gray-100">
+                                <tbody key={changes?.current_page} className="loaded-in divide-y divide-gray-100">
                                     {changeRows.length === 0 ? <Empty colSpan={6}>{hasActiveFilters ? 'No asset changes match these filters.' : 'No asset changes recorded yet. Every edit from now on shows here.'}</Empty> : changeRows.map(change => (
                                         <StackRow key={change.id} title={change.asset_name} note={change.asset_tag}>
                                             <td data-label="Asset" className={`${td} font-bold text-gray-900`}><div className="cell-text">{change.asset_name}</div></td>
@@ -281,7 +281,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                         {['Asset', 'Tag', 'Branch', 'Department', 'Added by', 'Added on'].map(label => <th key={label} className={th}>{label}</th>)}
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-gray-100">
+                                <tbody key={added?.current_page} className="loaded-in divide-y divide-gray-100">
                                     {addedRows.length === 0 ? <Empty colSpan={6}>{hasActiveFilters ? 'No added assets match these filters.' : 'No added assets recorded yet.'}</Empty> : addedRows.map(asset => (
                                         <StackRow key={asset.id} title={asset.name} note={asset.asset_tag}>
                                             <td data-label="Asset" className={`${td} font-bold text-gray-900`}><div className="cell-text">{asset.name}</div></td>
@@ -303,7 +303,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                         {['Type', 'Asset / Details', 'Sent by', 'Rejected', 'Rejected by', 'Reason'].map(label => <th key={label} className={th}>{label}</th>)}
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-gray-100">
+                                <tbody key={rejected?.current_page} className="loaded-in divide-y divide-gray-100">
                                     {rejectedRows.length === 0 ? <Empty colSpan={6}>{hasActiveFilters ? 'No rejected items match these filters.' : 'Nothing has been rejected.'}</Empty> : rejectedRows.map(item => (
                                         <StackRow key={item.key} title={item.kind === 'photo' ? (item.asset_name || 'New asset') : item.summary} note={item.kind === 'photo' ? (item.asset_tag || 'Photo submission') : (actionLabels[item.action] || item.action)}>
                                             <td data-label="Type" className={`${td} font-bold text-gray-900`}>{item.kind === 'photo' ? 'Photo submission' : (actionLabels[item.action] || item.action)}</td>
@@ -336,7 +336,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                         {['Request', 'Details', 'Requested by', 'Sent', 'Status', 'Reviewed by', 'Note'].map(label => <th key={label} className={th}>{label}</th>)}
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-gray-100">
+                                <tbody key={requests?.current_page} className="loaded-in divide-y divide-gray-100">
                                     {requestRows.length === 0 ? <Empty colSpan={7}>{hasActiveFilters ? 'No requests match these filters.' : 'No requests yet.'}</Empty> : requestRows.map(change => (
                                         <StackRow key={change.id} title={change.summary} note={`${actionLabels[change.action] || change.action} · ${change.status}`}>
                                             <td data-label="Request" className={`${td} font-bold text-gray-900`}>{actionLabels[change.action] || change.action}</td>

@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
 import AssetSetField from '@/Components/Assets/AssetSetField';
+import { LoadingImage } from '@/Components/Assets/Loading';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { ISSUE_TYPE_LABELS } from '@/Components/Assets/StaffAssetActionModal';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
@@ -133,7 +134,7 @@ export default function MyAssetDetailsModal({ show, asset, assets = [], onOpen, 
                 )}
 
                     {assetPhotoUrl(asset) && (
-                        <img src={assetPhotoUrl(asset)} alt={asset.name} onError={(event) => { event.currentTarget.hidden = true; }} className="mt-6 max-h-96 w-full rounded-lg border border-gray-200 bg-gray-50 object-contain" />
+                        <LoadingImage loadingClassName="h-48" src={assetPhotoUrl(asset)} alt={asset.name} onError={(event) => { event.currentTarget.hidden = true; }} className="mt-6 max-h-96 w-full rounded-lg border border-gray-200 bg-gray-50 object-contain" />
                     )}
 
                     <div className="mt-6 flex justify-end">

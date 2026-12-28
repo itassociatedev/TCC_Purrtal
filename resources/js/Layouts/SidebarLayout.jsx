@@ -6,10 +6,25 @@ import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown from '@/Components/Dropdown';
 import DevAccountSwitcher from '@/Components/DevAccountSwitcher';
 import FlashMessage from '@/Components/FlashMessage';
+import { AssetPageSkeleton, useOpeningAssetPage } from '@/Components/Assets/Loading';
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { cloneElement, useEffect, useRef, useState } from 'react';
 import { hasHRModuleAccess, moduleHasAccess, hasPermission, canViewModuleCard, getFirstAttendanceRoute } from '@/Config/navigation';
+
+let shownCount = null;
+
+/** Pops when the number changes, not each time a page opens. */
+function PendingCount({ count }) {
+    const [changed] = useState(() => shownCount !== null && shownCount !== count);
+    useEffect(() => { shownCount = count; }, [count]);
+    return (
+        <span className={`${changed ? 'number-pop' : ''} ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-bold tabular-nums text-white`}>
+            <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+            <span className="sr-only">{count} waiting for approval</span>
+        </span>
+    );
+}
 
 export default function SidebarLayout({
     header,
@@ -39,6 +54,7 @@ export default function SidebarLayout({
     };
 
     const { auth, devAccountSwitcher, pendingAssetApprovals = 0 } = usePage().props;
+    const openingAssetPage = useOpeningAssetPage();
     const [settingsOpen,setSettingsOpen]=useState(false);
     const [installPrompt, setInstallPrompt] = useState(null);
     const [supportsHomeScreenInstall, setSupportsHomeScreenInstall] = useState(false);
@@ -730,10 +746,7 @@ export default function SidebarLayout({
                                             <Link prefetch cacheFor="5s" href={link.href} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition ease-in-out duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 focus-visible:ring-offset-1 ${(activeSidebarLinkLabel ? link.label === activeSidebarLinkLabel : link.active) ? 'bg-gray-100 pl-3 font-bold text-gray-900 shadow-[inset_3px_0_0_#000]' : ''}`}>
                                                 {renderSidebarIcon(link)} <span>{link.label}</span>
                                                 {link.showsPendingApprovals && pendingAssetApprovals > 0 && (
-                                                    <span className="ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-bold tabular-nums text-white">
-                                                        <span aria-hidden="true">{pendingAssetApprovals > 99 ? '99+' : pendingAssetApprovals}</span>
-                                                        <span className="sr-only">{pendingAssetApprovals} waiting for approval</span>
-                                                    </span>
+                                                    <PendingCount key={pendingAssetApprovals} count={pendingAssetApprovals} />
                                                 )}
                                             </Link>
                                         )}
@@ -940,12 +953,13 @@ export default function SidebarLayout({
                 </header>
 
                 <main className="clinic-content flex-1 overflow-y-auto bg-gray-100 p-4 sm:p-6 lg:p-8">
+                    {openingAssetPage && <AssetPageSkeleton />}
                     {header && (
-                        <div className={`clinic-page-heading ${isAccountabilityModule ? 'mb-2' : 'mb-3 sm:mb-6'} rounded-lg bg-white p-4 shadow-sm ${headerClassName}`.trim()}>
+                        <div className={`clinic-page-heading ${openingAssetPage ? 'hidden' : ''} ${isAccountabilityModule ? 'mb-2' : 'mb-3 sm:mb-6'} rounded-lg bg-white p-4 shadow-sm ${headerClassName}`.trim()}>
                             {header}
                         </div>
                     )}
-                    <div className="clinic-page-body">{children}</div>
+                    <div className={`clinic-page-body ${openingAssetPage ? 'hidden' : ''}`}>{children}</div>
                 </main>
             </div>
         </div>

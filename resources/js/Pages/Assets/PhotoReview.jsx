@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
+import { LoadingImage } from '@/Components/Assets/Loading';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -212,7 +213,7 @@ export default function PhotoReview({
                                             onClick={() => setPreviewing(submission)}
                                             aria-label={`View larger photo for ${submission.asset?.asset_tag || 'asset'}`}
                                         >
-                                            <img
+                                            <LoadingImage
                                                 src={route('asset-photo-review.preview', submission.id)}
                                                 alt={`Submitted photo for ${submission.asset?.asset_tag || 'asset'}`}
                                                 className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
@@ -292,7 +293,8 @@ export default function PhotoReview({
                         </div>
                         <SecondaryButton onClick={() => setPreviewing(null)}>Close</SecondaryButton>
                     </div>
-                    <img
+                    <LoadingImage
+                        loadingClassName="h-[50dvh]"
                         src={route('asset-photo-review.preview', previewing.id)}
                         alt={`Large submitted photo for ${previewing.asset?.asset_tag || 'asset'}`}
                         className="mx-auto max-h-[75dvh] w-full rounded-lg bg-gray-100 object-contain"

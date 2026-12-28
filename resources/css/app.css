@@ -58,3 +58,26 @@ html[data-clinic-motion=off] .progress-unknown { width: 100%; opacity: .4; }
 /* A placeholder keeps its space but only shows when the wait is long enough to notice. */
 .placeholder-late { animation: placeholder-late 150ms ease-out 100ms both; }
 @keyframes placeholder-late { from { opacity: 0; } }
+
+
+/* Asset loading. Only opacity and transform move, so it stays smooth while the list is being read in. Without motion: still gray blocks. */
+.loading-block { animation: loading-block 1.4s ease-in-out infinite alternate; }
+@keyframes loading-block { from { opacity: 1; } to { opacity: .45; } }
+.loading-image { background-color: rgb(229 231 235) !important; }
+:root.dark .loading-image { background-color: var(--g-354153, #354153) !important; }
+.loaded-in { animation: loaded-in 220ms ease-out; }
+@keyframes loaded-in { from { opacity: 0; } }
+
+/* A light that runs along the real progress, so the bar does not look stuck between two parts of the list. */
+.progress-moving { position: relative; }
+.progress-moving::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / .55), transparent); animation: progress-moving 1.6s ease-in-out infinite; }
+@keyframes progress-moving { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+html[data-clinic-motion=off] .progress-moving::after { display: none; }
+
+/* Small touches on the asset pages: bars fill once, a notice settles in, a changed count pops. */
+.bar-fill { transform-origin: left; animation: bar-fill 500ms cubic-bezier(.22, 1, .36, 1); }
+@keyframes bar-fill { from { transform: scaleX(0); } }
+.settle-in { animation: settle-in 180ms ease-out; }
+@keyframes settle-in { from { opacity: 0; transform: translateY(-4px); } }
+.number-pop { animation: number-pop 320ms ease-out; }
+@keyframes number-pop { 40% { transform: scale(1.25); } }

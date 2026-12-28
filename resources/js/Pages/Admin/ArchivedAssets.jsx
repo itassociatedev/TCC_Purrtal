@@ -92,7 +92,7 @@ export default function ArchivedAssets({ auth, assets, total, filters, canRestor
                                         <th scope="col" className="px-2 py-4 text-left text-xs font-black uppercase tracking-tighter text-gray-500">Action</th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-gray-200 bg-white">
+                                <tbody key={assets.current_page} className="loaded-in divide-y divide-gray-200 bg-white">
                                     {assets.data.length === 0 ? (
                                         <tr>
                                             <td colSpan="10" className="px-4 py-12 text-center text-sm font-medium text-gray-500">

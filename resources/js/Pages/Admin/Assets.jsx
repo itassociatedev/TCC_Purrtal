@@ -6,6 +6,7 @@ import { newTaskId, trackTask } from '@/Utils/assetTasks';
 import useLeaveWarning from '@/Utils/useLeaveWarning';
 import SortTh, { useSort } from '@/Components/SortTh';
 import ProgressBar, { Figure } from '@/Components/Assets/ProgressBar';
+import { LoadingImage, LoadingRows } from '@/Components/Assets/Loading';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -1162,7 +1163,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                                 <span className="font-bold text-gray-700">{cond}</span>
                                                 <span className="font-bold text-gray-700"><Figure loading={assetRows.loading}>{count} <span className={assetRows.loading ? '' : 'text-gray-400'}>({percent}%)</span></Figure></span>
                                             </div>
-                                            <div className="w-full bg-gray-100 rounded-full h-2"><div className={`${colorClass} h-2 rounded-full`} style={{ width: `${assetRows.loading ? 0 : percent}%` }}></div></div>
+                                            <div className="w-full bg-gray-100 rounded-full h-2"><div className={`${colorClass} h-2 rounded-full ${assetRows.loading ? '' : 'bar-fill'}`} style={{ width: `${assetRows.loading ? 0 : percent}%` }}></div></div>
                                         </div>
                                     );
                                 })}
@@ -1210,7 +1211,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
 
                     {canSelectRows && selectedAssets.length > 0 && (
-                        <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center animate-fade-in-down">
+                        <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center settle-in">
                             <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canAssign && selectedAssets.length > 1 && selectedAssets.length <= 50 && <SecondaryButton onClick={() => setIsMakeSetOpen(true)} className="!py-1.5 !px-3 text-xs font-bold">Make a Set</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                         </div>
@@ -1255,7 +1256,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                         )}
                                     </tr>
                                 </thead>
-                                <tbody className="bg-white divide-y divide-gray-200">
+                                <tbody key={currentPage} className="loaded-in bg-white divide-y divide-gray-200">
                                     {(!Array.isArray(displayedAssets) || displayedAssets.length === 0) ? (
                                         <tr>
                                             <td colSpan="24" className="asset-list-main px-4 py-12 text-center">
@@ -1710,7 +1711,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 aria-label={`View full photo for ${viewingAsset?.name || 'this asset'}`}
                                 className="mb-6 flex w-full items-center gap-4 rounded-xl border border-gray-200 bg-gray-50 p-3 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
                             >
-                                <img
+                                <LoadingImage
                                     src={viewingAssetPhoto}
                                     alt=""
                                     className="h-20 w-24 shrink-0 rounded-lg border border-gray-200 bg-white object-cover"
@@ -1870,7 +1871,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                         </button>
                     </div>
                     <div className="flex min-h-[50vh] max-h-[78vh] items-center justify-center bg-black px-3 py-4 sm:px-6">
-                        <img
+                        <LoadingImage
+                            loadingClassName="h-[40vh] w-full max-w-xl"
                             src={viewingAssetPhoto}
                             alt={`${viewingAsset?.name || 'Asset'} (${viewingAsset?.asset_tag || ''})`}
                             className="max-h-[72vh] max-w-full rounded-lg object-contain"
@@ -1990,7 +1992,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                         <SecondaryButton type="button" onClick={() => loadSavedImports(savedImportsPage)} disabled={savedImportsLoading}>Refresh</SecondaryButton>
                     </div>
                     {savedImportsLoading && savedImports.length === 0 ? (
-                        <div role="status" className="placeholder-late py-12 text-center text-sm text-gray-500">Loading import history…</div>
+                        <LoadingRows className="mt-5" label="Loading import history…" />
                     ) : savedImports.length === 0 ? (
                         <div className="py-12 text-center text-sm text-gray-500">No saved imports yet.</div>
                     ) : (
