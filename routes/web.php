@@ -237,7 +237,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         $userRole = strtolower(trim($user->role->name ?? ''));
         $isGlobalViewer = $userRole === 'admin' || str_contains($userRole, 'director');
 
-        $query = App\Models\Announcement::with(['priorityLevel', 'branches', 'comments.user'])->latest();
+        $query = App\Models\Announcement::with(['priorityLevel', 'branches', 'comments.user:id,name,image_path'])->latest();
 
         if (!$isGlobalViewer) {
             $branchIds = [$user->branch_id];
@@ -248,12 +248,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 ->toArray();
 
             $allowedBranchIds = array_values(array_unique(array_filter(array_merge($branchIds, $rotating))));
-
-            \Illuminate\Support\Facades\Log::info('OVERVIEW RENDERED - Security Check:', [
-                'user' => $user->name,
-                'role' => $userRole,
-                'allowed_branches' => $allowedBranchIds
-            ]);
 
             if (empty($allowedBranchIds)) {
                 $query->where('id', 0);
@@ -277,7 +271,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         $userRole = strtolower(trim($user->role->name ?? ''));
         $isGlobalViewer = $userRole === 'admin' || str_contains($userRole, 'director');
 
-        $query = App\Models\Announcement::with(['priorityLevel', 'branches', 'comments.user'])->latest();
+        $query = App\Models\Announcement::with(['priorityLevel', 'branches', 'comments.user:id,name,image_path'])->latest();
 
         if (!$isGlobalViewer) {
             $branchIds = [$user->branch_id];
