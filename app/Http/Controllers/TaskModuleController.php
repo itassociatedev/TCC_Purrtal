@@ -20,7 +20,8 @@ class TaskModuleController extends Controller
     {
         $this->available();
         abort_unless($access->active($request->user()), 403);
-        if(!$request->filled('cursor'))app(\App\Services\TaskModuleRecurrence::class)->generate();
+        // Every open Tasks page polls this every 20 seconds; the scheduler also generates repeats, so once per 30 seconds is enough.
+        if(!$request->filled('cursor')&&\Illuminate\Support\Facades\Cache::add('task-recurrence-generated',1,30))app(\App\Services\TaskModuleRecurrence::class)->generate();
         $records = $access->visible($request->user())->withTrashed()->orderBy('id')->cursorPaginate(200);
         return response()->json(['records'=>$records->map(fn ($record) => $record->trashed() ? ['_serverKey'=>$record->client_key,'_deleted'=>true] : $record->document()),'next'=>$records->nextCursor()?->encode()]);
     }
