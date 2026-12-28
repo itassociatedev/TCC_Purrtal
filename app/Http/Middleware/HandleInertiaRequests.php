@@ -136,7 +136,9 @@ class HandleInertiaRequests extends Middleware
                     'email' => $user->email,
 
                     // Now we send the FULL role, position, and department objects to React!
-                    'role' => $user->role,
+                    // The role without its ACL rows: the browser reads the ACL from the
+                    // permission fields below, so sending every row again just adds weight.
+                    'role' => $user->role ? tap(clone $user->role)->unsetRelation('adminAcls') : null,
                     // Ticket views follow the HR position independently of portal ACL roles.
                     'ticketing_role' => \App\Services\TicketAccess::role($user),
                     'position' => $user->position,
