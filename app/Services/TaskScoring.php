@@ -21,7 +21,19 @@ class TaskScoring
         DB::table('task_scoring_states')->where('task_record_id',$record->id)->update(['result'=>json_encode($after),'updated_at'=>now()]);
         DB::table('task_scoring_audits')->insert(['task_record_id'=>$record->id,'policy_id'=>$state->policy_id,'actor_id'=>$actor->id,'event'=>'deletion_reversal','details'=>json_encode(['before'=>$before,'after'=>$after]),'created_at'=>now(),'updated_at'=>now()]);
     }
-    public static function ready(): bool { return Schema::hasTable('task_scoring_states'); }
+    // Once the table is known to exist it keeps existing, so ask the database only until then.
+    private static bool $tableReady = false;
+    public static function ready(): bool { return self::$tableReady || (self::$tableReady = Schema::hasTable('task_scoring_states')); }
+
+    // Scoring rows for a whole page of records, fetched in one query instead of one per record.
+    private static array $preloadedStates = [];
+    public static function preloadSnapshots(iterable $recordIds): void {
+        $ids=collect($recordIds)->map(fn($id)=>(int)$id)->unique()->values()->all();
+        if (!$ids || !self::ready()) return;
+        $found=DB::table('task_scoring_states')->whereIn('task_record_id',$ids)->get()->keyBy('task_record_id');
+        foreach ($ids as $id) self::$preloadedStates[$id]=$found->get($id) ?: false;
+    }
+    public static function forgetPreloadedSnapshots(): void { self::$preloadedStates=[]; }
     public static function policy(): object { return DB::table('task_scoring_policies')->orderByDesc('id')->first(); }
     private function person(?int $id, array $task): array {
         $u=$id ? User::find($id) : null;
@@ -29,7 +41,9 @@ class TaskScoring
     }
     public static function snapshot(TaskModuleRecord $record): array {
         if (!self::ready()) return ['eligible'=>false,'reason'=>'incomplete_records','earned_units'=>0,'allocations'=>[]];
-        $state=DB::table('task_scoring_states')->where('task_record_id',$record->id)->first();
+        $state=array_key_exists((int)$record->id,self::$preloadedStates)
+            ? (self::$preloadedStates[(int)$record->id] ?: null)
+            : DB::table('task_scoring_states')->where('task_record_id',$record->id)->first();
         return $state ? [...json_decode($state->result,true),'policy_version'=>$state->policy_id] : ['eligible'=>false,'reason'=>'incomplete_records','earned_units'=>0,'allocations'=>[]];
     }
     public function observe(TaskModuleRecord $record, User $actor, ?array $previous, bool $submission, bool $created=false, ?array $handover=null, ?int $overridePolicy=null): void {

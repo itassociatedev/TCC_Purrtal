@@ -23,7 +23,14 @@ class TaskModuleController extends Controller
         // Every open Tasks page polls this every 20 seconds; the scheduler also generates repeats, so once per 30 seconds is enough.
         if(!$request->filled('cursor')&&\Illuminate\Support\Facades\Cache::add('task-recurrence-generated',1,30))app(\App\Services\TaskModuleRecurrence::class)->generate();
         $records = $access->visible($request->user())->withTrashed()->orderBy('id')->cursorPaginate(200);
-        return response()->json(['records'=>$records->map(fn ($record) => $record->trashed() ? ['_serverKey'=>$record->client_key,'_deleted'=>true] : $record->document()),'next'=>$records->nextCursor()?->encode()]);
+        // One query for this page's scoring rows instead of one per task.
+        \App\Services\TaskScoring::preloadSnapshots($records->filter(fn ($record) => !$record->trashed())->modelKeys());
+        try {
+            $documents = $records->map(fn ($record) => $record->trashed() ? ['_serverKey'=>$record->client_key,'_deleted'=>true] : $record->document());
+        } finally {
+            \App\Services\TaskScoring::forgetPreloadedSnapshots();
+        }
+        return response()->json(['records'=>$documents,'next'=>$records->nextCursor()?->encode()]);
     }
     public function leaderboard(Request $request, TaskModuleAccess $access)
     {
