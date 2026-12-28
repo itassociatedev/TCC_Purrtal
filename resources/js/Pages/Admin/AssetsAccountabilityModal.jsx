@@ -209,7 +209,7 @@ export default function AssetsAccountabilityModal({ show, onClose, asset, users 
                                             value={search}
                                             onChange={event => setSearch(event.target.value)}
                                             onKeyDown={event => event.key === 'Escape' && setShowUserList(false)}
-                                            className="flex-1"
+                                            className="w-full sm:w-auto"
                                             placeholder="Search by name, position, branch, or department..."
                                         />
                                         <SecondaryButton type="button" onClick={() => { setSearch(''); setShowUserList(false); }}>Dismiss</SecondaryButton>

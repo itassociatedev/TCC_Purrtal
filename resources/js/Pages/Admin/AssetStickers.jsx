@@ -117,13 +117,13 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                         </div>
 
                         <div className="overflow-auto max-h-[550px] w-full relative">
-                            <table className="min-w-full table-auto divide-y divide-gray-200 relative">
+                            <table className="asset-list-table min-w-full table-auto divide-y divide-gray-200 relative">
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
-                                        <th className="px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200">
+                                        <th className="asset-list-main px-4 py-4 text-center w-6 whitespace-nowrap border-r border-gray-200">
                                             <input type="checkbox" aria-label="Select the rows on this page" title="Select the rows shown on this page" checked={allVisibleSelected} ref={el => { if (el) el.indeterminate = someVisibleSelected; }} onChange={toggleVisibleAssets} disabled={visibleIds.length === 0} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" />
                                         </th>
-                                        <SortTh col="name" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</SortTh>
+                                        <SortTh col="name" {...sorting} className="asset-list-main px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap pl-4">Asset Name</SortTh>
                                         <SortTh col="asset_tag" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Asset Tag / Number</SortTh>
                                         <SortTh col="branch" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Branch</SortTh>
                                         <SortTh col="department" {...sorting} className="px-4 py-4 text-left text-xs font-black text-gray-500 uppercase tracking-tighter whitespace-nowrap">Department</SortTh>
@@ -132,14 +132,19 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                                 <tbody key={currentPage} className="loaded-in bg-white divide-y divide-gray-200">
                                     {paginatedAssets.map(asset => (
                                         <tr key={asset.id} className={`hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${selectedAssets.includes(asset.id) ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
-                                            <td className="px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={() => toggleAsset(asset.id)} aria-label={`Select ${asset.name || 'asset'}`} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" /></td>
-                                            <td className="px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700"><div className="cell-text">{asset.name || 'Unnamed Asset'}</div></td>
+                                            <td className="asset-list-main px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={() => toggleAsset(asset.id)} aria-label={`Select ${asset.name || 'asset'}`} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" /></td>
+                                            <td className="asset-list-main px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700"><div className="cell-text">{asset.name || 'Unnamed Asset'}</div>
+                                                {/* Phone: the other columns do not fit, so they sit under the name. */}
+                                                <div className="mt-1 space-y-0.5 whitespace-normal text-xs font-normal text-gray-600 sm:hidden">
+                                                    <p className="font-mono font-bold">{asset.asset_tag || 'No Asset Tag'}</p>
+                                                    <p>{[asset.branch || 'Unassigned', asset.department].filter(Boolean).join(' · ')}</p>
+                                                </div></td>
                                             <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset.asset_tag || 'No Asset Tag'}</td>
                                             <td className="px-4 py-4 whitespace-nowrap font-black text-indigo-600">{asset.branch || 'Unassigned'}</td>
                                             <td className="px-4 py-4 whitespace-nowrap">{asset.department || '-'}</td>
                                         </tr>
                                     ))}
-                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="px-4 py-12 text-center text-sm text-gray-500">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets match your search or branch.'}</td></tr>}
+                                    {filteredAssets.length === 0 && <tr><td colSpan="5" className="asset-list-main px-4 py-12 text-center text-sm text-gray-500">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets match your search or branch.'}</td></tr>}
                                 </tbody>
                             </table>
                         </div>

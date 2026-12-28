@@ -50,6 +50,25 @@
     .asset-list-table :is(th, td).asset-list-main:nth-child(2) { width: 100%; }
 }
 
+/* Text links in a list on a phone: the words stay small, the area to tap is a full finger. */
+@media (max-width: 639px) {
+    .tap-link { display: inline-flex; min-height: 2.75rem; min-width: 2.75rem; align-items: center; justify-content: center; padding-inline: 0.75rem; }
+    .settings-table .cell-text { width: auto; max-width: none; }
+    .settings-table :is(th, td) { padding-inline: 0.75rem !important; }
+    .settings-table td:first-child { white-space: normal; }
+}
+
+/* Before and after on a phone: under each detail instead of beside it. */
+@media (max-width: 639px) {
+    .changes-table, .changes-table :is(tbody, tr, td) { display: block; }
+    .changes-table thead { display: none; }
+    .changes-table tr { padding-block: 0.5rem; }
+    .changes-table td { padding: 0.125rem 0 !important; overflow-wrap: anywhere; }
+    .changes-table td:first-child { font-weight: 600; }
+    .changes-table td[data-label] { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: 0.5rem; }
+    .changes-table td[data-label]::before { content: attr(data-label); font-weight: 400; opacity: 0.75; }
+}
+
 /* Page bar. No glow; without motion it is a still line for as long as the page loads. */
 :root { --page-bar: #4f46e5; }
 :root.dark { --page-bar: #818cf8; }

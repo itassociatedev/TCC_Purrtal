@@ -9,10 +9,10 @@ import PageNumberInput from '@/Components/PageNumberInput';
 export default function PaginationControls({ currentPage, totalPages, onChange, disabled = false, className = '' }) {
     const lastPage = Math.max(1, totalPages);
     return (
-        <div className={`flex items-center gap-2 ${className}`}>
-            <button type="button" disabled={disabled || currentPage <= 1} onClick={() => onChange(currentPage - 1)} className="rounded border px-3 py-2 text-xs disabled:opacity-40 sm:px-2 sm:py-1">Previous</button>
-            <span className="flex items-center gap-1 text-xs font-bold text-gray-600">Page <PageNumberInput value={currentPage} max={lastPage} onChange={onChange} /> of {lastPage}</span>
-            <button type="button" disabled={disabled || currentPage >= lastPage} onClick={() => onChange(currentPage + 1)} className="rounded border px-3 py-2 text-xs disabled:opacity-40 sm:px-2 sm:py-1">Next</button>
+        <div className={`flex flex-wrap items-center gap-1 sm:gap-2 ${className}`}>
+            <button type="button" disabled={disabled || currentPage <= 1} onClick={() => onChange(currentPage - 1)} className="rounded border px-2 py-2 text-xs disabled:opacity-40 sm:px-2 sm:py-1">Previous</button>
+            <span className="flex items-center gap-1 whitespace-nowrap text-xs font-bold text-gray-600">Page <PageNumberInput className="max-sm:w-11" value={currentPage} max={lastPage} onChange={onChange} /> of {lastPage}</span>
+            <button type="button" disabled={disabled || currentPage >= lastPage} onClick={() => onChange(currentPage + 1)} className="rounded border px-2 py-2 text-xs disabled:opacity-40 sm:px-2 sm:py-1">Next</button>
         </div>
     );
 }

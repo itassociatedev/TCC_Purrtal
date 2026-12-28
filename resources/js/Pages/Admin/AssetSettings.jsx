@@ -230,7 +230,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                             {activeSection === 'branchPrefix' && <p className="mb-3 shrink-0 text-sm text-gray-600">Set a unique 2–6 letter prefix for each branch. New asset tags will use the updated prefix; existing tags will stay unchanged.</p>}
 
                             <div className="h-[32rem] shrink-0 overflow-auto rounded-lg border border-gray-200">
-                                <table className="relative min-w-full table-auto divide-y divide-gray-200">
+                                <table className="settings-table relative min-w-full table-auto divide-y divide-gray-200">
                                     <thead className="sticky top-0 z-20 border-b border-gray-200 bg-gray-100 shadow-sm">
                                         <tr>
                                             <th scope="col" className="whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase tracking-tighter text-gray-500">{activeSection === 'location' ? 'Location' : activeSection === 'branchPrefix' ? 'Branch' : 'Option'}</th>
@@ -313,9 +313,9 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                                                         <td className="whitespace-nowrap px-4 py-2 font-mono font-bold text-gray-700">{item.code}</td>
                                                     </>}
                                                     <td className="whitespace-nowrap px-4 py-2 text-right">
-                                                        <div className="flex justify-end gap-3">
-                                                            <button type="button" onClick={() => startEditing(item)} disabled={protectedOption(item)} className="text-xs font-bold text-indigo-700 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Edit</button>
-                                                            {activeSection !== 'branchPrefix' && <button type="button" onClick={() => removeItem(item)} disabled={protectedOption(item)} className="text-xs font-bold text-red-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Remove</button>}
+                                                        <div className="-mr-3 flex justify-end sm:mr-0 sm:gap-3">
+                                                            <button type="button" onClick={() => startEditing(item)} disabled={protectedOption(item)} className="tap-link text-xs font-bold text-indigo-700 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Edit</button>
+                                                            {activeSection !== 'branchPrefix' && <button type="button" onClick={() => removeItem(item)} disabled={protectedOption(item)} className="tap-link text-xs font-bold text-red-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Remove</button>}
                                                         </div>
                                                     </td>
                                                 </tr>

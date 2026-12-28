@@ -108,7 +108,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
     }
 
     return (
-        <div className="space-y-4 border-t border-gray-200 p-4">
+        <div className="space-y-4 border-t border-gray-200 p-2 sm:p-4">
             {photos.length > 0 && (
                 <section>
                     <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Attached photo{photos.length > 1 ? 's' : ''}</h3>
@@ -149,28 +149,28 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
                     </div>
                 </section>
             )}
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {groupedFields.map(group => (
-                    <section key={group.title} className="rounded-lg border border-gray-200 bg-white p-4">
+                    <section key={group.title} className="rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
                         <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-gray-500">{group.title}</h3>
                         <dl className="space-y-2">
                             {group.values.map(detail => (
-                                <div key={detail.label} className="flex items-start justify-between gap-3 text-sm">
+                                <div key={detail.label} className="flex flex-wrap items-start justify-between gap-x-3 text-sm lg:flex-nowrap">
                                     <dt className="text-gray-500">{detail.label}</dt>
-                                    <dd className="text-right font-semibold text-gray-900">{detail.value}</dd>
+                                    <dd className="ml-auto max-w-full break-words text-right lg:min-w-0 font-semibold text-gray-900">{detail.value}</dd>
                                 </div>
                             ))}
                         </dl>
                     </section>
                 ))}
                 {additionalFields.length > 0 && (
-                    <section className="rounded-lg border border-gray-200 bg-white p-4">
+                    <section className="rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
                         <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-gray-500">Other request details</h3>
                         <dl className="space-y-2">
                             {additionalFields.map(detail => (
-                                <div key={detail.label} className="flex items-start justify-between gap-3 text-sm">
+                                <div key={detail.label} className="flex flex-wrap items-start justify-between gap-x-3 text-sm lg:flex-nowrap">
                                     <dt className="text-gray-500">{detail.label}</dt>
-                                    <dd className="break-all text-right font-semibold text-gray-900">{detail.value}</dd>
+                                    <dd className="ml-auto max-w-full break-all text-right font-semibold text-gray-900">{detail.value}</dd>
                                 </div>
                             ))}
                         </dl>
@@ -180,15 +180,15 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
             {units.length > 0 && (
                 <section>
                     <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Individual unit details</h3>
-                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {units.map((unit, index) => (
-                            <div key={index} className="rounded-lg border border-gray-200 bg-white p-4">
+                            <div key={index} className="rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
                                 <h4 className="mb-3 font-bold text-gray-800">{unit.title}</h4>
                                 <dl className="space-y-2">
                                     {unit.values.map(detail => (
-                                        <div key={detail.label} className="flex items-start justify-between gap-3 text-sm">
+                                        <div key={detail.label} className="flex flex-wrap items-start justify-between gap-x-3 text-sm lg:flex-nowrap">
                                             <dt className="text-gray-500">{detail.label}</dt>
-                                            <dd className="min-w-0 break-words text-right font-semibold text-gray-900">{detail.value}</dd>
+                                            <dd className="ml-auto max-w-full break-words text-right lg:min-w-0 font-semibold text-gray-900">{detail.value}</dd>
                                         </div>
                                     ))}
                                 </dl>
@@ -235,7 +235,7 @@ function HandoffControl({ type, id, holder, associates, onDone }) {
                 value={to}
                 onChange={event => setTo(event.target.value)}
                 aria-label="Hand this task to"
-                className="min-w-0 flex-1 rounded-md border-gray-300 py-1 text-xs shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                className="min-w-0 flex-1 basis-full rounded-md border-gray-300 py-1 text-xs shadow-sm sm:basis-0 focus:border-indigo-500 focus:ring-indigo-500"
             >
                 <option value="">Hand off to…</option>
                 {associates.map(associate => (
@@ -317,11 +317,11 @@ function MoreAssets({ changeId, shown, total }) {
 
 function ChangesTable({ rows, before, after, line }) {
     return (
-        <table className="mt-1 w-full table-fixed text-left text-sm">
+        <table className="changes-table mt-1 w-full table-fixed text-left text-sm">
             <thead><tr className="text-xs"><th className="w-40 py-1 pr-4 font-semibold">Detail</th><th className="py-1 pr-4 font-semibold">{before}</th><th className="py-1 font-semibold">{after}</th></tr></thead>
             <tbody>
                 {rows.map(row => (
-                    <tr key={row.label} className={`border-t align-top ${line}`}><td className="py-1.5 pr-4">{row.label}</td><td className="break-words py-1.5 pr-4">{row.now || 'Empty'}</td><td className="break-words py-1.5 font-semibold">{row.then || 'Empty'}</td></tr>
+                    <tr key={row.label} className={`border-t align-top ${line}`}><td className="py-1.5 pr-4">{row.label}</td><td data-label={before} className="break-words py-1.5 pr-4">{row.now || 'Empty'}</td><td data-label={after} className="break-words py-1.5 font-semibold">{row.then || 'Empty'}</td></tr>
                 ))}
             </tbody>
         </table>
@@ -498,7 +498,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                     )}
                     {rejecting && pending && canApprove && (
                         <div className="flex flex-wrap items-center gap-2">
-                            <input autoFocus value={note} onChange={event => setNote(event.target.value)} maxLength="1000" placeholder="Why are you rejecting this? (required)" className="min-w-0 flex-1 rounded-md border-gray-300 text-sm shadow-sm focus:border-red-400 focus:ring-red-400" />
+                            <input autoFocus value={note} onChange={event => setNote(event.target.value)} maxLength="1000" placeholder="Why are you rejecting this? (required)" className="min-w-0 flex-1 basis-full rounded-md border-gray-300 text-sm shadow-sm sm:basis-0 focus:border-red-400 focus:ring-red-400" />
                             <button type="button" disabled={busy || !note.trim()} onClick={() => send('reject', { note: note.trim() })} className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">Reject request</button>
                             <button type="button" onClick={() => { setRejecting(false); setNote(''); }} className="text-sm text-gray-500 hover:underline">Cancel</button>
                         </div>
@@ -965,11 +965,11 @@ export default function AssetApprovals({
                     </div>
 
                     <form onSubmit={event => { event.preventDefault(); openList('changes', requestView, filterForm); }} className="flex flex-wrap items-end gap-3 border-b border-gray-200 px-5 py-3 text-xs font-semibold text-gray-700">
-                        <label className="min-w-[14rem] flex-1">Search
+                        <label className="min-w-full flex-1 sm:min-w-[14rem]">Search
                             <input type="search" name="search" maxLength="120" value={filterForm.search || ''} onChange={setFilter} placeholder="Person, asset tag, asset name or note" className="mt-1 block w-full rounded-md border-gray-300 text-sm font-normal shadow-sm" />
                         </label>
-                        <label>Request type
-                            <select name="action" value={filterForm.action || ''} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm">
+                        <label className="max-w-full">Request type
+                            <select name="action" value={filterForm.action || ''} onChange={setFilter} className="mt-1 block max-w-full rounded-md border-gray-300 text-sm font-normal shadow-sm">
                                 <option value="">All types</option>
                                 {Object.entries(actionOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                             </select>

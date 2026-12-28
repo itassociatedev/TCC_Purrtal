@@ -73,9 +73,9 @@ export default function PhotoReview({
 
     const content = (
         <>
-        <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto sm:px-6 lg:px-8">
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-                <div className="p-6 border-b space-y-4">
+                <div className="p-4 sm:p-6 border-b space-y-4">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <h1 className="text-lg font-black text-gray-900">Photo submissions</h1>
@@ -129,7 +129,7 @@ export default function PhotoReview({
                     )}
                 </div>
 
-                <div className="p-6" id={tab === 'pending' ? 'pending-panel' : 'rejected-panel'} role="tabpanel" aria-labelledby={tab === 'pending' ? 'pending-tab' : 'rejected-tab'}>
+                <div className="p-4 sm:p-6" id={tab === 'pending' ? 'pending-panel' : 'rejected-panel'} role="tabpanel" aria-labelledby={tab === 'pending' ? 'pending-tab' : 'rejected-tab'}>
                     {rows.length === 0 ? (
                         <div className="text-center py-12">
                             <svg className="mx-auto h-12 w-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -239,9 +239,9 @@ export default function PhotoReview({
                                             {submission.submission_type === 'new_asset' ? 'New asset + photo' : submission.submission_type === 'asset_update' ? 'Asset update + photo' : 'Photo update'}
                                         </span>
                                         {reviewFields(submission).length > 0 && (
-                                            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 rounded-md border border-gray-200 bg-white p-3 text-xs">
+                                            <dl className="mt-3 grid grid-cols-1 min-[360px]:grid-cols-2 gap-x-3 gap-y-2 rounded-md border border-gray-200 bg-white p-3 text-xs">
                                                 {reviewFields(submission).map(([label, value]) => (
-                                                    <div key={label} className="min-w-0"><dt className="font-bold text-gray-400">{label}</dt><dd className="truncate font-semibold text-gray-700" title={String(value)}>{value}</dd></div>
+                                                    <div key={label} className="min-w-0"><dt className="font-bold text-gray-400">{label}</dt><dd className="break-words font-semibold text-gray-700 sm:truncate" title={String(value)}>{value}</dd></div>
                                                 ))}
                                             </dl>
                                         )}
@@ -253,7 +253,7 @@ export default function PhotoReview({
                                         </div>
 
                                         {canDecide ? (
-                                            <div className="mt-4 flex gap-2" role="group" aria-label="Photo actions">
+                                            <div className="mt-4 flex flex-wrap gap-2 sm:flex-nowrap" role="group" aria-label="Photo actions">
                                                 <button
                                                     type="button"
                                                     data-action="approve"

@@ -1290,9 +1290,9 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                                             </span>;
                                                         })() : (asset?.user?.name ? <span>{asset.user.name}</span> : (asset?.assigned_personnel ? <span>{asset.assigned_personnel}</span> : <span className="text-gray-400">-</span>));
                                             const actions = canManageAssets && <>
-                                                            {canEdit && <button onClick={() => openEditModal(asset)} className="text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
-                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
-                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
+                                                            {canEdit && <button onClick={() => openEditModal(asset)} className="tap-link text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
+                                                            {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="tap-link text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
+                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="tap-link text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
                                             </>;
                                             const pinBg = isSelected ? 'bg-indigo-50' : 'bg-white group-hover:bg-indigo-50';
 
@@ -1309,7 +1309,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                                         <p><span className="font-mono font-bold">{asset?.asset_tag}</span> · {asset?.condition || 'Unknown'} · {asset?.asset_status || 'New'}</p>
                                                         <p>{[getBranchValue(asset?.branch), asset?.area].filter(Boolean).join(' · ') || 'No location'}</p>
                                                         <p>Assigned to: {holder}</p>
-                                                        <div className="flex gap-5 pt-2">{actions}</div>
+                                                        <div className="-ml-3 flex flex-wrap pt-1">{actions}</div>
                                                     </div></td>
                                                 {visibleColumns.assetTag && <td className="px-4 py-4 font-mono whitespace-nowrap text-gray-600 font-bold">{asset?.asset_tag}</td>}
                                                 {visibleColumns.photo && <td className="px-4 py-4 whitespace-nowrap">{String(asset?.image_path || '').trim() ? <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-emerald-50 text-emerald-700 border-emerald-200">With photo</span> : <span className="px-2.5 py-1 inline-flex text-[10px] font-black tracking-widest uppercase rounded border bg-gray-50 text-gray-500 border-gray-200">No photo</span>}</td>}
