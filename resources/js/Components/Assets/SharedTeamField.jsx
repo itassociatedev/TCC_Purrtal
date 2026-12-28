@@ -2,7 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 
 /**
  * The people a shared asset belongs to. The server decides (App\Support\SharedTeam): the whole department in the
- * asset's branch. The leader can be chosen when there is more than one. People can be left out of this asset, except whoever leads the team.
+ * asset's branch. The leader can be chosen when there is more than one, or anyone when the team has none. A team leader cannot be left out.
  * excludedIds null means not loaded yet: the server answers with the ones saved for assetId.
  */
 export default function SharedTeamField({ branch = '', department = '', leaderId = '', onLeaderChange, assetId, excludedIds = null, onExcludedChange, error }) {
@@ -93,7 +93,7 @@ export default function SharedTeamField({ branch = '', department = '', leaderId
                             ))}
                         </ul>
                         {fixed.length > 0 && (
-                            <p className="mt-1 text-xs text-gray-500">{fixed.map(member => member.name).join(', ')} {fixed.length > 1 ? 'lead' : 'leads'} this team and cannot be removed.</p>
+                            <p className="mt-1 text-xs text-gray-500">{fixed.map(member => member.name).join(', ')} {fixed.length > 1 ? 'are team leaders' : 'is the team leader'} and cannot be removed.</p>
                         )}
                     </div>
                     {excluded.length > 0 && (

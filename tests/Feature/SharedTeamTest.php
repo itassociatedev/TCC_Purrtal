@@ -418,18 +418,27 @@ class SharedTeamTest extends TestCase
         $this->assertSame(['Mia Member'], $this->holderNames($asset));
     }
 
-    public function test_without_a_team_leader_the_next_in_rank_stays(): void
+    public function test_without_a_team_leader_everyone_can_be_changed(): void
     {
         $supervisor = $this->staff('Sue Supervisor', 'Cashier Supervisor');
-        $manager = $this->staff('Max Manager', 'Cashier Manager');
         $mia = $this->staff('Mia Member');
         $noel = $this->staff('Noel Member');
-        $kept = fn (User ...$team) => \App\Support\SharedTeam::without(User::with('position')->findMany(array_column($team, 'id')), array_column($team, 'id'))->pluck('name')->all();
+        $asset = $this->asset();
+        $this->actingAs($this->admin());
 
-        $this->assertSame(['Sue Supervisor'], $kept($supervisor, $manager, $mia));
-        $this->assertSame(['Max Manager'], $kept($manager, $mia));
-        // Nobody leads this team, so anyone can be left out, as long as somebody stays.
-        $this->assertSame(['Noel Member'], \App\Support\SharedTeam::without(User::with('position')->findMany([$mia->id, $noel->id]), [$mia->id])->pluck('name')->all());
+        // The supervisor is only the suggestion: anyone can be shown, and the supervisor can be left out.
+        $this->getJson(route('admin.assets.shared-team', ['branch' => 'Makati', 'department' => 'Cashier']))
+            ->assertJsonPath('fixed_ids', [])->assertJsonPath('leader_ids', [$supervisor->id, $mia->id, $noel->id]);
+        $this->post(route('admin.assets.accountability', $asset), ['type' => 'shared', 'team_leader_id' => $noel->id, 'excluded_user_ids' => [$supervisor->id]])->assertSessionHasNoErrors();
+        $this->assertSame(['Mia Member', 'Noel Member'], $this->holderNames($asset));
+        $this->assertSame($noel->id, (int) $asset->fresh()->user_id);
+
+        // The choice stays when staff change, until the team gets a team leader.
+        app(AssetAccountabilityService::class)->refreshTeams(['Cashier'], $this->ctx());
+        $this->assertSame($noel->id, (int) $asset->fresh()->user_id);
+        $leader = $this->staff('Lea Leader', 'Cashier Team Leader');
+        app(AssetAccountabilityService::class)->refreshTeams(['Cashier'], $this->ctx());
+        $this->assertSame($leader->id, (int) $asset->fresh()->user_id);
     }
 
     public function test_removed_people_stay_out_after_archive_and_restore_and_are_forgotten_once_unassigned(): void
