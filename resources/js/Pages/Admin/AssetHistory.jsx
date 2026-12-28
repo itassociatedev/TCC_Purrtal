@@ -7,6 +7,7 @@ import { ServerPagination } from '@/Components/PaginationControls';
 import { getAssetLinks } from '@/Config/navigation';
 import { photoSize } from '@/Utils/assetPhotoUrl';
 import useConfirm from '@/Utils/useConfirm';
+import { PhotoButton } from '@/Components/Assets/PhotoViewer';
 
 const formatDate = value => value ? new Date(value).toLocaleString() : '—';
 
@@ -224,9 +225,7 @@ export default function AssetHistory({ counts = {}, added, archived, requests, r
                                             <td data-label="Reason" className={td}>{asset.archive_reason === 'import_reversal' ? 'Import archived' : 'Archived'}</td>
                                             <td data-label="Photo" className={td}>
                                                 {asset.proof_url ? (
-                                                    <a href={asset.proof_url} target="_blank" rel="noreferrer">
-                                                        <img loading="lazy" src={photoSize(asset.proof_url, 'small')} alt={`Photo of ${asset.name}`} className="h-10 w-10 rounded object-cover" />
-                                                    </a>
+                                                    <PhotoButton src={photoSize(asset.proof_url, 'small')} fullSrc={asset.proof_url} name={asset.name} tag={asset.asset_tag} className="h-10 w-10 rounded object-cover" />
                                                 ) : '—'}
                                             </td>
                                             <td data-label="Restore" className={td}>

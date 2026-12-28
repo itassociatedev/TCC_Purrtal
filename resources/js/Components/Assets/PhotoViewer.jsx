@@ -11,10 +11,32 @@ export default function PhotoViewer({ photo, onClose }) {
     const last = useRef(photo);
     if (photo) last.current = photo;
 
+    // React passes clicks and keys on to the row or window this sits in, which would fold or close it too.
+    const closeOnEscape = event => {
+        event.stopPropagation();
+        if (event.key === 'Escape') onClose();
+    };
+
     return (
-        <Modal show={Boolean(photo)} onClose={onClose} maxWidth="7xl" layer="z-[70]">
-            {last.current && <LargePhoto {...last.current} onClose={onClose} />}
-        </Modal>
+        <div className="contents" onClick={event => event.stopPropagation()} onKeyDown={closeOnEscape}>
+            <Modal show={Boolean(photo)} onClose={onClose} maxWidth="7xl" layer="z-[70]">
+                {last.current && <LargePhoto {...last.current} onClose={onClose} />}
+            </Modal>
+        </div>
+    );
+}
+
+/** A small photo that opens the large view. className styles the small photo. */
+export function PhotoButton({ src, fullSrc, name, tag, className }) {
+    const [open, setOpen] = useState(false);
+
+    return (
+        <>
+            <button type="button" aria-label={`View the photo of ${name} larger`} onClick={() => setOpen(true)} className="block max-w-full cursor-zoom-in rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                <img loading="lazy" src={src} alt={`Photo of ${name}`} className={className} />
+            </button>
+            <PhotoViewer photo={open ? { src, fullSrc, name, tag } : null} onClose={() => setOpen(false)} />
+        </>
     );
 }
 

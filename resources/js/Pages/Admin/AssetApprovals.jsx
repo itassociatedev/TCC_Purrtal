@@ -15,6 +15,7 @@ import { trackTask } from '@/Utils/assetTasks';
 import RequestAssets from '@/Components/Assets/RequestAssets';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
 import useConfirm from '@/Utils/useConfirm';
+import { PhotoButton } from '@/Components/Assets/PhotoViewer';
 
 const localDateTime = date => {
     const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -115,9 +116,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
                     <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Attached photo{photos.length > 1 ? 's' : ''}</h3>
                     <div className="flex flex-wrap gap-3">
                         {photos.map((file, index) => (
-                            <a key={`${file.name}-${index}`} href={file.download_url} target="_blank" rel="noreferrer" title={`${file.name} — open full size`}>
-                                <img src={file.download_url} alt={file.name} className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-white object-contain" />
-                            </a>
+                            <PhotoButton key={`${file.name}-${index}`} src={file.download_url} name={file.name} className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-white object-contain" />
                         ))}
                     </div>
                 </section>
@@ -587,9 +586,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
                 <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 xl:pl-[3.75rem]">
                     <div className="flex flex-wrap items-start gap-4">
                         {row.photo_url && (
-                            <a href={row.photo_url} target="_blank" rel="noreferrer" title="Open full photo">
-                                <img src={row.photo_url} alt="" className="h-24 w-24 rounded-lg border border-gray-200 object-cover" />
-                            </a>
+                            <PhotoButton src={row.photo_url} name={row.asset_name || 'this asset'} tag={row.asset_tag} className="h-24 w-24 rounded-lg border border-gray-200 object-cover" />
                         )}
                         <div className="min-w-[14rem] flex-1 space-y-1 text-sm text-gray-700">
                             <p className="font-semibold text-gray-900">

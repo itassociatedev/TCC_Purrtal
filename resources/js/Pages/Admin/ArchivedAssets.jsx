@@ -9,6 +9,7 @@ import PaginationControls from '@/Components/PaginationControls';
 import { nextSort } from '@/Utils/sortRows.mjs';
 import { photoSize } from '@/Utils/assetPhotoUrl';
 import useConfirm from '@/Utils/useConfirm';
+import { PhotoButton } from '@/Components/Assets/PhotoViewer';
 
 export default function ArchivedAssets({ auth, assets, total, filters, canRestore = false }) {
     useLiveProps(['assets'], ['assets', 'total']);
@@ -123,9 +124,7 @@ export default function ArchivedAssets({ auth, assets, total, filters, canRestor
                                             </td>
                                             <td data-label="Photo" className="px-2 py-4">
                                                 {asset.proof_url ? (
-                                                    <a href={asset.proof_url} target="_blank" rel="noreferrer">
-                                                        <img loading="lazy" src={photoSize(asset.proof_url, 'small')} alt={`Photo of ${asset.name}`} className="h-12 w-12 rounded object-cover" />
-                                                    </a>
+                                                    <PhotoButton src={photoSize(asset.proof_url, 'small')} fullSrc={asset.proof_url} name={asset.name} tag={asset.asset_tag} className="h-12 w-12 rounded object-cover" />
                                                 ) : '-'}
                                             </td>
                                             <td data-label="Action" className="px-2 py-4">

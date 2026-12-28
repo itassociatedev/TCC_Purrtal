@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, router, usePage } from '@inertiajs/react';
 import BrokenPhotoField from '@/Components/Assets/BrokenPhotoField';
 import { becomesBroken, statusFor } from '@/Utils/assetFindings.mjs';
+import { PhotoButton } from '@/Components/Assets/PhotoViewer';
 
 const STEPS = ['Get the asset and check it', 'Confirm return', 'Approval in Asset Approvals', 'Resolve this ticket'];
 
@@ -75,7 +76,7 @@ export default function TicketAssetPanel({ asset, staff = false, ticketDone = fa
             <p><strong>{asset.can_open ? <Link href={route('admin.assets.index', { view_asset: asset.asset_id })}>{asset.asset_tag}</Link> : asset.asset_tag}</strong> · {asset.asset_name}</p>
             <p>{[asset.branch, asset.condition && `Condition: ${asset.condition}`, asset.asset_status && `Status: ${asset.asset_status}`, `Held by: ${asset.holder || 'no one'}`].filter(Boolean).join(' · ')}</p>
         </> : <p>This asset is no longer in the active list. It may have been archived.</p>}
-        {asset.photo_url && <a href={asset.photo_url} target="_blank" rel="noreferrer"><img src={asset.photo_url} alt="Photo sent with the request" /></a>}
+        {asset.photo_url && <PhotoButton src={asset.photo_url} name={asset.asset_name || 'this asset'} tag={asset.asset_tag} />}
         {asset.not_approved && <p className="ticket-error" role="alert">The return was not approved: {asset.not_approved}</p>}
         {guided && asset.kind === 'return' && asset.status !== 'rejected' && <ReturnSteps asset={asset} />}
         {guided && asset.kind === 'return' && asset.status === 'rejected' && <p role="status"><strong>Next:</strong> The employee keeps the asset. Resolve this ticket.</p>}
