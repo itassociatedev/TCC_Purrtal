@@ -194,6 +194,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     });
     const [activeTab, setActiveTab] = useState('overview');
     const [filters, setFilters] = useState(createFilterState);
+    // Phones and tablets only: the filters stay folded until asked for. Wide screens always show them.
+    const [filtersOpen, setFiltersOpen] = useState(false);
     const activeFilters = filters;
     const updateActiveFilter = (key, value) => {
         setFilters(previous => ({ ...previous, [key]: value }));
@@ -624,17 +626,29 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         </div>
     );
 
+    const filterCount = [filterCategory, filterDept, filterBranch, filterCondition, filterWarranty, filterPersonnel, filterAcknowledgment, filterClearance, filterPhoto, dateRangeType !== 'All Time']
+        .filter(Boolean).length;
+    // Below lg both rows melt into one two-column grid: search first, then the Filters button, then the filters it opens.
+    const foldedOnPhone = filtersOpen ? '' : 'max-lg:hidden';
+
     const renderFilterPanel = () => (
-        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm mb-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4 items-end">
-            <div className="w-full">
+        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm mb-6 grid grid-cols-2 gap-4 items-end lg:block">
+            <button type="button" aria-expanded={filtersOpen} aria-controls="asset-filters" onClick={() => setFiltersOpen(open => !open)} className="lg:hidden -order-1 col-span-2 flex min-h-[44px] items-center justify-between rounded-md border border-gray-300 bg-white px-4 text-sm font-bold text-gray-700 shadow-sm">
+                <span className="flex items-center gap-2">
+                    Filters
+                    {filterCount > 0 && <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-xs font-black text-white">{filterCount}<span className="sr-only"> in use</span></span>}
+                </span>
+                <svg aria-hidden="true" className={`h-4 w-4 transition-transform motion-reduce:transition-none ${filtersOpen ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            <div id="asset-filters" className={`${filtersOpen ? 'contents' : 'hidden'} lg:grid lg:grid-cols-4 xl:grid-cols-7 lg:gap-4 lg:items-end`}>
+            <div className={`w-full ${dateRangeType === 'Custom Range' ? 'max-lg:col-span-2' : ''}`}>
                 <InputLabel value="Date Range" className="font-black tracking-tighter text-xs" />
                 <select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={dateRangeType} onChange={e => { updateActiveFilter('dateRangeType', e.target.value); setCurrentPage(1); if (e.target.value !== 'Custom Range') { updateActiveFilter('customStartDate', ''); updateActiveFilter('customEndDate', ''); } }}>
                     <option value="All Time">All Time</option><option value="Today">Today</option><option value="This Week">This Week</option><option value="This Month">This Month</option><option value="This Year">This Year</option><option value="Custom Range">Custom Range</option>
                 </select>
             </div>
             {dateRangeType === 'Custom Range' && (
-                <div className="col-span-1 sm:col-span-2 flex items-end gap-2">
+                <div className="col-span-2 flex items-end gap-2">
                     <div className="min-w-0 flex-1"><InputLabel value="From" className="font-black tracking-tighter text-xs" /><input type="date" className="mt-1 block w-full min-w-0 border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={customStartDate} onChange={e => { updateActiveFilter('customStartDate', e.target.value); setCurrentPage(1); }} /></div>
                     <div className="min-w-0 flex-1"><InputLabel value="To" className="font-black tracking-tighter text-xs" /><input type="date" className="mt-1 block w-full min-w-0 border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={customEndDate} onChange={e => { updateActiveFilter('customEndDate', e.target.value); setCurrentPage(1); }} /></div>
                 </div>
@@ -660,19 +674,19 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </select>
                 </div>
             )}
-            <button type="button" onClick={clearAllFilters} title="Remove All Filters" className="w-full min-w-0 truncate text-xs font-black uppercase tracking-wider text-gray-600 hover:text-indigo-800 bg-white px-4 py-2 rounded shadow-sm border border-gray-300">Remove All Filters</button>
+            <button type="button" onClick={clearAllFilters} title="Remove All Filters" className="max-lg:order-last max-lg:col-span-2 max-lg:min-h-[44px] w-full min-w-0 truncate text-xs font-black uppercase tracking-wider text-gray-600 hover:text-indigo-800 bg-white px-4 py-2 rounded shadow-sm border border-gray-300">Remove All Filters</button>
             </div>
             {activeTab === 'assetList' && (
-                <div className="flex flex-wrap gap-4 items-end mt-4 pt-4 border-t border-gray-200">
-                    <div className="flex-1 min-w-[240px]"><InputLabel value="Search Assets" className="font-black tracking-tighter text-xs" /><TextInput className="w-full mt-1 text-xs font-bold" placeholder="Search by name, tag, serial, model, or personnel..." value={search} onChange={e => { updateActiveFilter('search', e.target.value); setCurrentPage(1); }} /></div>
-                    <div className="w-36">
+                <div className="contents lg:flex lg:flex-wrap lg:gap-4 lg:items-end lg:mt-4 lg:pt-4 lg:border-t lg:border-gray-200">
+                    <div className="max-lg:-order-2 max-lg:col-span-2 flex-1 lg:min-w-[240px]"><InputLabel value="Search Assets" className="font-black tracking-tighter text-xs" /><TextInput className="w-full mt-1 text-xs font-bold" placeholder="Search by name, tag, serial, model, or personnel..." value={search} onChange={e => { updateActiveFilter('search', e.target.value); setCurrentPage(1); }} /></div>
+                    <div className={`${foldedOnPhone} lg:w-36`}>
                         <InputLabel value="Warranty" className="font-black tracking-tighter text-xs" />
                         <select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterWarranty} onChange={e => { updateActiveFilter('filterWarranty', e.target.value); setCurrentPage(1); }}>
                             <option value="">All</option><option value="Valid">Valid Warranty</option><option value="Expired">Expired</option>
                         </select>
                     </div>
                     {acknowledgmentEnabled && (
-                    <div className="w-44">
+                    <div className={`${foldedOnPhone} lg:w-44`}>
                         <InputLabel htmlFor="filter-acknowledgment" value="Acknowledgment" className="font-black tracking-tighter text-xs" />
                         <select id="filter-acknowledgment" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterAcknowledgment} onChange={e => { updateActiveFilter('filterAcknowledgment', e.target.value); setCurrentPage(1); }}>
                             <option value="">All</option><option value="pending">Pending acknowledgment</option><option value="acknowledged">Acknowledged</option>
@@ -680,14 +694,14 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
                     )}
                     {canRecordPaperAcknowledgment && (
-                        <div className="w-52">
+                        <div className={`${foldedOnPhone} lg:w-52`}>
                             <InputLabel htmlFor="filter-clearance" value="Clearance" className="font-black tracking-tighter text-xs" />
                             <select id="filter-clearance" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterClearance} onChange={e => { updateActiveFilter('filterClearance', e.target.value); setCurrentPage(1); }}>
                                 <option value="">All</option><option value="disabled">Held by disabled employees</option><option value="leader">Needs new leader</option>
                             </select>
                         </div>
                     )}
-                    {renderColumnSelector()}
+                    <div className={foldedOnPhone}>{renderColumnSelector()}</div>
                 </div>
             )}
         </div>
