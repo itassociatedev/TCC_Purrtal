@@ -1,4 +1,4 @@
-import settingsIcon from '@/Assets/settings.png';
+import settingsIcon from '@/Assets/settings.webp';
 import ConfirmModal from '@/Components/ConfirmModal';
 import { getAdminLinks, canEditModule, canDeleteModule, canViewModule } from "@/Config/navigation";
 import SidebarLayout from '@/Layouts/SidebarLayout';
