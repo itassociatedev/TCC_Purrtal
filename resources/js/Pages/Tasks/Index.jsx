@@ -766,7 +766,7 @@ function TaskWorkspace() {
       }catch(error){if(!stopped)setNotice(error.response?.data?.message||'Task server could not be reached. Your browser copy is preserved.');}
       finally{loading=false;}
     };
-    refresh();const timer=setInterval(()=>{if(!document.hidden)refresh();},20000);window.addEventListener('focus',refresh);
+    refresh();const timer=setInterval(refresh,20000);window.addEventListener('focus',refresh);
     return()=>{stopped=true;clearInterval(timer);window.removeEventListener('focus',refresh);};
   },[taskServerEnabled,auth.user.id]);
   const canReviewTask = task => task.status==='Pending Approval'&&task.approvalReviewer ? canApproveTaskRequest(task,previewScope) : (!isWeeklyReport(task) || weeklyReviewAllowed) && task.assignee !== actor?.name && (task.status!=='Pending Review'||task.submittedBy!==actor?.name) && (!isEmployee || canReviewCollaborativeChild(task, tasks, previewScope));

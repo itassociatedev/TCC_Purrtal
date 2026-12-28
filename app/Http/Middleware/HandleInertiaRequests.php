@@ -106,23 +106,6 @@ class HandleInertiaRequests extends Middleware
         }
 
         $permissions = $this->getPermissionStrings($user);
-
-        // One grouped query for all four notification counts, instead of four separate COUNT queries per page.
-        $counts = ['portal_total' => 0, 'portal_unread' => 0, 'ticket_unread' => 0];
-        if ($user) {
-            $row = $user->notifications()
-                ->toBase()
-                ->selectRaw('SUM(CASE WHEN type <> ? THEN 1 ELSE 0 END) AS portal_total', [\App\Notifications\TicketNotification::class])
-                ->selectRaw('SUM(CASE WHEN type <> ? AND read_at IS NULL THEN 1 ELSE 0 END) AS portal_unread', [\App\Notifications\TicketNotification::class])
-                ->selectRaw('SUM(CASE WHEN type = ? AND read_at IS NULL THEN 1 ELSE 0 END) AS ticket_unread', [\App\Notifications\TicketNotification::class])
-                ->first();
-            $counts = [
-                'portal_total' => (int) ($row->portal_total ?? 0),
-                'portal_unread' => (int) ($row->portal_unread ?? 0),
-                'ticket_unread' => (int) ($row->ticket_unread ?? 0),
-            ];
-        }
-
         $devSwitcherEmail = config('app.dev_switcher_email', env('DEV_ACCOUNT_SWITCHER_EMAIL', 'itassociate@catclinic.ph'));
         $devSwitcherEnabled = app()->environment(['local', 'testing'])
             && $user
@@ -172,13 +155,13 @@ class HandleInertiaRequests extends Middleware
                 'notifications' => $user ? \App\Http\Controllers\NotificationController::portalNotifications($user)->latest()->take(20)->get() : [],
 
                 // FIX: Matched the key to your React code
-                'unreadNotificationsCount' => $counts['portal_unread'],
+                'unreadNotificationsCount' => $user ? \App\Http\Controllers\NotificationController::portalNotifications($user)->whereNull('read_at')->count() : 0,
 
                 // Regular-feed totals must match its filtered rows and pagination.
                 // Ticket alerts have their own bell, including for non-IT requesters.
                 'ticketNotifications' => $user ? $user->notifications()->where('type', \App\Notifications\TicketNotification::class)->latest()->take(30)->get() : [],
-                'ticketUnreadNotificationsCount' => $counts['ticket_unread'],
-                'totalNotificationsCount' => $counts['portal_total'],
+                'ticketUnreadNotificationsCount' => $user ? $user->notifications()->where('type', \App\Notifications\TicketNotification::class)->whereNull('read_at')->count() : 0,
+                'totalNotificationsCount' => $user ? \App\Http\Controllers\NotificationController::portalNotifications($user)->count() : 0,
 
                 // 🟢 NEW: Global visibility flag for the Asset Management module
                 'has_department_assets' => $hasDepartmentAssets,
@@ -318,11 +301,10 @@ class HandleInertiaRequests extends Middleware
             ];
         }
 
-        // Check ACL permissions for asset management. userProps() already loaded
-        // role.adminAcls, so read that instead of running another query per page.
-        $aclPermission = $role->relationLoaded('adminAcls')
-            ? $role->adminAcls->first(fn ($acl) => strtolower(trim($acl->module)) === 'asset_management')
-            : $role->adminAcls()->whereRaw('LOWER(TRIM(module)) = ?', ['asset_management'])->first();
+        // Check ACL permissions for asset management
+        $aclPermission = $role->adminAcls()
+            ->whereRaw('LOWER(TRIM(module)) = ?', ['asset_management'])
+            ->first();
 
         $level = $aclPermission ? strtolower(trim($aclPermission->permission_level)) : 'no_access';
 

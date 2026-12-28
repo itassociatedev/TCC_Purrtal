@@ -206,7 +206,7 @@ export default function SidebarLayout({
             } catch (error) { console.error('Unable to refresh IT notifications', error); }
         };
         refresh();
-        const timer = setInterval(refresh, 20000);
+        const timer = setInterval(refresh, 10000);
         window.addEventListener('focus', refresh);
         return () => { stopped = true; clearInterval(timer); window.removeEventListener('focus', refresh); };
     }, [isItUser, auth?.user?.id, ticketPreviewPerson]);

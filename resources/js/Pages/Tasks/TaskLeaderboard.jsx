@@ -20,7 +20,7 @@ export default function TaskLeaderboard({tasks,today,employees=[],fixedBranch=''
  useEffect(()=>{
   if(!serverEnabled){setServerRecords(null);return;}
   let stopped=false;
-  const refresh=async()=>{if(document.hidden)return;try{const response=await window.axios.get(route('tasks.records.leaderboard',{},false),{params:{today}});if(!stopped)setServerRecords(response.data.records||[]);}catch{if(!stopped)setServerRecords([]);}};
+  const refresh=async()=>{try{const response=await window.axios.get(route('tasks.records.leaderboard',{},false),{params:{today}});if(!stopped)setServerRecords(response.data.records||[]);}catch{if(!stopped)setServerRecords([]);}};
   refresh();const timer=setInterval(refresh,20000);
   return()=>{stopped=true;clearInterval(timer);};
  },[serverEnabled,today]);

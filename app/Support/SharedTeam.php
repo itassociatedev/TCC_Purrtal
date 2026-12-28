@@ -123,7 +123,7 @@ final class SharedTeam
     {
         $code = AssetTagGenerator::mainBranchCode($branch);
 
-        return $code === null ? null : Branch::cachedAll()
+        return $code === null ? null : Branch::all()
             ->first(fn (Branch $row) => AssetTagGenerator::codeForBranch($row->name) === $code)?->id;
     }
 }

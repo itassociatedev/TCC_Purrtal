@@ -23,7 +23,7 @@ class AnnouncementController extends Controller
     {
         $announcements = Announcement::with(['branches', 'priorityLevel', 'comments.user'])->latest()->get();
 
-        $branches = Branch::cachedAll();
+        $branches = Branch::all();
 
         $priorities = PriorityLevel::all();
 
