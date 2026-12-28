@@ -30,3 +30,21 @@ it('prints the main branch, not the first branch in the list', function () {
 
     expect($pdf)->toContain('(Alabang)')->not->toContain('Greenhills');
 });
+
+it('leaves out an accountability section that has no assets', function (array $personal, array $shared, array $shown, array $hidden) {
+    $user = (object) ['name' => 'Ana', 'department' => null, 'branches' => collect()];
+    $pdf = app(AssetAccountabilityFormPdfService::class)->render([['user' => $user, 'personal' => $personal, 'shared' => $shared]]);
+
+    expect($pdf)->toContain('(Accountability Statement)');
+    foreach ($shown as $text) {
+        expect($pdf)->toContain($text);
+    }
+    foreach ($hidden as $text) {
+        expect($pdf)->not->toContain($text);
+    }
+})->with([
+    'individual only' => fn () => [[formAsset(1)], [], ['(Individual Accountability)'], ['(Shared Accountability)', 'No assets listed.']],
+    'shared only' => fn () => [[], [formAsset(1)], ['(Shared Accountability)'], ['(Individual Accountability)', 'No assets listed.']],
+    'both' => fn () => [[formAsset(1)], [formAsset(2)], ['(Individual Accountability)', '(Shared Accountability)'], ['No assets listed.']],
+    'neither' => fn () => [[], [], ['No assets listed.'], ['(Individual Accountability)', '(Shared Accountability)']],
+]);

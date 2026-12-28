@@ -26,22 +26,37 @@ function accountabilityPdfAsset(int $number, string $remarks = ''): object
     ];
 }
 
-it('renders the empty state and acknowledgment without assigned assets', function () {
+it('leaves out both sections and says so when no assets are assigned', function () {
     $pdf = app(AccountabilityPdfService::class)->render(accountabilityPdfUser(), collect(), collect());
 
     expect($pdf)->toStartWith('%PDF-1.4')
-        ->toContain('Individual Accountability')
-        ->toContain('Shared Accountability')
+        ->toContain('No assets listed.')
         ->toContain('Acknowledgment')
         ->toContain('Employee Signature:')
         ->toContain('IT Dept. Representative:')
         ->toContain('Date:')
         ->toContain('%%EOF')
-        ->and(substr_count($pdf, ' re S'))->toBe(10)
-        ->and(substr_count($pdf, 'Serial Number'))->toBe(2);
-
-    expect(str_contains($pdf, 'Serial Number / Model'))->toBeFalse();
+        ->not->toContain('Individual Accountability')
+        ->not->toContain('Shared Accountability')
+        ->and(substr_count($pdf, ' re S'))->toBe(0);
 });
+
+it('leaves out the section that has no assets', function (string $filled, string $empty) {
+    $assets = collect([accountabilityPdfAsset(1)]);
+    $pdf = app(AccountabilityPdfService::class)->render(
+        accountabilityPdfUser(),
+        $filled === 'Individual' ? $assets : collect(),
+        $filled === 'Shared' ? $assets : collect(),
+    );
+
+    expect($pdf)->toContain("$filled Accountability")
+        ->toContain('GH-00001')
+        ->toContain('Acknowledgment')
+        ->toContain('Employee Signature:')
+        ->not->toContain("$empty Accountability")
+        ->not->toContain('No assets listed.')
+        ->and(substr_count($pdf, '(Serial Number)'))->toBe(1);
+})->with([['Individual', 'Shared'], ['Shared', 'Individual']]);
 
 it('renders a row only for each listed asset', function () {
     $pdf = app(AccountabilityPdfService::class)->render(
@@ -50,7 +65,7 @@ it('renders a row only for each listed asset', function () {
         collect(),
     );
 
-    expect(substr_count($pdf, ' re S'))->toBe(15);
+    expect(substr_count($pdf, ' re S'))->toBe(10);
 });
 
 it('includes every asset and creates continuation pages for large lists', function () {
@@ -60,7 +75,7 @@ it('includes every asset and creates continuation pages for large lists', functi
     expect($pdf)->toContain('GH-00001')
         ->toContain('GH-00045')
         ->toContain('Individual Accountability')
-        ->toContain('Shared Accountability')
+        ->not->toContain('Shared Accountability')
         ->and(substr_count($pdf, '/Type /Page '))->toBeGreaterThanOrEqual(2);
 });
 
