@@ -30,7 +30,8 @@ class TaskModuleController extends Controller
         abort_unless($access->active($request->user()), 403);
         abort_unless(\App\Services\TaskScoring::canView($request->user()), 403, 'The leaderboard is available to management roles only.');
         $today = $request->validate(['today' => 'required|date_format:Y-m-d'])['today'];
-        $activePeople = \App\Models\User::query()->get()->filter(fn ($person) => $access->active($person));
+        // Only id, name and status are read here; the leaderboard refreshes every 20 seconds per viewer.
+        $activePeople = \App\Models\User::query()->without('role')->get(['id', 'name', 'status'])->filter(fn ($person) => $access->active($person));
         $activeAssignees = $activePeople->modelKeys();
         $activeNames = $activePeople->pluck('name')->filter()->mapWithKeys(fn ($name) => [mb_strtolower(trim($name)) => true])->all();
         $activeNamesById = $activePeople->mapWithKeys(fn ($person) => [(int) $person->id => $person->name])->all();
