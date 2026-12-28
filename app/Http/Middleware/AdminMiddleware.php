@@ -122,7 +122,7 @@ class AdminMiddleware
             'admin.assets.archived.proof' => true,
             'admin.assets.history' => AssetAccess::allows($user, AssetAccess::VIEW_HISTORY),
             // Accountability (Miel): history of one asset, IT's staff-request queue, paper acknowledgments.
-            'admin.assets.accountability-history' => AssetAccess::allows($user, AssetAccess::VIEW_LIST),
+            'admin.assets.accountability-history', 'admin.assets.details' => AssetAccess::allows($user, AssetAccess::VIEW_LIST),
             'admin.assets.staff-requests.index', 'admin.assets.staff-requests.update' => AssetStaffRequestController::canHandle($user),
             'admin.assets.assignments.acknowledge-paper', 'admin.assets.assignments.acknowledge-paper-bulk' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
             'admin.assets.approvals.count' => true, // 0 for anyone who approves nothing

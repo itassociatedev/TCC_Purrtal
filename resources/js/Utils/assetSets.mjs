@@ -14,6 +14,9 @@ export const setItemLabel = (asset, siblings) => {
 
 const price = asset => Number(asset?.total_value) || (Number(asset?.unit_value) || 0) * (Number(asset?.qty) || 1);
 
+/** Bought together with its main item: there is no price of its own. */
+export const includedInSet = asset => Boolean(asset?.set_main_id) && !Number(asset?.unit_value);
+
 /** One price covers the whole set. An asset with its own price was bought separately, such as a replacement. */
 export const setPrices = (main, parts) => {
     const separate = parts.reduce((sum, part) => sum + price(part), 0);

@@ -3,10 +3,13 @@ import { useMemo, useState } from 'react';
 import downloadSound from '@/Assets/sound_garage-cat-meow-7-fx-306186.mp3';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import SortTh, { useSort } from '@/Components/SortTh';
+import useRangeSelect, { RangeBar } from '@/Components/Assets/useRangeSelect';
+import AssetDetailsWindow from '@/Components/Assets/AssetDetailsWindow';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { getAssetLinks } from '@/Config/navigation';
 import PaginationControls from '@/Components/PaginationControls';
+import isRowTap from '@/Utils/tapToTick';
 
 export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
     const assetRows = useAssetRows('stickers', firstAssets, assetIds);
@@ -16,6 +19,7 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
     const [branchFilter, setBranchFilter] = useState('');
     const [selectedAssets, setSelectedAssets] = useState([]);
     const [currentPage, setCurrentPage] = useState(1);
+    const [openedAsset, setOpenedAsset] = useState(null);
 
     const branchOptions = useMemo(
         () => [...new Set(assets.map(asset => asset?.branch).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b))),
@@ -56,11 +60,7 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
         setCurrentPage(Math.max(1, Math.min(totalPages, page)));
     };
 
-    const toggleAsset = (id) => {
-        setSelectedAssets(previous => previous.includes(id)
-            ? previous.filter(selectedId => selectedId !== id)
-            : [...previous, id]);
-    };
+    const range = useRangeSelect({ rows: sortedAssets, selected: selectedAssets, setSelected: setSelectedAssets, loading: assetRows.loading });
 
     const toggleVisibleAssets = () => {
         setSelectedAssets(previous => allVisibleSelected
@@ -116,6 +116,8 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                             </div>
                         </div>
 
+                        <RangeBar range={range} idle="Tap an asset to tick it. Tap its name to see its details." className="border-b border-gray-200 px-4 py-2" />
+
                         <div className="overflow-auto max-h-[550px] w-full relative">
                             <table className="asset-list-table min-w-full table-auto divide-y divide-gray-200 relative">
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
@@ -130,10 +132,11 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                                     </tr>
                                 </thead>
                                 <tbody key={currentPage} className="loaded-in bg-white divide-y divide-gray-200">
+                                    {/* A tap anywhere on a row ticks it; the name opens the details. */}
                                     {paginatedAssets.map(asset => (
-                                        <tr key={asset.id} className={`hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${selectedAssets.includes(asset.id) ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
-                                            <td className="asset-list-main px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={() => toggleAsset(asset.id)} aria-label={`Select ${asset.name || 'asset'}`} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" /></td>
-                                            <td className="asset-list-main px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700"><div className="cell-text">{asset.name || 'Unnamed Asset'}</div>
+                                        <tr key={asset.id} {...range.rowProps(asset.id)} onClick={event => { if (isRowTap(event)) range.click(asset.id, event); }} className={`cursor-pointer touch-manipulation hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${selectedAssets.includes(asset.id) ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
+                                            <td className="asset-list-main px-4 py-4 text-center whitespace-nowrap border-r border-gray-100"><input type="checkbox" checked={selectedAssets.includes(asset.id)} onChange={event => range.click(asset.id, event.nativeEvent)} aria-label={`Select ${asset.name || 'asset'}`} className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" /></td>
+                                            <td className="asset-list-main px-4 py-4 whitespace-nowrap pl-4 font-black text-indigo-700"><button type="button" data-row-name aria-haspopup="dialog" onClick={() => setOpenedAsset(asset)} className="cell-text rounded text-left font-black hover:text-indigo-900 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 max-sm:-mt-3 max-sm:pb-1 max-sm:pt-3">{asset.name || 'Unnamed Asset'}</button>
                                                 {/* Phone: the other columns do not fit, so they sit under the name. */}
                                                 <div className="mt-1 space-y-0.5 whitespace-normal text-xs font-normal text-gray-600 sm:hidden">
                                                     <p className="font-mono font-bold">{asset.asset_tag || 'No Asset Tag'}</p>
@@ -156,6 +159,7 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                     </div>
                 </div>
             </div>
+            <AssetDetailsWindow asset={openedAsset} onClose={() => setOpenedAsset(null)} />
         </SidebarLayout>
     );
 }

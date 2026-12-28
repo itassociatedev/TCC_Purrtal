@@ -6,8 +6,7 @@ import { newTaskId, trackTask } from '@/Utils/assetTasks';
 import useLeaveWarning from '@/Utils/useLeaveWarning';
 import SortTh, { useSort } from '@/Components/SortTh';
 import ProgressBar, { Figure } from '@/Components/Assets/ProgressBar';
-import { LoadingImage, LoadingRows } from '@/Components/Assets/Loading';
-import PhotoViewer from '@/Components/Assets/PhotoViewer';
+import { LoadingRows } from '@/Components/Assets/Loading';
 import { useLiveProps } from '@/Utils/useLive';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import Modal from '@/Components/Modal';
@@ -21,8 +20,8 @@ import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal';
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
 import AssetEditSetFields, { savedSet } from '@/Pages/Admin/AssetEditSetFields';
 import AssetEditAccountabilityFields, { savedAccountability } from '@/Pages/Admin/AssetEditAccountabilityFields';
-import DetailSection, { FirstFew } from '@/Components/Assets/DetailSection';
-import AssetSetField from '@/Components/Assets/AssetSetField';
+import useRangeSelect, { RangeBar } from '@/Components/Assets/useRangeSelect';
+import AssetDetails from '@/Components/Assets/AssetDetails';
 import ImportFilesModal from '@/Components/Assets/ImportFilesModal';
 import MakeSetModal from '@/Components/Assets/MakeSetModal';
 import AssetSetModal, { SetButton } from '@/Components/Assets/AssetSetModal';
@@ -30,16 +29,17 @@ import AddToSet from '@/Components/Assets/AddToSet';
 import AssetSetPicker from '@/Components/Assets/AssetSetPicker';
 import { applying } from '@/Utils/applying';
 import { useKeepPlace, usePlaceLeft } from '@/Utils/keepPlace';
-import { setOf, setPrices, setSize, setSizes } from '@/Utils/assetSets.mjs';
+import { includedInSet, setSize, setSizes } from '@/Utils/assetSets.mjs';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
-import assetPhotoUrl, { photoSize } from '@/Utils/assetPhotoUrl';
+import isRowTap from '@/Utils/tapToTick';
+import assetPhotoUrl from '@/Utils/assetPhotoUrl';
 import PageNumberInput from '@/Components/PageNumberInput';
 import PaginationControls from '@/Components/PaginationControls';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
 import AssetArchiveModal from '@/Pages/Admin/AssetArchiveModal';
-import AssetAccountabilityHistory from '@/Pages/Admin/AssetAccountabilityHistory';
+import { calculateDepreciationMonths, getBranchValue, getDepreciationData, isWarrantyExpired, safeFormatDate } from '@/Utils/assetValues';
 
 const getArray = (val) => {
     if (Array.isArray(val)) return val;
@@ -232,8 +232,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [viewingAsset, setViewingAsset] = useState(null);
     const [isMakeSetOpen, setIsMakeSetOpen] = useState(false);
-    const [isAssetPhotoExpanded, setIsAssetPhotoExpanded] = useState(false);
-    const [assetPhotoLoadFailed, setAssetPhotoLoadFailed] = useState(false);
     const [isBulkTransferModalOpen, setIsBulkTransferModalOpen] = useState(false);
     const [isAccountabilityModalOpen, setIsAccountabilityModalOpen] = useState(false);
     const [isExportOverviewOpen, setIsExportOverviewOpen] = useState(false);
@@ -279,64 +277,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const bulkTransferForm = useForm({
         ids: [], user_id: '', user_ids: [], team_leader_id: '', excluded_user_ids: null, accountability_type: 'individual', assigned_personnel: '', department: '', branch: '', area: '', asset_status: 'Assigned',
     });
-    const safeFormatDate = (dateString) => {
-        if (!dateString) return '-';
-        const d = new Date(dateString);
-        if (isNaN(d.getTime())) return '-';
-        return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
-    };
-
-    const isWarrantyExpired = (dateString) => {
-        if (!dateString) return false;
-        const parts = String(dateString).split('-');
-        if (parts.length === 3) {
-            const [year, month, day] = parts.map(Number);
-            const d = new Date(year, month - 1, day);
-            return !isNaN(d.getTime()) && d < new Date();
-        }
-        return false;
-    };
-
-    const calculateDepreciationMonths = (dateString) => {
-        if (!dateString) return '-';
-        const pDate = new Date(dateString);
-        const today = new Date();
-        if (isNaN(pDate.getTime())) return '-';
-        
-        const diffDays = Math.floor((today.getTime() - pDate.getTime()) / (1000 * 3600 * 24));
-        if (diffDays <=30) return '0 Months';
-        
-        const months = Math.floor(diffDays / 30); 
-        return `${Math.max(0, months)} Months`;
-    };
-
-    const getDepreciationData = (asset) => {
-        const originalValue = parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty)) || 0;
-        if (!asset?.purchase_date || originalValue === 0) return { accumulated: 0, current: originalValue };
-        
-        const pDate = new Date(asset.purchase_date);
-        const today = new Date();
-        if (isNaN(pDate.getTime())) return { accumulated: 0, current: originalValue };
-
-        const usefulLifeMonths = 60; 
-        const diffDays = Math.floor((today.getTime() - pDate.getTime()) / (1000 * 3600 * 24));
-        
-        let monthsAlive = diffDays < 30 ? 0 : Math.floor(diffDays / 30);
-        monthsAlive = Math.max(0, monthsAlive); 
-        
-        const depreciationRatio = Math.min(monthsAlive / usefulLifeMonths, 1);
-        const accumulated = originalValue * depreciationRatio;
-        const current = originalValue - accumulated;
-
-        return { accumulated, current };
-    };
-
-    const getBranchValue = (branchData) => {
-        if (!branchData) return '';
-        if (typeof branchData === 'object' && branchData.name) return branchData.name;
-        return String(branchData);
-    };
-
     const getSelectedUserName = (userId) => {
         if (!userId) return '';
         const user = safeUsers.find(u => String(u?.id) === String(userId));
@@ -553,7 +493,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     // The checkbox in the table header: only the rows visible on this page.
     const handleSelectVisible = () => setSelectedAssets(prev => [...new Set([...prev, ...paginatedAssets.map(a => a?.id).filter(Boolean)])]);
     const handleDeselectAll = () => { setSelectedAssets([]); setShowOnlySelected(false); };
-    const handleSelectOne = (e, id) => setSelectedAssets(prev => e.target.checked ? [...prev, id] : prev.filter(item => item !== id));
+    const range = useRangeSelect({ rows: sortedAssets, selected: selectedAssets, setSelected: setSelectedAssets, loading: assetRows.loading });
 
     useEffect(() => bulkTransferForm.clearErrors(), [bulkTransferForm.data.accountability_type, bulkTransferForm.data.branch, bulkTransferForm.data.department]);
     const openBulkTransferModal = () => { bulkTransferForm.reset(); bulkTransferForm.clearErrors(); bulkTransferForm.setData('ids', selectedAssets); setIsBulkTransferModalOpen(true); };
@@ -831,8 +771,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     };
     const openViewModal = (asset) => {
         setViewingAsset(asset);
-        setAssetPhotoLoadFailed(false);
-        setIsAssetPhotoExpanded(false);
         setIsViewModalOpen(true);
     };
     // Someone else saved the asset that is open here, or took away one that is ticked. Open forms keep what they started with.
@@ -853,7 +791,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const [setShown, setSetShown] = useState(null);
     const closeViewModal = () => {
         setIsViewModalOpen(false);
-        setIsAssetPhotoExpanded(false);
         setTimeout(() => setViewingAsset(null), 300);
     };
     const closeAccountabilityModal = () => { setIsAccountabilityModalOpen(false); setSelectedAssetForAccountability(null); };
@@ -1021,16 +958,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         }
     };
 
-    // Team leader first, then everyone else by name.
-    const viewingTeam = [...(viewingAsset?.accountable_users || [])].sort((a, b) => Number(b.pivot?.is_team_leader || 0) - Number(a.pivot?.is_team_leader || 0) || a.name.localeCompare(b.name));
-    // Bought together with its main item: there is no price of its own.
-    const includedInSet = asset => Boolean(asset?.set_main_id) && !Number(asset?.unit_value);
-    const viewingSet = viewingAsset ? setOf(viewingAsset, safeAssets).parts : [];
-    const viewingSetPrices = viewingSet.length ? setPrices(viewingAsset, viewingSet) : null;
-    const viewingPrice = parseFloat(viewingAsset?.total_value || (viewingAsset?.unit_value * viewingAsset?.qty)) || 0;
-    const viewingPriceLabel = viewingSetPrices ? 'Price of the whole set' : viewingPrice > 0 && viewingAsset.qty > 1 ? `Price (quantity ${viewingAsset.qty})` : 'Price';
-    const peso = amount => `₱${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    const viewingAssetPhoto = viewingAsset ? assetPhotoUrl(viewingAsset) : null;
     const isInlineAddMode = activeTab === 'addAsset' && isModalOpen && !isEditMode;
     const displayedAssetLinks = assetLinks.map(link => {
         if (!isInlineAddMode || !['Asset Overview', 'Add Asset'].includes(link.label)) return link;
@@ -1248,9 +1175,10 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
 
                     {canSelectRows && selectedAssets.length > 0 && (
-                        <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex justify-between items-center settle-in">
-                            <div className="flex items-center gap-4"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="h-6 w-px bg-indigo-200"></div><div className="flex gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canAssign && selectedAssets.length > 1 && selectedAssets.length <= 50 && <SecondaryButton onClick={() => setIsMakeSetOpen(true)} className="!py-1.5 !px-3 text-xs font-bold">Make a Set</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
+                        <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex flex-wrap justify-between items-center gap-y-2 settle-in">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="hidden h-6 w-px bg-indigo-200 sm:block"></div><div className="flex flex-wrap gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canAssign && selectedAssets.length > 1 && selectedAssets.length <= 50 && <SecondaryButton onClick={() => setIsMakeSetOpen(true)} className="!py-1.5 !px-3 text-xs font-bold">Make a Set</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
+                            <RangeBar range={range} className="basis-full px-2" />
                         </div>
                     )}
 
@@ -1323,13 +1251,13 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                             const pinBg = isSelected ? 'bg-indigo-50' : 'bg-white group-hover:bg-indigo-50';
 
                                             return (
-                                            <tr key={asset?.id || index} className={`group hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${isSelected ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
+                                            <tr key={asset?.id || index} {...(canSelectRows && range.rowProps(asset.id))} className={`group hover:bg-indigo-50/50 transition-colors text-sm text-gray-800 ${isSelected ? 'bg-indigo-50 border-l-4 border-l-indigo-500' : ''}`}>
                                                 
                                                 {canSelectRows && (
-                                                    <td className={`asset-list-main sticky left-0 z-[5] ${pinBg} px-4 py-4 text-center w-12 min-w-[3rem] whitespace-nowrap border-r border-gray-100`}><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} onChange={(e) => handleSelectOne(e, asset.id)} /></td>
+                                                    <td className={`asset-list-main sticky left-0 z-[5] ${pinBg} px-4 py-4 text-center w-12 min-w-[3rem] cursor-pointer whitespace-nowrap border-r border-gray-100`} onClick={event => { if (isRowTap(event)) range.click(asset.id, event); }}><input type="checkbox" className="rounded border-gray-300 text-indigo-600 shadow-sm h-4 w-4" checked={isSelected} aria-label={`Select ${asset.name}`} onChange={event => range.click(asset.id, event.nativeEvent)} /></td>
                                                 )}
 
-                                                <td className={`asset-list-main sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 pl-4 border-r border-gray-100`}><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><button type="button" onClick={() => openViewModal(asset)} className="cell-text text-left font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button>
+                                                <td className={`asset-list-main sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 pl-4 border-r border-gray-100`}><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><button type="button" data-row-name onClick={() => openViewModal(asset)} className="cell-text text-left font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button>
                                                     <SetButton asset={asset} size={setSize(asset, sizesOfSets)} onOpen={setSetShown} /></div>
                                                     {/* Phone: the other columns do not fit, so the main details sit under the name. Tapping the name shows the rest. */}
                                                     <div className="mt-1 space-y-0.5 text-xs text-gray-600 sm:hidden">
@@ -1726,157 +1654,19 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
             <Modal show={isViewModalOpen} onClose={closeViewModal} maxWidth="3xl">
                 {viewingAsset && (
-                    <div className="p-5 sm:p-8">
-                        <div className="mb-6 flex items-start justify-between gap-4 border-b border-gray-200 pb-4">
-                            <div className="min-w-0">
-                                <h2 className="break-words text-2xl font-black text-gray-900">{viewingAsset?.name}</h2>
-                                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <p className="text-sm font-bold uppercase tracking-wider text-indigo-600">{viewingAsset?.asset_tag}</p>
-                                    <SetButton asset={viewingAsset} size={setSize(viewingAsset, sizesOfSets)} onOpen={asset => { setIsViewModalOpen(false); setSetShown(asset); }} className="max-sm:!min-h-[2rem]" />
-                                </div>
-                            </div>
-                            <div className="flex shrink-0 flex-col items-end gap-2">
-                                <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-bold ${
-                                viewingAsset?.condition === 'Good' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                                viewingAsset?.condition === 'Broken' ? 'bg-red-50 text-red-700 border-red-200' :
-                                viewingAsset?.condition === 'For Repair' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                viewingAsset?.condition === 'Defective' ? 'bg-orange-50 text-orange-700 border-orange-200' :
-                                viewingAsset?.condition === 'For checking' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                                viewingAsset?.condition === 'Missing' ? 'bg-gray-100 text-gray-700 border-gray-300' :
-                                viewingAsset?.condition === 'Obsolete' ? 'bg-gray-200 text-gray-800 border-gray-400' :
-                                'bg-yellow-50 text-yellow-700 border-yellow-200'
-                                }`}>
-                                    {viewingAsset?.condition || 'Unknown'}
-                                </span>
-                                <span className="text-xs text-gray-500">
-                                    Status: <span className="font-bold text-gray-700">{viewingAsset?.asset_status || 'Assigned'}</span>
-                                </span>
-                            </div>
-                        </div>
-
-                        <AssetSetField asset={viewingAsset} assets={safeAssets} onOpen={openViewModal}>
-                            {canAssign && viewingAsset.set_main_id && (
-                                <button type="button" onClick={() => handleRemoveFromSet(viewingAsset)} className="inline-flex min-h-[2.75rem] items-center rounded-md border border-gray-300 bg-white px-3 text-xs font-bold text-amber-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:min-h-[2rem]">
-                                    Remove from set{access.assignNeedsApproval ? ' (request)' : ''}
-                                </button>
-                            )}
-                            {canAssign && !viewingAsset.set_main_id && <AddToSet key={viewingAsset.id} main={viewingAsset} assets={safeAssets} needsApproval={access.assignNeedsApproval} />}
-                        </AssetSetField>
-
-                        <PhotoViewer
-                            photo={isAssetPhotoExpanded && viewingAssetPhoto && !assetPhotoLoadFailed ? { src: photoSize(viewingAssetPhoto, 'small'), fullSrc: viewingAssetPhoto, name: viewingAsset.name, tag: viewingAsset.asset_tag } : null}
-                            onClose={() => setIsAssetPhotoExpanded(false)}
-                        />
-                        {viewingAssetPhoto && !assetPhotoLoadFailed ? (
-                            <button
-                                type="button"
-                                onClick={() => setIsAssetPhotoExpanded(true)}
-                                aria-label={`View the photo of ${viewingAsset?.name || 'this asset'} larger`}
-                                className="mb-6 flex w-full items-center gap-4 rounded-xl border border-gray-200 bg-gray-50 p-3 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-                            >
-                                <LoadingImage
-                                    src={photoSize(viewingAssetPhoto, 'small')}
-                                    alt=""
-                                    className="h-20 w-24 shrink-0 rounded-lg border border-gray-200 bg-white object-cover"
-                                    onError={() => setAssetPhotoLoadFailed(true)}
-                                />
-                                <span className="min-w-0 flex-1">
-                                    <span className="block text-sm font-bold text-gray-900">Asset photo</span>
-                                    <span className="mt-1 block text-xs text-gray-500">Click to view it larger</span>
-                                </span>
-                                <svg className="h-5 w-5 shrink-0 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3M9 9h6v6H9z" />
-                                </svg>
+                    <AssetDetails
+                        asset={viewingAsset}
+                        assets={safeAssets}
+                        onOpen={openViewModal}
+                        onClose={closeViewModal}
+                        canMarkPaper={acknowledgmentEnabled && canRecordPaperAcknowledgment}
+                        setButton={<SetButton asset={viewingAsset} size={setSize(viewingAsset, sizesOfSets)} onOpen={asset => { setIsViewModalOpen(false); setSetShown(asset); }} className="max-sm:!min-h-[2rem]" />}
+                        setActions={canAssign && (viewingAsset.set_main_id ? (
+                            <button type="button" onClick={() => handleRemoveFromSet(viewingAsset)} className="inline-flex min-h-[2.75rem] items-center rounded-md border border-gray-300 bg-white px-3 text-xs font-bold text-amber-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:min-h-[2rem]">
+                                Remove from set{access.assignNeedsApproval ? ' (request)' : ''}
                             </button>
-                        ) : (
-                            <div role="status" className="mb-6 flex items-center gap-3 rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-3">
-                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-gray-400 ring-1 ring-gray-200">
-                                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" d="M4 5.75A1.75 1.75 0 0 1 5.75 4h12.5A1.75 1.75 0 0 1 20 5.75v12.5A1.75 1.75 0 0 1 18.25 20H5.75A1.75 1.75 0 0 1 4 18.25V5.75Z" />
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" d="m5 16 4.5-4.5a1.5 1.5 0 0 1 2.12 0L16 16m-2.5-2.5 1.38-1.38a1.5 1.5 0 0 1 2.12 0L20 15" />
-                                        <circle cx="9" cy="8.5" r="1.25" strokeWidth="1.7" />
-                                    </svg>
-                                </span>
-                                <span className="min-w-0">
-                                    <span className="block text-sm font-bold text-gray-700">
-                                        {assetPhotoLoadFailed ? 'Photo unavailable' : 'No photo linked to this asset'}
-                                    </span>
-                                    <span className="mt-0.5 block text-xs text-gray-500">
-                                        {assetPhotoLoadFailed ? 'The approved OneDrive photo could not be loaded.' : 'An approved OneDrive photo will appear here.'}
-                                    </span>
-                                </span>
-                            </div>
-                        )}
-
-                        <DetailSection title="Specifications" rows={[
-                            ['Category', viewingAsset.category],
-                            ['Classification', viewingAsset.classification],
-                            ['Model no.', viewingAsset.model_no],
-                            ...(viewingAsset.sticker_code || viewingAsset.t_number ? [['Sticker code / T-number', [viewingAsset.sticker_code, viewingAsset.t_number].filter(Boolean).join(' / ')]] : []),
-                            ['Serial no.', viewingAsset.serial_no],
-                            ['Color', viewingAsset.color],
-                            ['Remarks', viewingAsset.remarks, { wide: true, className: 'whitespace-pre-line text-gray-900' }],
-                        ]} />
-
-                        <DetailSection title="Assignment" rows={[
-                            ['Assigned to', viewingTeam.length > 1
-                                ? <FirstFew
-                                    key={viewingAsset.id}
-                                    items={viewingTeam}
-                                    limit={6}
-                                    listClassName="flex flex-wrap gap-2"
-                                    renderItem={user => <li key={user.id} className="max-w-full break-words rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs text-gray-700">{user.name}{user.pivot?.is_team_leader ? ' (Team Leader)' : ''}</li>}
-                                />
-                                : viewingTeam.length
-                                    ? `${viewingTeam[0].name}${viewingTeam[0].pivot?.is_team_leader ? ' (Team Leader)' : ''}`
-                                    : viewingAsset.user?.name || viewingAsset.assigned_personnel, { wide: viewingTeam.length > 1 }],
-                            ['Accountability', viewingAsset.accountability_type === 'shared' ? 'Shared' : 'Individual'],
-                            ['Branch', getBranchValue(viewingAsset.branch)],
-                            ['Department', viewingAsset.department],
-                            ['Area', viewingAsset.area],
-                        ]} />
-
-                        <DetailSection title="Purchase and value" rows={[
-                            ['Supplier', viewingAsset.supplier_name],
-                            ['Purchase date', viewingAsset.purchase_date && safeFormatDate(viewingAsset.purchase_date)],
-                            ...(viewingAsset.purchase_date ? [['Depreciation time', calculateDepreciationMonths(viewingAsset.purchase_date)]] : []),
-                            ['Warranty', viewingAsset.warranty_expiration && `${isWarrantyExpired(viewingAsset.warranty_expiration) ? 'Expired' : 'Until'} ${safeFormatDate(viewingAsset.warranty_expiration)}`, { className: isWarrantyExpired(viewingAsset.warranty_expiration) ? 'text-red-600' : 'text-gray-900' }],
-                            [viewingPriceLabel, includedInSet(viewingAsset)
-                                ? `Included in ${setOf(viewingAsset, safeAssets).main?.name || 'its set'}`
-                                : viewingPrice > 0 && peso(viewingPrice)],
-                            ...(viewingSetPrices?.separate > 0 ? [
-                                ['Bought separately', peso(viewingSetPrices.separate)],
-                                ['Total spent on the set', peso(viewingSetPrices.total)],
-                            ] : []),
-                        ]}>
-                            {viewingPrice > 0 && !includedInSet(viewingAsset) && (
-                                <dl className="mt-3 grid grid-cols-2 gap-2 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
-                                    <div>
-                                        <dt className="text-xs text-gray-500">Depreciation so far</dt>
-                                        <dd className="mt-1 whitespace-nowrap text-sm font-bold tabular-nums text-red-600 sm:text-base">−{peso(getDepreciationData(viewingAsset).accumulated)}</dd>
-                                    </div>
-                                    <div className="text-right">
-                                        <dt className="text-xs text-gray-500">Current book value</dt>
-                                        <dd className="mt-1 whitespace-nowrap text-sm font-bold tabular-nums text-emerald-700 sm:text-base">{peso(getDepreciationData(viewingAsset).current)}</dd>
-                                    </div>
-                                </dl>
-                            )}
-                        </DetailSection>
-
-                        <AssetAccountabilityHistory assetId={viewingAsset?.id} version={viewingAsset} canMarkPaper={acknowledgmentEnabled && canRecordPaperAcknowledgment} />
-
-                        <div className="mt-8 flex flex-wrap justify-end gap-3">
-                            {viewingAsset?.image_path && (
-                                <a
-                                    href={route('admin.assets.sticker', viewingAsset.id)}
-                                    className="inline-flex items-center rounded-md border border-indigo-600 bg-indigo-600 px-4 py-2 text-xs font-black uppercase tracking-widest text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-                                >
-                                    Download Sticker PDF
-                                </a>
-                            )}
-                            <PrimaryButton type="button" onClick={closeViewModal} className="font-black tracking-widest uppercase text-xs">Close</PrimaryButton>
-                        </div>
-                    </div>
+                        ) : <AddToSet key={viewingAsset.id} main={viewingAsset} assets={safeAssets} needsApproval={access.assignNeedsApproval} />)}
+                    />
                 )}
             </Modal>
 

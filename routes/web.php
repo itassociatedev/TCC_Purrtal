@@ -530,6 +530,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::put('/assets/settings/branches/{branch}/tag-prefix', [AssetSettingsController::class, 'updateBranchPrefix'])->name('.assets.settings.branch-prefixes.update');
 
     Route::get('/assets/{asset}/sticker', [\App\Http\Controllers\Admin\AssetExportController::class, 'sticker'])->name('.assets.sticker');
+    Route::get('/assets/{asset}/details', [\App\Http\Controllers\Admin\AssetController::class, 'details'])->whereNumber('asset')->name('.assets.details');
     Route::get('/assets/{asset}/accountability-history', [\App\Http\Controllers\Admin\AssetController::class, 'accountabilityHistory'])->name('.assets.accountability-history');
     // Paper acknowledgments record a fact without changing holders, so they are not queued for approval.
     Route::post('/assets/assignments/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paperBulk'])->name('.assets.assignments.acknowledge-paper-bulk');

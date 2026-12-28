@@ -24,6 +24,7 @@ use App\Services\ImageOptimizer;
 use App\Services\TicketAccess;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
+use App\Support\AssetListRows;
 use App\Support\AssetPageRows;
 use App\Support\SharedTeam;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -603,6 +604,19 @@ class AssetController extends Controller
             'fixed_ids' => $fixed = SharedTeam::fixedIds($members),
             'excluded_ids' => $members->pluck('id')->intersect($excluded)->diff($fixed)->values(),
         ]);
+    }
+
+    /** One asset as the asset list has it, with the assets of its set, for pages whose own rows hold less. */
+    public function details(Asset $asset)
+    {
+        $user = Auth::user();
+        abort_unless(AssetAccess::allows($user, AssetAccess::VIEW_LIST) && AssetAccess::canSeeAsset($user, $asset), 403);
+
+        $main = DB::table('asset_set_items')->where('asset_id', $asset->id)->value('main_asset_id') ?? $asset->id;
+        $set = DB::table('asset_set_items')->where('main_asset_id', $main)->pluck('asset_id')->push($main);
+
+        return response()->json(AssetListRows::for(Asset::query()->visibleTo($user)
+            ->where(fn ($query) => $query->whereKey($asset->id)->orWhere(fn ($others) => $others->active()->whereIn('assets.id', $set)))));
     }
 
     /** Accountability history of one asset, newest first. Same visibility as the asset overview. */

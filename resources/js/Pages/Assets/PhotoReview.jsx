@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
 import { LoadingImage } from '@/Components/Assets/Loading';
 import PhotoViewer from '@/Components/Assets/PhotoViewer';
 import { photoSize } from '@/Utils/assetPhotoUrl';
+import isRowTap from '@/Utils/tapToTick';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -43,6 +44,9 @@ export default function PhotoReview({
     const selectableIds = useMemo(() => pendingRows.map(row => row.id), [pendingRows]);
     const allSelected = tab === 'pending' && selectableIds.length > 0 && selectableIds.every(id => selected.includes(id));
     const toggleSelected = id => setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+    const untick = ids => setSelected(current => current.filter(id => !ids.includes(id)));
+    // Decided by someone else meanwhile: no longer counted.
+    useEffect(() => setSelected(ids => (ids.every(id => selectableIds.includes(id)) ? ids : ids.filter(id => selectableIds.includes(id)))), [selectableIds]);
     const toggleAll = () => setSelected(allSelected ? [] : selectableIds);
     // Uploading to OneDrive takes seconds: one decision at a time, so a second click cannot send it twice.
     const post = (url, data, what, onSuccess) => {
@@ -57,20 +61,8 @@ export default function PhotoReview({
         post(route('asset-photo-review.bulk-decide'), { ids, decision, reason: message }, 'selected', () => setSelected([]));
     };
 
-    const handleKeyDown = (event, submission) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            if (tab === 'pending' && canDecide) {
-                if (event.target.closest('[data-action="approve"]')) {
-                    approve(submission);
-                } else if (!sending && event.target.closest('[data-action="reject"]')) {
-                    setSelected([submission.id]);
-                    setReason('');
-                    setRejecting(true);
-                }
-            }
-        }
-    };
+    // Once one card is ticked, a click below the photo of any card ticks it too.
+    const picking = tab === 'pending' && canDecide && selected.length > 0 && !sending;
 
     const content = (
         <>
@@ -181,7 +173,6 @@ export default function PhotoReview({
                                     key={submission.id}
                                     role="listitem"
                                     tabIndex={0}
-                                    onKeyDown={(e) => handleKeyDown(e, submission)}
                                     className={`relative group bg-gray-50 rounded-lg border border-gray-200 overflow-hidden transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent ${selected.includes(submission.id) ? 'ring-2 ring-indigo-500 border-indigo-500' : ''}`}
                                     aria-selected={selected.includes(submission.id)}
                                 >
@@ -229,7 +220,7 @@ export default function PhotoReview({
                                         </div>
                                     </div>
 
-                                    <div className="p-4">
+                                    <div className={`p-4 ${picking ? 'cursor-pointer touch-manipulation' : ''}`} onClick={picking ? event => { if (isRowTap(event)) toggleSelected(submission.id); } : undefined}>
                                         <div className="font-bold text-gray-900 break-words" title={submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}>
                                             {submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}
                                         </div>
@@ -275,7 +266,7 @@ export default function PhotoReview({
                                                 </button>
                                             </div>
                                         ) : null}
-                                        {tab === 'pending' && renderHandoff ? renderHandoff(submission) : null}
+                                        {tab === 'pending' && renderHandoff ? renderHandoff(submission, selected, untick) : null}
                                     </div>
                                 </article>
                             ))}

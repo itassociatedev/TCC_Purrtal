@@ -629,11 +629,17 @@ class AssetApprovalController extends Controller
 
         $data = $request->validate([
             'type' => ['required', 'in:change,photo,staff'],
-            'id' => ['required', 'integer'],
+            'id' => ['required_without:ids', 'integer'],
+            'ids' => ['nullable', 'array', 'min:1', 'max:500', 'prohibited_if:type,staff'],
+            'ids.*' => ['integer', 'distinct'],
             'to_user_id' => ['required', 'integer', 'exists:users,id'],
         ]);
         $delegate = User::with('position')->findOrFail($data['to_user_id']);
         abort_unless(AssetAccess::canReceiveHandoff($delegate), 422, 'Tasks can only be handed to an IT Associate or IT Intern.');
+
+        if (isset($data['ids'])) {
+            return $this->handOffTicked($data['type'], $data['ids'], $supervisor, $delegate);
+        }
 
         [$task, $column, $label] = match ($data['type']) {
             'change' => [$task = AssetChangeRequest::findOrFail($data['id']), 'asset_change_request_id', "asset request #{$task->id}"],
@@ -663,6 +669,53 @@ class AssetApprovalController extends Controller
         AssetAudit::log('Handoff', "Handed {$label} to {$delegate->name} (user #{$delegate->id}).");
 
         return back()->with('success', "Handed off to {$delegate->name}.");
+    }
+
+    /** Every ticked request or photo to one person. One that was handled or handed to someone meanwhile is left as it is, and named. */
+    private function handOffTicked(string $type, array $ids, User $supervisor, User $delegate)
+    {
+        [$model, $column, $label, $word] = $type === 'change'
+            ? [AssetChangeRequest::class, 'asset_change_request_id', 'asset request', 'request']
+            : [AssetPhotoSubmission::class, 'asset_photo_submission_id', 'photo submission', 'photo'];
+
+        [$handed, $left] = DB::transaction(function () use ($model, $column, $type, $ids, $supervisor, $delegate) {
+            $tasks = $model::query()->when($type === 'photo', fn ($query) => $query->with('asset:id,name,asset_tag'))
+                ->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+            $holders = AssetApprovalHandoff::with('toUser:id,name')
+                ->whereIn($column, $ids)->where('status', AssetApprovalHandoff::ACTIVE)->get()->keyBy($column);
+            $left = array_fill(0, count($ids) - $tasks->count(), 'one that no longer exists');
+            $handed = [];
+            foreach ($tasks as $task) {
+                $holder = $holders->get($task->id);
+                if ($task->status !== 'pending' || $holder) {
+                    $name = $type === 'change' ? $task->summary : ($task->asset?->name ?? $task->asset_data['name'] ?? "photo #{$task->id}");
+                    $left[] = $name.($task->status !== 'pending' ? ' (already handled)' : ' (already with '.($holder->toUser?->name ?? 'a former user').')');
+
+                    continue;
+                }
+                AssetApprovalHandoff::create([
+                    $column => $task->id,
+                    'from_user_id' => $supervisor->id,
+                    'to_user_id' => $delegate->id,
+                    'status' => AssetApprovalHandoff::ACTIVE,
+                ]);
+                $handed[] = $task->id;
+            }
+
+            return [$handed, $left];
+        });
+
+        foreach ($handed as $id) {
+            AssetAudit::log('Handoff', "Handed {$label} #{$id} to {$delegate->name} (user #{$delegate->id}).");
+        }
+        $count = count($handed);
+        if (!$left) {
+            return back()->with('success', "Handed off {$count} ".Str::plural($word, $count)." to {$delegate->name}.");
+        }
+        $more = count($left) - 5;
+
+        return back()->with('error', "Handed off {$count} of ".count($ids)." to {$delegate->name}. Not handed off: "
+            .implode(', ', array_slice($left, 0, 5)).($more > 0 ? " and {$more} more" : '').'.');
     }
 
     public function takeBackHandoff(Request $request, AssetApprovalHandoff $handoff)

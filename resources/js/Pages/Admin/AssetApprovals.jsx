@@ -9,6 +9,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
+import isRowTap from '@/Utils/tapToTick';
 import PhotoReview from '@/Pages/Assets/PhotoReview';
 import assetPhotoUrl, { photoSize } from '@/Utils/assetPhotoUrl';
 import { trackTask } from '@/Utils/assetTasks';
@@ -206,7 +207,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
  * Per-task handoff (IT Supervisor only): give one pending task to an IT Associate or Intern,
  * see who holds it, and take it back. Date-range delegation above still covers every task.
  */
-function HandoffControl({ type, id, holder, associates, onDone }) {
+function HandoffControl({ type, id, ids = [id], holder, associates, onDone, onHanded }) {
     const [to, setTo] = useState('');
     const [busy, setBusy] = useState(false);
     const options = { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => { setBusy(false); onDone?.(); } };
@@ -245,14 +246,24 @@ function HandoffControl({ type, id, holder, associates, onDone }) {
             <button
                 type="button"
                 disabled={!to || busy}
-                onClick={() => router.post(route('admin.assets.approvals.handoffs.store'), { type, id, to_user_id: to }, { ...options, onSuccess: () => setTo('') })}
+                onClick={() => router.post(route('admin.assets.approvals.handoffs.store'), { type, ...(ids.length > 1 ? { ids } : { id }), to_user_id: to }, {
+                    ...options,
+                    onSuccess: ({ props }) => {
+                        setTo('');
+                        const holders = props[`${type}Handoffs`] || {};
+                        onHanded?.(ids.filter(item => String(holders[item]?.to?.id) === to)); // what could not go stays ticked
+                    },
+                })}
                 className="rounded-md border border-gray-300 px-3 py-1.5 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
             >
-                Hand off
+                {ids.length > 1 ? `Hand off ${ids.length}` : 'Hand off'}
             </button>
         </div>
     );
 }
+
+/** From a ticked one, all the ticked ones go together. Those someone already holds stay out: they are taken back first. */
+const handoffIds = (id, ticked, holders) => (ticked.includes(id) ? ticked.filter(item => !holders[item]) : [id]);
 
 const statusPill = status => status === 'pending'
     ? 'bg-amber-50 text-amber-700 ring-amber-200'
@@ -302,11 +313,14 @@ const compact = '!px-3 !py-2 !text-sm !normal-case !tracking-normal';
 // Columns on a wide screen; on a smaller one the same parts wrap, so the buttons stay in view.
 const rowGrid = 'flex flex-wrap xl:grid xl:grid-cols-[1.25rem_1.25rem_5.5rem_minmax(0,1fr)_7rem_5.5rem_11.5rem] items-center gap-x-3 gap-y-2';
 
-function Chevron({ open }) {
+/** The arrow of a row that opens. Also there for the keyboard, and while a click on the row itself ticks it. */
+function Chevron({ open, onClick }) {
     return (
-        <svg className={`h-4 w-4 text-gray-400 transition-transform ${open ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-        </svg>
+        <button type="button" aria-expanded={open} aria-label={open ? 'Hide the details' : 'Show the details'} onClick={event => { event.stopPropagation(); onClick(); }} className="-m-3 rounded-md p-3 text-gray-400 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500">
+            <svg className={`h-4 w-4 transition-transform ${open ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+            </svg>
+        </button>
     );
 }
 
@@ -407,7 +421,7 @@ function SameRequests({ changes, busy, onApprove, children }) {
 }
 
 /** One request = one quiet row. Everything else (details, files, hand-off, reject reason) opens on demand. */
-function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, holder, associates, selected, onToggle }) {
+function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, holder, handoffIds, associates, selected, picking, onToggle, onHanded }) {
     const [open, setOpen] = useState(false);
     const [rejecting, setRejecting] = useState(false);
     const [note, setNote] = useState('');
@@ -416,6 +430,9 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
     const newerAssets = change.newer_assets || [];
     const peopleChanges = change.people?.changes || [];
     const checkFirst = needsCheck(change);
+    const canTick = queueActive && pending && !change.applying;
+    // Once one request is ticked, a click on a row ticks it. The arrow still opens the details.
+    const ticks = picking && canTick && !checkFirst;
     const [typeLabel, typeStyle] = requestTypes[change.action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
     const send = (decision, body) => router.post(route(`admin.assets.approvals.${decision}`, change.id), body, {
         preserveScroll: true,
@@ -426,13 +443,13 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
 
     return (
         <div className={selected ? 'bg-indigo-50/50' : ''}>
-            <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={() => setOpen(value => !value)}>
+            <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={ticks ? event => { if (isRowTap(event)) onToggle(); } : () => setOpen(value => !value)}>
                 <span onClick={stop} className="flex">
-                    {queueActive && pending && !change.applying
+                    {canTick
                         ? <input type="checkbox" disabled={checkFirst} title={checkFirst ? 'Check this one on its own' : undefined} aria-label={`Select request ${change.id}`} checked={selected} onChange={onToggle} className="h-4 w-4 rounded border-gray-300 text-indigo-600 disabled:cursor-not-allowed disabled:bg-gray-100" />
                         : null}
                 </span>
-                <Chevron open={open} />
+                <Chevron open={open} onClick={() => setOpen(value => !value)} />
                 <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
                 <span className="min-w-0 grow basis-48">
                     <span className="block break-words text-sm font-semibold text-gray-900" title={change.summary}>{typeLabel === 'Settings' ? change.summary : requestTarget(change.summary)}</span>
@@ -494,7 +511,7 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                         <ApprovalRequestDetails changeId={change.id} payload={change.payload} relatedAssets={change.related_assets} assetTotal={change.asset_total} relatedUsers={change.related_users} files={change.files} />
                     </div>
                     {pending && canHandOff && showHandoff && (
-                        <HandoffControl type="change" id={change.id} holder={holder} associates={associates} />
+                        <HandoffControl type="change" id={change.id} ids={handoffIds} holder={holder} associates={associates} onHanded={onHanded} />
                     )}
                     {rejecting && pending && canApprove && (
                         <div className="flex flex-wrap items-center gap-2">
@@ -561,7 +578,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
         <div>
             <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={() => setOpen(value => !value)}>
                 <span />
-                <Chevron open={open} />
+                <Chevron open={open} onClick={() => setOpen(value => !value)} />
                 <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
                 <span className="min-w-0 grow basis-48">
                     <span className="block break-words text-sm font-semibold text-gray-900">
@@ -805,9 +822,12 @@ export default function AssetApprovals({
             canHandOff={canHandOff}
             showHandoff={requestView === 'queue'}
             holder={changeHandoffs[change.id]}
+            handoffIds={handoffIds(change.id, selectedIds, changeHandoffs)}
             associates={associates}
             selected={selectedIds.includes(change.id)}
+            picking={selectedIds.length > 0}
             onToggle={() => toggleOne(change.id)}
+            onHanded={handed => setSelectedIds(current => current.filter(id => !handed.includes(id)))}
         />
     );
     const delegationForm = useForm({
@@ -1070,7 +1090,7 @@ export default function AssetApprovals({
                         pendingCount={pendingCount}
                         canDecide={canDecidePhotos}
                         renderHandoff={canHandOff
-                            ? submission => <HandoffControl type="photo" id={submission.id} holder={photoHandoffs[submission.id]} associates={associates} />
+                            ? (submission, ticked, untick) => <HandoffControl type="photo" id={submission.id} ids={handoffIds(submission.id, ticked, photoHandoffs)} holder={photoHandoffs[submission.id]} associates={associates} onHanded={untick} />
                             : null}
                     />
                 )}

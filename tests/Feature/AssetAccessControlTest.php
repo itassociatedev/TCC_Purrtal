@@ -124,6 +124,30 @@ class AssetAccessControlTest extends TestCase
         }
     }
 
+    public function test_details_of_one_asset_come_with_its_set_and_follow_the_access_of_the_asset_list(): void
+    {
+        $main = $this->asset('MKT-00051', ['branch' => 'Makati', 'serial_no' => 'SN-51']);
+        $part = $this->asset('MKT-00052', ['branch' => 'Makati']);
+        $moved = $this->asset('ALB-00053', ['branch' => 'Alabang']);
+        $other = $this->asset('MKT-00054', ['branch' => 'Makati']);
+        foreach ([$part, $moved] as $item) {
+            \Illuminate\Support\Facades\DB::table('asset_set_items')->insert(['asset_id' => $item->id, 'main_asset_id' => $main->id]);
+        }
+
+        $this->actingAs($this->userWithPosition('Inventory Assistant - Makati', 'Inventory'));
+        foreach ([$main, $part] as $asset) {
+            $rows = $this->getJson(route('admin.assets.details', $asset))->assertOk()->json();
+            $this->assertEqualsCanonicalizing([$main->id, $part->id], array_column($rows, 'id')); // not the one in another branch
+        }
+        // The same row the asset list gets.
+        $list = $this->postJson(route('admin.assets.rows', 'list'), ['ids' => [$main->id]])->assertOk()->json();
+        $this->assertSame($list[0], collect($rows)->firstWhere('id', $main->id));
+        $this->assertSame([$other->id], array_column($this->getJson(route('admin.assets.details', $other))->json(), 'id'));
+        $this->getJson(route('admin.assets.details', $moved))->assertForbidden();
+
+        $this->actingAs($this->userWithPosition('Cashier Assistant'))->getJson(route('admin.assets.details', $main))->assertRedirect();
+    }
+
     public function test_team_leader_sees_only_their_team_in_their_branch(): void
     {
         $leader = $this->userWithPosition('Cashier Team Leader', 'Cashier');
@@ -331,6 +355,39 @@ class AssetAccessControlTest extends TestCase
         $this->actingAs($supervisor)->post(route('admin.assets.approvals.handoffs.take-back', $handoff))->assertSessionHasNoErrors();
         $this->actingAs($associate)->post(route('admin.assets.approvals.approve', $second))->assertForbidden();
         $this->assertSame('pending', $second->fresh()->status);
+    }
+
+    public function test_the_supervisor_hands_several_ticked_tasks_to_one_person(): void
+    {
+        $associate = $this->userWithPosition('IT Associate', 'IT');
+        $intern = $this->userWithPosition('IT Intern', 'IT');
+        $supervisor = $this->userWithPosition('IT Team Leader', 'IT');
+        $store = route('admin.assets.approvals.handoffs.store');
+        $photos = collect(range(1, 5))->map(fn ($number) => \App\Models\AssetPhotoSubmission::create([
+            'asset_id' => $this->asset("MKT-0060{$number}")->id, 'submission_type' => 'photo', 'submitted_by' => $intern->id,
+            'temporary_path' => "photos/{$number}.jpg", 'status' => $number === 4 ? 'rejected' : 'pending',
+        ]));
+        $ids = $photos->pluck('id')->all();
+        $holders = fn () => AssetApprovalHandoff::where('status', AssetApprovalHandoff::ACTIVE)->pluck('to_user_id', 'asset_photo_submission_id')->all();
+
+        $this->actingAs($associate)->post($store, ['type' => 'photo', 'ids' => $ids, 'to_user_id' => $associate->id])->assertForbidden();
+        $this->actingAs($supervisor)->post($store, ['type' => 'photo', 'ids' => $ids, 'to_user_id' => $this->userWithPosition('Cashier Assistant')->id])->assertStatus(422);
+        $this->post($store, ['type' => 'staff', 'ids' => [1], 'to_user_id' => $associate->id])->assertSessionHasErrors('ids');
+        $this->assertSame([], $holders());
+
+        $this->post($store, ['type' => 'photo', 'ids' => [$ids[0], $ids[1]], 'to_user_id' => $associate->id])
+            ->assertSessionHasNoErrors()->assertSessionHas('success', "Handed off 2 photos to {$associate->name}.");
+        // The first is with the associate already and the fourth was rejected: both stay as they are, and are named.
+        $this->post($store, ['type' => 'photo', 'ids' => [$ids[0], $ids[2], $ids[3]], 'to_user_id' => $intern->id])
+            ->assertSessionHas('error', "Handed off 1 of 3 to {$intern->name}. Not handed off: Asset MKT-00601 (already with {$associate->name}), Asset MKT-00604 (already handled).");
+        $this->assertSame([$ids[0] => $associate->id, $ids[1] => $associate->id, $ids[2] => $intern->id], $holders());
+
+        $this->actingAs($intern)->post(route('admin.assets.store'), $this->newAssetPayload());
+        $this->post(route('admin.assets.store'), ['name' => 'Second Asset'] + $this->newAssetPayload());
+        $changes = AssetChangeRequest::pluck('id')->all();
+        $this->actingAs($supervisor)->post($store, ['type' => 'change', 'ids' => $changes, 'to_user_id' => $associate->id])
+            ->assertSessionHas('success', "Handed off 2 requests to {$associate->name}.");
+        $this->assertSame(2, AssetApprovalHandoff::whereIn('asset_change_request_id', $changes)->where('to_user_id', $associate->id)->count());
     }
 
     public function test_history_shows_your_own_activity_and_everyone_for_the_supervisor(): void
