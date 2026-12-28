@@ -114,8 +114,23 @@ function OrgChartMapViewer({ svgPath }) {
     const containerRef = useRef(null);
     const imageRef = useRef(null);
 
-    const [scale, setScale] = useState(1);
-    const [position, setPosition] = useState({ x: 0, y: 0 });
+    // Pan and zoom move the picture directly, one paint per frame. Keeping them in React state
+    // re-rendered the viewer on every mouse move, which made dragging a large chart feel sluggish.
+    const contentRef = useRef(null);
+    const zoomLabelRef = useRef(null);
+    const viewRef = useRef({ scale: 1, x: 0, y: 0 });
+    const frameRef = useRef(0);
+    const paintView = () => {
+        frameRef.current = 0;
+        const { scale, x, y } = viewRef.current;
+        if (contentRef.current) contentRef.current.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+        if (zoomLabelRef.current) zoomLabelRef.current.textContent = `Zoom: ${Math.round(scale * 100)}%`;
+    };
+    const setView = (next) => {
+        viewRef.current = next;
+        if (!frameRef.current) frameRef.current = requestAnimationFrame(paintView);
+    };
+    useEffect(() => () => { if (frameRef.current) cancelAnimationFrame(frameRef.current); }, []);
     const [isDragging, setIsDragging] = useState(false);
     const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
     const [isImageReady, setIsImageReady] = useState(false);
@@ -147,14 +162,11 @@ function OrgChartMapViewer({ svgPath }) {
         const y = Math.max((container.clientHeight - imageSize.height * fitScale) / 2, 0);
 
         fitViewRef.current = { scale: fitScale, x, y };
-        setScale(fitScale);
-        setPosition({ x, y });
+        setView({ scale: fitScale, x, y });
     };
 
     const resetView = () => {
-        const { scale: fitScale, x, y } = fitViewRef.current;
-        setScale(fitScale);
-        setPosition({ x, y });
+        setView({ ...fitViewRef.current });
     };
 
     const zoomAtPoint = (clientX, clientY, deltaScale) => {
@@ -162,19 +174,15 @@ function OrgChartMapViewer({ svgPath }) {
         if (!container || !isImageReady) return;
         const rect = container.getBoundingClientRect();
         
-        setScale(prevScale => {
-            const nextScale = clamp(prevScale * deltaScale, MIN_SCALE, MAX_SCALE);
-            if (nextScale === prevScale) return prevScale;
+        const { scale: prevScale, x: prevX, y: prevY } = viewRef.current;
+        const nextScale = clamp(prevScale * deltaScale, MIN_SCALE, MAX_SCALE);
+        if (nextScale === prevScale) return;
 
-            setPosition(prevPos => {
-                const offsetX = clientX - rect.left;
-                const offsetY = clientY - rect.top;
-                const worldX = (offsetX - prevPos.x) / prevScale;
-                const worldY = (offsetY - prevPos.y) / prevScale;
-                return { x: offsetX - worldX * nextScale, y: offsetY - worldY * nextScale };
-            });
-            return nextScale;
-        });
+        const offsetX = clientX - rect.left;
+        const offsetY = clientY - rect.top;
+        const worldX = (offsetX - prevX) / prevScale;
+        const worldY = (offsetY - prevY) / prevScale;
+        setView({ scale: nextScale, x: offsetX - worldX * nextScale, y: offsetY - worldY * nextScale });
     };
 
     useEffect(() => {
@@ -223,7 +231,7 @@ function OrgChartMapViewer({ svgPath }) {
         if (!dragRef.current.isDragging) return;
         const dx = e.clientX - dragRef.current.lastX;
         const dy = e.clientY - dragRef.current.lastY;
-        setPosition(prev => ({ x: prev.x + dx, y: prev.y + dy }));
+        setView({ ...viewRef.current, x: viewRef.current.x + dx, y: viewRef.current.y + dy });
         dragRef.current.lastX = e.clientX;
         dragRef.current.lastY = e.clientY;
     };
@@ -261,7 +269,7 @@ function OrgChartMapViewer({ svgPath }) {
             const dx = currentX - touchRef.current.lastX;
             const dy = currentY - touchRef.current.lastY;
             if (dx !== 0 || dy !== 0) {
-                setPosition(prev => ({ x: prev.x + dx, y: prev.y + dy }));
+                setView({ ...viewRef.current, x: viewRef.current.x + dx, y: viewRef.current.y + dy });
             }
 
             if (touchRef.current.lastDistance > 0) {
@@ -362,8 +370,8 @@ function OrgChartMapViewer({ svgPath }) {
                     onMouseLeave={handleMouseLeave}
                 >
                     {svgPath ? (
-                        <div className="absolute left-0 top-0 will-change-transform" style={{ transform: `translate(${position.x}px, ${position.y}px) scale(${scale})`, transformOrigin: '0 0' }}>
-                            <img ref={imageRef} src={svgPath} alt="Organizational Chart" draggable={false} onLoad={handleImageLoad} className="block max-w-none select-none" />
+                        <div ref={contentRef} className="absolute left-0 top-0 will-change-transform" style={{ transformOrigin: '0 0' }}>
+                            <img ref={imageRef} src={svgPath} alt="Organizational Chart" draggable={false} decoding="async" fetchPriority="high" onLoad={handleImageLoad} className="block max-w-none select-none" />
                         </div>
                     ) : (
                         <div className="flex h-full w-full items-center justify-center">
@@ -371,7 +379,7 @@ function OrgChartMapViewer({ svgPath }) {
                         </div>
                     )}
                     <div className="pointer-events-none absolute bottom-4 right-4 rounded-xl bg-white/90 px-3 py-2 text-xs font-medium text-gray-600 shadow-sm border border-gray-200">
-                        Zoom: {Math.round(scale * 100)}%
+                        <span ref={zoomLabelRef}>Zoom: 100%</span>
                     </div>
                 </div>
             </div>
