@@ -149,7 +149,7 @@ class AssetChangeApprovalService
         // A typed name (an import without a matching account) has no user_id, and taking the holder away clears it.
         $person = fn ($id) => (int) $id === (int) $asset->user_id && ($id || blank($asset->assigned_personnel)) ? [] : [['label' => 'Accountable person', 'now' => (string) $asset->assigned_personnel, 'then' => $name($id)]];
 
-        if ($action === 'admin.assets.update') {
+        if ($action === 'admin.assets.update' && empty($payload['changes_accountability'])) {
             $id = array_key_exists('user_id', $payload) ? $payload['user_id'] : $asset->user_id;
             if ($id || $asset->user_id) {
                 return $person($id);
@@ -183,6 +183,10 @@ class AssetChangeApprovalService
         if (!empty($payload['team_leader_id'])) {
             $rows = [...$rows, ...$person($payload['team_leader_id'])];
         }
+        // The edit form leaves out an empty list when it also sends files.
+        if ($action === 'admin.assets.update' && !array_key_exists('excluded_user_ids', $payload)) {
+            $payload['excluded_user_ids'] = [];
+        }
         if (is_array($payload['excluded_user_ids'] ?? null)) {
             $before = $asset->excludedUsers->pluck('id')->all();
             $after = array_map('intval', $payload['excluded_user_ids']);
@@ -198,6 +202,13 @@ class AssetChangeApprovalService
         return $rows;
     }
 
+    /** An edit counts only when the Accountability Type part of the form was changed. */
+    private static function givesPeople(AssetChangeRequest $change): bool
+    {
+        return in_array($change->action, self::PEOPLE_ACTIONS, true)
+            || ($change->action === 'admin.assets.update' && !empty($change->payload['changes_accountability']));
+    }
+
     /**
      * The shared teams a request gives its assets to, as they are now. Empty when it is not for a shared team.
      *
@@ -207,7 +218,7 @@ class AssetChangeApprovalService
     private static function teams(AssetChangeRequest $change, array &$known = []): array
     {
         $payload = $change->payload ?? [];
-        if (!in_array($change->action, self::PEOPLE_ACTIONS, true) || ($payload['type'] ?? $payload['accountability_type'] ?? null) !== 'shared') {
+        if (!self::givesPeople($change) || ($payload['type'] ?? $payload['accountability_type'] ?? null) !== 'shared') {
             return [];
         }
         $places = $change->action === 'admin.assets.store'
@@ -256,7 +267,7 @@ class AssetChangeApprovalService
                 $changes[] = ['label' => 'Team leader', 'names' => ($then['members'][$then['leader']] ?? 'None').' → '.($now['members'][$now['leader']] ?? 'None')];
             }
         }
-        if (!$teams && in_array($change->action, self::PEOPLE_ACTIONS, true) && ($id = $payload['user_ids'][0] ?? $payload['user_id'] ?? null)) {
+        if (!$teams && self::givesPeople($change) && ($id = $payload['user_ids'][0] ?? $payload['user_id'] ?? null)) {
             if ($gone = User::whereKey($id)->where('status', 'Disabled')->value('name')) {
                 $changes[] = ['label' => 'No longer has an active account', 'names' => $gone];
             }

@@ -250,16 +250,21 @@ class AssetPhotoController extends Controller
                             unset($assetData['user_id'], $assetData['assigned_personnel'], $assetData['asset_status'],
                                 $assetData['branch'], $assetData['department'], $assetData['area']);
                         }
-                        unset($assetData['image_path'], $assetData['photo_path'], $assetData['id'], $assetData['created_at'], $assetData['updated_at']);
+                        // Set when the Accountability Type was changed on the edit form.
+                        $accountability = $assetData['_accountability'] ?? null;
+                        unset($assetData['_accountability'], $assetData['image_path'], $assetData['photo_path'], $assetData['id'], $assetData['created_at'], $assetData['updated_at']);
                         // Same rule as AssetController::update(): only a different user_id changes the holder,
                         // and that is refused on shared assets. Imported free-text names stay as they are.
                         $changesHolder = false;
                         $newHolderId = null;
-                        if (array_key_exists('user_id', $assetData)) {
+                        if ($accountability) {
+                            $newHolderId = $accountability['user_ids'][0] ?? null;
+                            $changesHolder = true;
+                        } elseif (array_key_exists('user_id', $assetData)) {
                             $newHolderId = $assetData['user_id'] ? (int) $assetData['user_id'] : null;
                             $changesHolder = $newHolderId !== ($asset->user_id ? (int) $asset->user_id : null);
                         }
-                        if ($changesHolder && $asset->accountability_type === 'shared') {
+                        if (! $accountability && $changesHolder && $asset->accountability_type === 'shared') {
                             throw ValidationException::withMessages(['photo' => 'This asset now has shared accountability. Change its holders in the Accountability editor, then reject this photo.']);
                         }
                         unset($assetData['user_id'], $assetData['accountability_type']);
@@ -270,10 +275,12 @@ class AssetPhotoController extends Controller
                         $this->applyDerivedAssetFields($asset);
                         $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
                         $asset->save();
-                        if ($movesTeam) {
+                        if (($accountability['type'] ?? null) === 'shared') {
+                            // The team as it is now; people may have moved while the photo waited.
+                            app(AssetAccountabilityService::class)->assignTeam($asset, $accountability['team_leader_id'], $this->photoAccountabilityContext($locked), $accountability['excluded_user_ids']);
+                        } elseif ($movesTeam && ! $changesHolder) {
                             app(AssetAccountabilityService::class)->assignTeam($asset, $asset->user_id, $this->photoAccountabilityContext($locked));
-                        }
-                        if ($changesHolder) {
+                        } elseif ($changesHolder) {
                             app(AssetAccountabilityService::class)->assign(
                                 $asset,
                                 'individual',

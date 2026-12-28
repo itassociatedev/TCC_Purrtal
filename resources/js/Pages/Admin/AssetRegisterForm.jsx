@@ -243,6 +243,7 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                             accountabilityType={data.accountability_type}
                             userId={data.user_id}
                             teamLeaderId={data.team_leader_id}
+                            excludedIds={data.excluded_user_ids}
                             errors={errors}
                             onChange={changes => setData(current => ({ ...current, ...changes }))}
                         />

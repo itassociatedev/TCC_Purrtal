@@ -98,6 +98,7 @@ class QueueAssetChangesForApproval
                 'name' => 'required|string|max:255',
                 'condition' => 'required|string|max:255',
                 'asset_status' => 'required|string|max:255',
+                'accountability_type' => 'nullable|required_if_accepted:changes_accountability|in:individual,shared',
             ],
             'admin.assets.accountability' => ['type' => 'required|in:individual,shared'],
             'admin.assets.bulk-transfer', 'admin.assets.unassign' => ['ids' => 'required|array|min:1'],
@@ -130,6 +131,8 @@ class QueueAssetChangesForApproval
                 break;
 
             case 'admin.assets.update':
+                abort_if($request->boolean('changes_accountability') && !AssetAccess::allows($user, AssetAccess::ASSIGN), 403, 'You cannot change who is accountable for an asset.');
+                // no break
             case 'admin.assets.accountability':
                 $this->assertAsset($user, $route->parameter('asset'));
                 if ($request->filled('branch')) {

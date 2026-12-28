@@ -17,6 +17,7 @@ import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
 import AssetsAccountabilityModal from '@/Pages/Admin/AssetsAccountabilityModal'; 
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
+import AssetEditAccountabilityFields, { savedAccountability } from '@/Pages/Admin/AssetEditAccountabilityFields';
 import AssetSetField from '@/Components/Assets/AssetSetField';
 import ImportFilesModal from '@/Components/Assets/ImportFilesModal';
 import MakeSetModal from '@/Components/Assets/MakeSetModal';
@@ -214,6 +215,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const assetFormRef = useRef(null);
     const openAddQueryHandledRef = useRef(false);
     const [isEditMode, setIsEditMode] = useState(false);
+    const [editedAsset, setEditedAsset] = useState(null);
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [viewingAsset, setViewingAsset] = useState(null);
     const [isMakeSetOpen, setIsMakeSetOpen] = useState(false);
@@ -821,9 +823,9 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const openAccountabilityModal = (asset) => { setSelectedAssetForAccountability(asset); setIsAccountabilityModalOpen(true); };
 
     const openEditModal = (asset) => {
-        setIsEditMode(true); clearErrors();
+        setIsEditMode(true); clearErrors(); setEditedAsset({ ...asset, branch: getBranchValue(asset?.branch) });
         setData({ 
-            ...asset, supplier_id: asset?.supplier_id || '', user_id: asset?.user_id || '', branch: getBranchValue(asset?.branch), image: null, saved_condition: asset?.condition || ''
+            ...asset, supplier_id: asset?.supplier_id || '', ...savedAccountability(asset), branch: getBranchValue(asset?.branch), image: null, saved_condition: asset?.condition || ''
         });
         setImagePreview(assetPhotoUrl(asset));
         setIsModalOpen(true);
@@ -1526,40 +1528,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
                         <div className="space-y-4">
                             <h3 className="text-xs font-black text-amber-500 uppercase tracking-widest border-b border-amber-100 pb-2">Location & Records</h3>
-                            {isEditMode && <div className="relative">
-                                <InputLabel value="Assigned Personnel" />
-                                <div className="relative mt-1">
-                                    <input
-                                        type="text"
-                                        className="w-full border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm py-2 pl-3 pr-10 cursor-pointer bg-white font-bold"
-                                        placeholder="Search personnel..."
-                                        value={isUserDropdownOpen ? userSearchTerm : (getSelectedUserName(data.user_id) || '')}
-                                        onClick={() => { setIsUserDropdownOpen(true); setUserSearchTerm(''); }}
-                                        onChange={(e) => { setUserSearchTerm(e.target.value); setIsUserDropdownOpen(true); }}
-                                        onBlur={() => setTimeout(() => setIsUserDropdownOpen(false), 200)}
-                                    />
-                                    <div className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
-                                        <svg className="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
-                                    </div>
-                                </div>
-                                {isUserDropdownOpen && (
-                                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-auto">
-                                        <ul className="py-1 text-sm text-gray-700">
-                                            <li className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${!data.user_id ? 'bg-indigo-50 font-bold text-indigo-700' : ''}`}
-                                                onMouseDown={(e) => { e.preventDefault(); setData('user_id', ''); setIsUserDropdownOpen(false); }}>
-                                                - None -
-                                            </li>
-                                            {safeUsers.filter(u => u && u.id && getSafeStr(u.name).includes(getSafeStr(userSearchTerm))).map((u) => (
-                                                <li key={u.id} className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${String(data.user_id) === String(u.id) ? 'bg-indigo-50 font-bold text-indigo-700' : ''}`}
-                                                    onMouseDown={(e) => { e.preventDefault(); setData('user_id', u.id); setIsUserDropdownOpen(false); }}>
-                                                    {u.name}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    </div>
-                                )}
-                            </div>}
-
                             {!isEditMode && <AssetSetPicker assets={safeAssets} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
 
                             <div>
@@ -1589,6 +1557,49 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                     errors={errors}
                                     onChange={changes => setData(current => ({ ...current, ...changes }))}
                                 />
+                            )}
+                            {isEditMode && (
+                                <AssetEditAccountabilityFields
+                                    asset={editedAsset}
+                                    data={data}
+                                    errors={errors}
+                                    canAssign={canAssign}
+                                    onChange={changes => { clearErrors('user_id', 'user_ids', 'team_leader_id'); setData(current => ({ ...current, ...changes })); }}
+                                >
+                                    <div className="relative">
+                                        <InputLabel value="Assigned Personnel" />
+                                        <div className="relative mt-1">
+                                            <input
+                                                type="text"
+                                                className="w-full border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm py-2 pl-3 pr-10 cursor-pointer bg-white font-bold"
+                                                placeholder="Search personnel..."
+                                                value={isUserDropdownOpen ? userSearchTerm : (getSelectedUserName(data.user_id) || '')}
+                                                onClick={() => { setIsUserDropdownOpen(true); setUserSearchTerm(''); }}
+                                                onChange={(e) => { setUserSearchTerm(e.target.value); setIsUserDropdownOpen(true); }}
+                                                onBlur={() => setTimeout(() => setIsUserDropdownOpen(false), 200)}
+                                            />
+                                            <div className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
+                                                <svg className="h-5 w-5 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
+                                            </div>
+                                        </div>
+                                        {isUserDropdownOpen && (
+                                            <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-auto">
+                                                <ul className="py-1 text-sm text-gray-700">
+                                                    <li className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${!data.user_id ? 'bg-indigo-50 font-bold text-indigo-700' : ''}`}
+                                                        onMouseDown={(e) => { e.preventDefault(); setData('user_id', ''); setIsUserDropdownOpen(false); }}>
+                                                        - None -
+                                                    </li>
+                                                    {safeUsers.filter(u => u && u.id && getSafeStr(u.name).includes(getSafeStr(userSearchTerm))).map((u) => (
+                                                        <li key={u.id} className={`px-4 py-2 cursor-pointer hover:bg-indigo-50 hover:text-indigo-700 ${String(data.user_id) === String(u.id) ? 'bg-indigo-50 font-bold text-indigo-700' : ''}`}
+                                                            onMouseDown={(e) => { e.preventDefault(); setData('user_id', u.id); setIsUserDropdownOpen(false); }}>
+                                                            {u.name}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+                                        )}
+                                    </div>
+                                </AssetEditAccountabilityFields>
                             )}
 
                             <div>

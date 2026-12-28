@@ -406,6 +406,11 @@ class AssetController extends Controller
             'area' => 'nullable|string|max:255',
             'purchase_date' => 'nullable|date',
             'user_id' => 'nullable|exists:users,id',
+            'changes_accountability' => 'nullable|boolean',
+            'accountability_type' => 'nullable|required_if_accepted:changes_accountability|in:individual,shared',
+            'team_leader_id' => 'nullable|integer|exists:users,id',
+            'excluded_user_ids' => 'nullable|array',
+            'excluded_user_ids.*' => 'integer',
             'supplier_id' => 'nullable|exists:suppliers,id',
             'supplier_name' => 'nullable|string|max:255',
             'warranty_expiration' => 'nullable|date',
@@ -436,7 +441,25 @@ class AssetController extends Controller
             $newHolderId = $request->filled('user_id') ? (int) $request->input('user_id') : null;
             $changesHolder = $newHolderId !== ($asset->user_id ? (int) $asset->user_id : null);
         }
-        if ($changesHolder && $asset->accountability_type === 'shared') {
+
+        // The form always sends accountability_type, so it only counts when the user changed it (or the shared team).
+        $toTeam = null;
+        if ($request->boolean('changes_accountability')) {
+            $switchesType = $validated['accountability_type'] !== ($asset->accountability_type ?: 'individual');
+            if ($validated['accountability_type'] === 'shared') {
+                $toTeam = [
+                    'type' => 'shared',
+                    'team_leader_id' => isset($validated['team_leader_id']) ? (int) $validated['team_leader_id'] : null,
+                    // Empty: the list was not loaded, so the people left out before stay out. A form with files leaves out an empty list.
+                    'excluded_user_ids' => $request->has('excluded_user_ids') ? $request->input('excluded_user_ids') : [],
+                ];
+                $changesHolder = $switchesType;
+            } elseif ($switchesType && !$newHolderId) {
+                return back()->withErrors(['user_id' => 'Choose the employee who is accountable for this asset.']);
+            } else {
+                $changesHolder = $changesHolder || $switchesType;
+            }
+        } elseif ($changesHolder && $asset->accountability_type === 'shared') {
             return back()->withErrors(['user_id' => 'This asset has shared accountability. Use the Accountability editor to change holders.']);
         }
 
@@ -459,7 +482,14 @@ class AssetController extends Controller
             }
             $pendingAsset->total_value = ($pendingAsset->unit_value * $pendingAsset->qty);
             // Only what changed: approving must not put back values that others changed while the photo waited.
-            $this->stageAssetPhoto($request, $asset->id, 'asset_update', $pendingAsset->getDirty());
+            $changes = $pendingAsset->getDirty();
+            if ($toTeam || $request->boolean('changes_accountability')) {
+                unset($changes['user_id'], $changes['accountability_type']);
+                if ($toTeam || $changesHolder) {
+                    $changes['_accountability'] = $toTeam ?? ['type' => 'individual', 'user_ids' => array_filter([$newHolderId])];
+                }
+            }
+            $this->stageAssetPhoto($request, $asset->id, 'asset_update', $changes);
             $this->askForPhotoReview($request, (string) $asset->asset_tag);
 
             return back()->with('success', 'Asset changes and photo were submitted '.self::PHOTO_WAITS.'. Current asset details remain unchanged until the photo is approved in Photo Submissions.');
@@ -467,8 +497,8 @@ class AssetController extends Controller
 
         // Holder columns are written only by AssetAccountabilityService. Free-text personnel (imported
         // names with no linked user) can still be edited while the asset has no linked holder.
-        $except = ['image', 'user_id', 'accountability_type'];
-        if ($asset->user_id || $changesHolder) {
+        $except = ['image', 'user_id', 'changes_accountability', 'accountability_type', 'team_leader_id', 'excluded_user_ids'];
+        if ($asset->user_id || $changesHolder || $toTeam) {
             $except[] = 'assigned_personnel';
         }
         $asset->fill(collect($validated)->except($except)->all());
@@ -484,12 +514,14 @@ class AssetController extends Controller
         $asset->total_value = ($asset->unit_value * $asset->qty);
         $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
 
-        DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam) {
+        DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam, $toTeam) {
             $this->refuseIfChangedSinceOpened($request, $asset);
             app(BrokenAssetPhotos::class)->keep($asset, $asset->condition, $request->file('image'));
             $asset->save();
             $ctx = AccountabilityContext::fromRequest($request, 'edit');
-            if ($changesHolder) {
+            if ($toTeam) {
+                app(AssetAccountabilityService::class)->assignTeam($asset, $toTeam['team_leader_id'], $ctx, $toTeam['excluded_user_ids']);
+            } elseif ($changesHolder) {
                 app(AssetAccountabilityService::class)->assign($asset, 'individual', $newHolderId ? [$newHolderId] : [], $newHolderId, $ctx);
             } elseif ($movesTeam) {
                 app(AssetAccountabilityService::class)->assignTeam($asset, $asset->user_id, $ctx);
