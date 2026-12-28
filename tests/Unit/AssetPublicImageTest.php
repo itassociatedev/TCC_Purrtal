@@ -5,7 +5,6 @@ use App\Models\Asset;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -27,12 +26,12 @@ it('serves a linked local image as image bytes without asset-page details', func
 
     expect($response->getStatusCode())->toBe(200)
         ->and($response->headers->get('Content-Type'))->toBe('image/png')
-        ->and($response->headers->get('Cache-Control'))->toContain('public')
+        ->and($response->headers->get('Cache-Control'))->toContain('private')
         ->and($response->headers->get('Cache-Control'))->toContain('max-age=300')
         ->and($response->getContent())->toBe($image);
 });
 
-it('renders a public asset card with non-financial details and a signed image URL', function () {
+it('renders a public asset card with non-financial details and photo addresses by sticker code', function () {
     $asset = Mockery::mock(Asset::class)->makePartial();
     $asset->setAttribute('id', 42);
     $asset->setAttribute('name', 'Exam Table');
@@ -41,14 +40,13 @@ it('renders a public asset card with non-financial details and a signed image UR
     $asset->setAttribute('area', 'Treatment Room 2');
     $asset->setAttribute('assigned_personnel', 'Jordan Lee');
     $asset->setAttribute('image_path', 'asset-photos/exam-table.png');
+    $asset->setAttribute('qr_code', 'ABCDEFGHJK');
 
     $response = app(AssetPhotoController::class)->showPublicAsset($asset);
     $request = Request::create('/assets/42/public-view');
     $request->headers->set('X-Inertia', 'true');
     $page = $response->toResponse($request)->getData(true);
     $details = $page['props']['asset'];
-
-    parse_str((string) parse_url($details['imageUrl'], PHP_URL_QUERY), $query);
 
     expect($page['component'])->toBe('PublicAssetImage')
         ->and(array_keys($details))->toBe(['name', 'assetTag', 'branch', 'location', 'assignedPersonnel', 'imageUrl', 'fullImageUrl'])
@@ -57,13 +55,8 @@ it('renders a public asset card with non-financial details and a signed image UR
         ->and($details['branch'])->toBe('Greenhills')
         ->and($details['location'])->toBe('Treatment Room 2')
         ->and($details['assignedPersonnel'])->toBe('Jordan Lee')
-        ->and(parse_url($details['imageUrl'], PHP_URL_PATH))->toBe('/assets/42/public-image-file')
-        ->and($query)->toHaveKey('signature')
-        ->and($query['size'])->toBe('medium')
-        // Both addresses must open: a size added after signing would be refused.
-        ->and(URL::hasValidSignature(Request::create($details['imageUrl'])))->toBeTrue()
-        ->and(URL::hasValidSignature(Request::create($details['fullImageUrl'])))->toBeTrue()
-        ->and($details['fullImageUrl'])->not->toContain('size=');
+        ->and($details['imageUrl'])->toBe('/a/ABCDEFGHJK/photo?size=medium')
+        ->and($details['fullImageUrl'])->toBe('/a/ABCDEFGHJK/photo');
 });
 
 it('redirects previously printed image QR links to the public asset card', function () {

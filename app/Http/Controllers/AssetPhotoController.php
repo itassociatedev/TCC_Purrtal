@@ -512,6 +512,7 @@ class AssetPhotoController extends Controller
     public function showPublicAsset(Asset $asset)
     {
         abort_if(blank($asset->image_path), 404);
+        $photo = parse_url(\App\Support\AssetQrCode::url($asset, 'assets.qr.photo'), PHP_URL_PATH);
 
         return Inertia::render('PublicAssetImage', [
             'asset' => [
@@ -520,9 +521,9 @@ class AssetPhotoController extends Controller
                 'branch' => $asset->branch,
                 'location' => $asset->area,
                 'assignedPersonnel' => $asset->assigned_personnel,
-                // The size is part of the signed address. The full photo is only asked for when someone opens it.
-                'imageUrl' => URL::signedRoute('assets.public-image-file', ['asset' => $asset->id, 'size' => 'medium']),
-                'fullImageUrl' => URL::signedRoute('assets.public-image-file', ['asset' => $asset->id]),
+                // By sticker code, so the page never tells an outsider the asset's number. The full photo is only asked for when someone opens it.
+                'imageUrl' => $photo.'?size=medium',
+                'fullImageUrl' => $photo,
             ],
         ]);
     }
@@ -532,12 +533,16 @@ class AssetPhotoController extends Controller
         return redirect()->to(URL::signedRoute('assets.public-view', ['asset' => $asset->id]));
     }
 
+    /** Kept only by the visitor's own browser: the answer also carries their session cookie, which a shared cache could hand to others. */
     public function showPublicImageFile(Asset $asset)
     {
         $submission = $asset->photoSubmissions()->current()->first();
 
         if ($submission) {
-            return $this->approvedImageResponse(request(), $submission, 'public, max-age=300', true);
+            $response = $this->approvedImageResponse(request(), $submission, 'private, max-age=300', true);
+
+            // Anyone with the sticker can open this, so not with the place and time a phone wrote into the photo.
+            return $response->isNotModified(request()) ? $response : $response->setContent(ImageOptimizer::withoutPhotoDetails((string) $response->getContent()));
         }
 
         $path = (string) $asset->image_path;
@@ -555,9 +560,9 @@ class AssetPhotoController extends Controller
         $contentType = $image['mime'] ?? '';
         abort_unless(in_array($contentType, ['image/jpeg', 'image/png', 'image/webp'], true), 404);
 
-        return response($contents, 200, [
+        return response(ImageOptimizer::withoutPhotoDetails($contents), 200, [
             'Content-Type' => $contentType,
-            'Cache-Control' => 'public, max-age=300',
+            'Cache-Control' => 'private, max-age=300',
             'X-Robots-Tag' => 'noindex, nofollow',
             'X-Content-Type-Options' => 'nosniff',
         ]);

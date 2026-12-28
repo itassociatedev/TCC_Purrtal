@@ -13,6 +13,7 @@ use App\Http\Controllers\Admin\AssetController;
 use App\Http\Controllers\Admin\AssetSettingsController;
 use App\Http\Middleware\AdminMiddleware;
 use App\Http\Middleware\CheckDutyMealAccess;
+use App\Http\Middleware\PublicPageHeaders;
 use App\Http\Controllers\Admin\DocumentController;
 use App\Http\Controllers\Admin\AnnouncementController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
@@ -49,18 +50,18 @@ Route::post('/forgot-password-notify', [AuthenticatedSessionController::class, '
     ->name('password.request.admin');
 
 Route::get('/assets/{asset}/public-image', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicImage'])
-    ->middleware('signed')->name('assets.public-image');
+    ->middleware(['signed', 'throttle:60,1'])->name('assets.public-image');
 
 Route::get('/assets/{asset}/public-image-file', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicImageFile'])
-    ->middleware('signed')->name('assets.public-image-file');
+    ->middleware(['signed', 'throttle:1200,1,asset-photo'])->name('assets.public-image-file');
 
 Route::get('/assets/{asset}/public-view', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicAsset'])
-    ->middleware('signed')->name('assets.public-view');
+    ->middleware(['signed', 'throttle:60,1', PublicPageHeaders::class])->name('assets.public-view');
 
 // Permanent sticker QR link (see App\Support\AssetQrCode). Throttled so codes cannot be guessed by brute force.
 Route::get('/a/{code}', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicAssetByQrCode'])
     ->where('code', '[A-Za-z0-9]{6,16}')
-    ->middleware('throttle:60,1')
+    ->middleware(['throttle:60,1', PublicPageHeaders::class])
     ->name('assets.qr');
 
 // The picture alone. Excel loads every photo in a masterlist at once, so it has its own, higher limit.

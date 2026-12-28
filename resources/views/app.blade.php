@@ -33,7 +33,10 @@
         </script>
 
         <!-- Scripts -->
-        @routes
+        {{-- Whoever scans a sticker without a login uses none of the site's addresses, so they are not told what they are. --}}
+        @unless ($page['component'] === 'PublicAssetImage' && auth()->guest())
+            @routes
+        @endunless
         @viteReactRefresh
         @vite(['resources/js/app.jsx', "resources/js/Pages/{$page['component']}.jsx"])
         @inertiaHead

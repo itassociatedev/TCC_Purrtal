@@ -212,6 +212,48 @@ class ImageOptimizer
         return $smaller && strlen($smaller) < strlen($bytes) ? $smaller : null;
     }
 
+    /**
+     * A JPEG without what a phone writes into it beside the picture, such as where and when it was taken. The picture itself
+     * is not touched, and which way up it goes is kept. Other files, and a JPEG that cannot be read, come back as they are.
+     */
+    public static function withoutPhotoDetails(string $bytes): string
+    {
+        if (!str_starts_with($bytes, "\xFF\xD8")) {
+            return $bytes;
+        }
+        $clean = "\xFF\xD8";
+        $orientation = self::jpegOrientation($bytes);
+        if ($orientation !== 1) {
+            $clean .= "\xFF\xE1".pack('n', 34)."Exif\0\0MM\0*".pack('NnnnNnnN', 8, 1, 0x0112, 3, 1, $orientation, 0, 0);
+        }
+
+        $at = 2;
+        while ($at + 4 <= strlen($bytes) && $bytes[$at] === "\xFF") {
+            $marker = $bytes[$at + 1];
+            if ($marker === "\xD9") {
+                break;
+            }
+            $end = $at + 2 + unpack('n', $bytes, $at + 2)[1];
+            if ($marker === "\xDA") {
+                // The picture data runs to the next marker that is not part of it.
+                if (!preg_match('/\xFF[^\x00\xD0-\xD7\xFF]/', $bytes, $next, PREG_OFFSET_CAPTURE, $end)) {
+                    return $bytes;
+                }
+                $end = $next[0][1];
+            }
+            // Details sit in APP1 (Exif, XMP), APP2 to APP15 and comments. Only the color profile and Adobe's color note belong to the picture.
+            $isDetail = ($marker >= "\xE1" && $marker <= "\xEF" || $marker === "\xFE")
+                && $marker !== "\xEE" && substr($bytes, $at + 4, 11) !== 'ICC_PROFILE';
+            if (!$isDetail) {
+                $clean .= substr($bytes, $at, $end - $at);
+            }
+            $at = $end;
+        }
+
+        // Stops at the end of the picture: some phones add a second one, with its own details, after it.
+        return substr($bytes, $at, 2) === "\xFF\xD9" ? $clean."\xFF\xD9" : $bytes;
+    }
+
     /** Which way up a phone held the photo (1 = upright), read from the file itself because PHP's exif extension is not on every server. */
     private static function jpegOrientation(string $bytes): int
     {
