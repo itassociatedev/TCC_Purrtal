@@ -25,6 +25,12 @@ class AssetSettingsController extends Controller
 {
     private const OPTION_TYPES = ['category', 'status', 'condition', 'area'];
 
+    /** Values the code looks for by name: holders set the statuses, broken assets need a photo, and tickets fill in a condition. */
+    private const BUILT_IN = [
+        'status' => ['new', 'assigned', 'in storage', 'maintenance', 'inactive', 'disposed'],
+        'condition' => ['excellent', 'good', 'fair', 'broken', 'for repair', 'defective', 'missing'],
+    ];
+
     public function index()
     {
         $this->authorizeSettings();
@@ -37,7 +43,8 @@ class AssetSettingsController extends Controller
             'options' => AssetDropdownOption::with('branch:id,name')
                 ->orderBy('type')
                 ->orderBy('value')
-                ->get(),
+                ->get()
+                ->each(fn (AssetDropdownOption $option) => $option->setAttribute('built_in', self::isBuiltIn($option))),
         ]);
     }
 
@@ -78,11 +85,8 @@ class AssetSettingsController extends Controller
         ]);
 
         $value = trim($data['value']);
-        if ($option->type === 'status' && in_array(mb_strtolower($option->value), ['new', 'assigned', 'in storage'], true) && $value !== $option->value) {
-            throw ValidationException::withMessages(['value' => 'This status is used by automatic asset workflows and cannot be renamed.']);
-        }
-        if ($option->type === 'condition' && mb_strtolower($option->value) === 'good' && $value !== $option->value) {
-            throw ValidationException::withMessages(['value' => 'The Good condition is used as the system default and cannot be renamed.']);
+        if ($value !== $option->value && self::isBuiltIn($option)) {
+            throw ValidationException::withMessages(['value' => "Purrtal has rules for {$option->value}, so it cannot be renamed. Add a new {$option->type} instead."]);
         }
         $this->ensureOptionIsUnique($option->type, $value, $option->branch_id, $option->branch_name, $option->id);
 
@@ -97,11 +101,8 @@ class AssetSettingsController extends Controller
     public function destroyOption(AssetDropdownOption $option)
     {
         $this->authorizeSettings();
-        if ($option->type === 'status' && in_array(mb_strtolower($option->value), ['new', 'assigned', 'in storage'], true)) {
-            throw ValidationException::withMessages(['option' => 'This status is required by automatic asset workflows and cannot be removed.']);
-        }
-        if ($option->type === 'condition' && mb_strtolower($option->value) === 'good') {
-            throw ValidationException::withMessages(['option' => 'The Good condition is required as the system default and cannot be removed.']);
+        if (self::isBuiltIn($option)) {
+            throw ValidationException::withMessages(['option' => "Purrtal has rules for {$option->value}, so it cannot be removed."]);
         }
 
         return $this->change('options.destroy', $option->id, "Remove {$option->type}: {$option->value}".($option->branch_name ? " ({$option->branch_name})" : ''),
@@ -203,6 +204,11 @@ class AssetSettingsController extends Controller
     private function isApprovedRequest(): bool
     {
         return (bool) request()->attributes->get('asset_change_approval_bypass');
+    }
+
+    private static function isBuiltIn(AssetDropdownOption $option): bool
+    {
+        return in_array(mb_strtolower(trim($option->value)), self::BUILT_IN[$option->type] ?? [], true);
     }
 
     private function authorizeSettings(): void

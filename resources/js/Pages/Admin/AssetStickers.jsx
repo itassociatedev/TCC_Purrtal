@@ -1,5 +1,6 @@
 import { Head } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
+import axios from 'axios';
 import downloadSound from '@/Assets/sound_garage-cat-meow-7-fx-306186.mp3';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import SortTh, { useSort } from '@/Components/SortTh';
@@ -10,6 +11,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import { getAssetLinks } from '@/Config/navigation';
 import PaginationControls from '@/Components/PaginationControls';
 import isRowTap from '@/Utils/tapToTick';
+import { newTaskId, trackTask } from '@/Utils/assetTasks';
 
 export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
     const assetRows = useAssetRows('stickers', firstAssets, assetIds);
@@ -20,6 +22,8 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
     const [selectedAssets, setSelectedAssets] = useState([]);
     const [currentPage, setCurrentPage] = useState(1);
     const [openedAsset, setOpenedAsset] = useState(null);
+    const [starting, setStarting] = useState(false);
+    const [startError, setStartError] = useState('');
 
     const branchOptions = useMemo(
         () => [...new Set(assets.map(asset => asset?.branch).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b))),
@@ -74,15 +78,25 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
             : [...new Set([...previous, ...allMatchingIds])]);
     };
 
-    const downloadStickers = () => {
-        if (selectedAssets.length === 0) return;
-
-        const audio = new Audio(downloadSound);
-        audio.play().catch(() => {});
-
-        const query = new URLSearchParams();
-        selectedAssets.forEach(id => query.append('ids[]', id));
-        window.location.href = `${route('admin.assets.stickers.pdf')}?${query.toString()}`;
+    // The server makes the PDF in the background; the progress box counts the stickers and offers the download.
+    const downloadStickers = async () => {
+        if (selectedAssets.length === 0 || starting) return;
+        setStarting(true);
+        setStartError('');
+        const task = newTaskId();
+        const ids = selectedAssets.join(',');
+        // Without a background worker the answer only comes when the file is ready, so the box starts counting right away.
+        const showProgress = setTimeout(() => { trackTask(task); setStarting(false); }, 3000);
+        try {
+            await axios.post(route('admin.assets.tasks.stickers'), { task, ids, count: selectedAssets.length });
+            trackTask(task);
+            new Audio(downloadSound).play().catch(() => {});
+        } catch (error) {
+            setStartError(error.response?.data?.message || 'The stickers could not be started. Check your connection and try again.');
+        } finally {
+            clearTimeout(showProgress);
+            setStarting(false);
+        }
     };
 
     return (
@@ -110,12 +124,13 @@ export default function AssetStickers({ auth, assets: firstAssets, assetIds }) {
                                 <button type="button" onClick={toggleAllMatching} disabled={assetRows.loading || allMatchingIds.length === 0} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50">
                                     {allMatchingSelected ? 'Deselect All' : 'Select All'}
                                 </button>
-                                <SecondaryButton type="button" onClick={downloadStickers} disabled={selectedAssets.length === 0} className="!border-indigo-600 !bg-indigo-600 !text-white hover:!bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
-                                    Download PDF ({selectedAssets.length})
+                                <SecondaryButton type="button" onClick={downloadStickers} disabled={selectedAssets.length === 0 || starting} aria-busy={starting} className="!border-indigo-600 !bg-indigo-600 !text-white hover:!bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+                                    {starting ? 'Starting…' : `Make stickers (${selectedAssets.length.toLocaleString()})`}
                                 </SecondaryButton>
                             </div>
                         </div>
 
+                        {startError && <p role="alert" className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm font-semibold text-red-700">{startError}</p>}
                         <RangeBar range={range} idle="Tap an asset to tick it. Tap its name to see its details." className="border-b border-gray-200 px-4 py-2" />
 
                         <div className="overflow-auto max-h-[550px] w-full relative">

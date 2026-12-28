@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\Asset;
+use App\Models\AssetApprovalHandoff;
 use App\Models\AssetAssignment;
 use App\Models\AssetChange;
+use App\Models\AssetStaffRequest;
 use App\Models\SystemLog;
 use App\Models\User;
 use App\Notifications\AssetAssignedNotification;
@@ -508,6 +510,10 @@ class AssetAccountabilityService
                 'source' => $ctx->source,
                 'remarks' => $ctx->remarks,
             ]);
+            if ($row) {
+                // The same person under another type: what they asked for goes on.
+                AssetStaffRequest::where('assignment_id', $row->id)->whereIn('status', ['open', 'in_progress'])->update(['assignment_id' => $created->id]);
+            }
             $this->notifyHolder($created, $users[$userId], $ctx);
         }
     }
@@ -540,6 +546,30 @@ class AssetAccountabilityService
                 'release_reason' => $reason,
                 'condition_on_return' => $conditionOnReturn,
             ]);
+        }
+        // A confirmed return closes its own request; with another accountability type the person still holds the asset.
+        if (!in_array($reason, ['returned', 'type_changed'], true)) {
+            $this->closeReturnRequests($rows, $reason, $ctx);
+        }
+    }
+
+    /** Starts the note of the return requests closed below. Restoring an archived asset opens those again. */
+    public const CLOSED_BY_ITSELF = 'Closed by itself: ';
+    public const LEFT_WHILE_ARCHIVED = self::CLOSED_BY_ITSELF.'the asset was archived.';
+
+    /** Someone who asked to return an asset and no longer has it does not need the request any more. */
+    private function closeReturnRequests(Collection $rows, string $reason, AccountabilityContext $ctx): void
+    {
+        $requests = AssetStaffRequest::where('kind', 'return')->whereIn('assignment_id', $rows->pluck('id'))->whereIn('status', ['open', 'in_progress'])->lockForUpdate()->get();
+        foreach ($requests as $request) {
+            $note = match ($reason) {
+                'archived', 'import_reversed' => self::LEFT_WHILE_ARCHIVED,
+                'transferred', 'removed_from_group' => self::CLOSED_BY_ITSELF.'someone else is accountable for the asset now.',
+                default => self::CLOSED_BY_ITSELF.'the asset is no longer assigned to the employee.',
+            };
+            $request->update(['status' => 'resolved', 'handled_by' => $ctx->actor?->id, 'resolution_note' => $note, 'resolved_at' => now()]);
+            AssetApprovalHandoff::where('asset_staff_request_id', $request->id)->where('status', AssetApprovalHandoff::ACTIVE)->update(['status' => AssetApprovalHandoff::COMPLETED]);
+            app(AssetTickets::class)->record($request, 'asset_return_closed', 'Return request closed: '.lcfirst(substr($note, strlen(self::CLOSED_BY_ITSELF))));
         }
     }
 

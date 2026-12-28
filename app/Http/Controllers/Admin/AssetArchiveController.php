@@ -13,10 +13,12 @@ use App\Models\SystemLog;
 use App\Models\User;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetArchiver;
+use App\Services\AssetChangeApprovalService;
 use App\Services\AssetPhotoFiles;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use App\Support\AssetAudit;
+use App\Support\AssetRules;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -128,6 +130,7 @@ class AssetArchiveController extends Controller
             ['proof_photo.required' => 'Add a photo of the asset before archiving it.']
         );
 
+        $photosHeld = AssetArchiver::waitingPhotosNote([$asset->id]);
         $archiver = app(AssetArchiver::class);
         $proofAssetTag = $asset->asset_tag;
         $proofAssetBranch = $asset->branch;
@@ -170,7 +173,8 @@ class AssetArchiveController extends Controller
             throw $exception;
         }
 
-        return back()->with('success', 'Asset moved to Archived Assets.'.(($proofUpload['held'] ?? false) && !$this->isApprovalReplay($request) ? self::PROOF_HELD_NOTE : ''));
+        return back()->with('success', 'Asset moved to Archived Assets.'.$photosHeld.
+            (($proofUpload['held'] ?? false) && !$this->isApprovalReplay($request) ? self::PROOF_HELD_NOTE : ''));
     }
 
     public function restore(Request $request, ArchivedAsset $archivedAsset)
@@ -230,6 +234,7 @@ class AssetArchiveController extends Controller
                     ->giveBack($asset, $holders, AccountabilityContext::fromRequest(request(), 'restore'));
             }
             $this->moveStaffRequests($archivedAsset, $asset);
+            AssetChangeApprovalService::assetRestored((int) $archivedAsset->source_asset_id, $asset->id);
             $archivedAsset->delete();
         });
 
@@ -259,11 +264,12 @@ class AssetArchiveController extends Controller
         // Archiving closed the assignment an open request was sent for; restoring opened a new one for the same person.
         $open = AssetAssignment::open()->where('asset_id', $asset->id)->pluck('id', 'user_id');
         AssetStaffRequest::where('asset_id', $asset->id)
-            ->whereIn('status', ['open', 'in_progress'])
+            ->where(fn ($query) => $query->whereIn('status', ['open', 'in_progress'])->orWhere('resolution_note', AssetAccountabilityService::LEFT_WHILE_ARCHIVED))
             ->whereHas('assignment', fn ($query) => $query->whereIn('release_reason', ['archived', 'import_reversed'])
                 ->where('released_at', '>=', $archivedAsset->archived_at->copy()->subMinute()))
             ->get()
-            ->each(fn (AssetStaffRequest $row) => $open->has($row->user_id) && $row->update(['assignment_id' => $open[$row->user_id]]));
+            ->each(fn (AssetStaffRequest $row) => $open->has($row->user_id) && $row->update(['assignment_id' => $open[$row->user_id]]
+                + ($row->resolution_note === AssetAccountabilityService::LEFT_WHILE_ARCHIVED ? ['status' => 'open', 'handled_by' => null, 'resolution_note' => null, 'resolved_at' => null] : [])));
     }
 
     /**
@@ -329,10 +335,11 @@ class AssetArchiveController extends Controller
         $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::ARCHIVE), 'You cannot archive assets directly.');
 
         $ids = collect((array) $request->input('ids', []))->map(fn ($id) => (int) $id)->all();
+        AssetRules::refuseArchived($ids);
         $data = $request->validate(
             [
                 'ids' => ['required', 'array', 'min:1'],
-                'ids.*' => ['integer', 'distinct', 'exists:assets,id'],
+                'ids.*' => ['integer', 'distinct'],
                 'proof_photos' => ['required', 'array'],
             ] + collect($ids)->mapWithKeys(fn ($id) => ['proof_photos.'.$id => AssetArchiver::PROOF_RULES])->all(),
             ['proof_photos.*.required' => 'Add a photo of every asset before archiving.', 'proof_photos.required' => 'Add a photo of every asset before archiving.']
@@ -341,6 +348,7 @@ class AssetArchiveController extends Controller
             AssetAccess::assertVisibleIds($user, $data['ids']);
         }
 
+        $photosHeld = AssetArchiver::waitingPhotosNote($data['ids']);
         $archiver = app(AssetArchiver::class);
         $proofAssets = Asset::active()->whereIn('id', $data['ids'])->get()->keyBy('id');
         abort_unless($proofAssets->count() === count($data['ids']), 404, 'One or more selected assets are no longer active.');
@@ -425,6 +433,7 @@ class AssetArchiveController extends Controller
             Log::info("Assets bulk archived by User " . Auth::id() . " - Count: " . $count);
         }
 
-        return back()->with('success', "Moved {$count} asset(s) to Archived Assets.".($held && !$this->isApprovalReplay($request) ? self::PROOF_HELD_NOTE : ''));
+        return back()->with('success', "Moved {$count} asset(s) to Archived Assets.".$photosHeld.
+            ($held && !$this->isApprovalReplay($request) ? self::PROOF_HELD_NOTE : ''));
     }
 }

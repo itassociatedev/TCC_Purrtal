@@ -18,6 +18,7 @@ use App\Models\Branch;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Support\AssetAccess;
+use App\Support\AssetRules;
 use App\Support\SharedTeam;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,11 +28,13 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Support\ViewErrorBag;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -323,7 +326,42 @@ class AssetChangeApprovalService
 
         // One at a time per person, so a second click cannot slip in before the first is saved.
         return Cache::lock('asset-request-'.$request->user()->id, 60)->block(30, fn () => $this->alreadyWaiting($request, $action, $targetId, $payload)
-            ?? $this->saveRequest($request, $action, $targetId, $summary, $payload));
+            ?? $this->saveNew($request, $action, $targetId, $summary, $payload));
+    }
+
+    private function saveNew(Request $request, string $action, ?int $targetId, ?string $summary, array $payload): AssetChangeRequest
+    {
+        $this->tryOut($request, $action, $targetId, $payload);
+
+        return $this->saveRequest($request, $action, $targetId, $summary, $payload);
+    }
+
+    /** Requests that only change records here, so they can be done and undone before they are sent. */
+    private const TRIED_OUT = [
+        'admin.assets.store', 'admin.assets.update', 'admin.assets.bulk-transfer', 'admin.assets.unassign',
+        'admin.assets.accountability', 'admin.assets.set', 'admin.assets.set.remove',
+    ];
+
+    /**
+     * Does what approving would do, then undoes it, so a request that cannot be approved is refused while the sender
+     * still sees the form. Without its photos, because those need OneDrive.
+     */
+    private function tryOut(Request $request, string $action, ?int $targetId, array $payload): void
+    {
+        if (!in_array($action, self::TRIED_OUT, true)) {
+            return;
+        }
+
+        $change = new AssetChangeRequest(['requested_by' => $request->user()->id, 'action' => $action, 'target_id' => $targetId, 'payload' => $payload]);
+        DB::beginTransaction();
+        try {
+            $this->apply($change, $request->user(), null, $errors);
+        } catch (RuntimeException $exception) {
+            throw $errors ? ValidationException::withMessages($errors) : $exception;
+        } finally {
+            DB::rollBack();
+            app('session')->driver()->forget('success');
+        }
     }
 
     /** The same request, still waiting: on slow internet people send again when no answer came back. Files are not compared. */
@@ -405,6 +443,29 @@ class AssetChangeApprovalService
         };
     }
 
+    /** A restored asset has a new number. Requests that still wait for a decision follow it. */
+    public static function assetRestored(int $oldId, int $newId): void
+    {
+        $swap = fn ($id) => (int) $id === $oldId ? $newId : $id;
+        $targets = ['admin.assets.update', 'admin.assets.accountability', 'admin.assets.archive', AssetTickets::UPDATE_ACTION];
+        $fields = array_flip(['ids', 'main_id', 'set_main_id', 'entries']);
+        foreach (AssetChangeRequest::where('status', 'pending')->where('action', 'like', 'admin.assets.%')->get() as $change) {
+            $payload = $change->payload ?? [];
+            foreach (array_intersect_key($payload, $fields) as $field => $value) {
+                $payload[$field] = match ($field) {
+                    'ids' => array_map($swap, (array) $value),
+                    'entries' => array_map(fn ($entry) => isset($entry['ids']) ? [...$entry, 'ids' => array_map($swap, $entry['ids'])] : $entry, (array) $value),
+                    default => $value === null ? null : $swap($value),
+                };
+            }
+            $change->fill(['payload' => $payload, 'target_id' => in_array($change->action, $targets, true) ? $swap($change->target_id) : $change->target_id]);
+            // JSON columns can differ only in how they are written.
+            if ($payload != $change->getOriginal('payload') || $change->isDirty('target_id')) {
+                $change->save();
+            }
+        }
+    }
+
     /** Assets saved by someone else after this request's form was opened (or, without that time, after it was sent). */
     public static function newerAssets(AssetChangeRequest $change, Collection $assets): Collection
     {
@@ -418,7 +479,7 @@ class AssetChangeApprovalService
     }
 
     /** Returns the message of the replayed action, e.g. how many assets an import created. */
-    public function apply(AssetChangeRequest $change, User $reviewer, ?callable $progress = null): ?string
+    public function apply(AssetChangeRequest $change, User $reviewer, ?callable $progress = null, ?array &$errors = null): ?string
     {
         $payload = $change->payload ?? [];
         $files = $this->restoreFiles($change->files ?? []);
@@ -443,6 +504,7 @@ class AssetChangeApprovalService
             $application->instance('request', $request);
             $guard->setUser($reviewer);
             $response = $this->dispatch($change, $request);
+            $errors = $response instanceof RedirectResponse ? $response->getSession()->get('errors')?->getBag('default')->getMessages() : null;
             $this->ensureNoRedirectErrors($response);
 
             return $session->get('success');
@@ -586,9 +648,10 @@ class AssetChangeApprovalService
             'admin.assets.accountability',
             AssetTickets::UPDATE_ACTION,
         ];
-        $targetAsset = $change->target_id && in_array($change->action, $assetTargetActions, true)
-            ? Asset::findOrFail($change->target_id)
-            : null;
+        $targetAsset = $change->target_id && in_array($change->action, $assetTargetActions, true) ? Asset::find($change->target_id) : null;
+        if (!$targetAsset && in_array($change->action, $assetTargetActions, true)) {
+            throw ValidationException::withMessages(['asset' => AssetRules::goneMessage([(int) $change->target_id])]);
+        }
 
         $response = match ($change->action) {
             'admin.assets.store' => $assets->store($request),

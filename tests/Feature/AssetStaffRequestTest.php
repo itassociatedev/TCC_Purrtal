@@ -285,7 +285,8 @@ class AssetStaffRequestTest extends TestCase
         $this->actingAs($this->itUser('IT Supervisor'))->post(route('admin.assets.confirm-return', $request), ['condition_on_return' => 'Good'])
             ->assertSessionHasErrors('request');
         $this->assertSame($ana->id, $asset->fresh()->user_id);
-        $this->assertSame('open', $request->fresh()->status);
+        // It closed by itself when the asset went to someone else.
+        $this->assertSame('resolved', $request->fresh()->status);
     }
 
     public function test_asset_approvals_page_shows_the_staff_requests_tab_and_open_count(): void

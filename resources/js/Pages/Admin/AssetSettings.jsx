@@ -24,9 +24,8 @@ const singularLabels = {
     condition: 'Condition',
 };
 
-const protectedOption = option =>
-    (option.type === 'status' && ['new', 'assigned', 'in storage'].includes(option.value?.toLowerCase()))
-    || (option.type === 'condition' && option.value?.toLowerCase() === 'good');
+/** The server knows which values Purrtal has rules for. */
+const protectedOption = option => Boolean(option.built_in);
 
 export default function AssetSettings({ auth, branches = [], branchPrefixes = [], parentBranches = [], locations = [], options = [] }) {
     const assetLinks = getAssetLinks(auth);
@@ -214,8 +213,8 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                                                 <p className="mt-2 text-xs leading-5 text-gray-500">Use a unique 2–6 letter prefix for tags generated at this location.</p>
                                             </div>
                                         )}
-                                        {activeSection === 'status' && <p className="mt-2 text-xs leading-5 text-gray-500">New, Assigned, and In Storage are reserved for automatic asset workflows.</p>}
-                                        {activeSection === 'condition' && <p className="mt-2 text-xs leading-5 text-gray-500">Good is the default condition and cannot be renamed or removed.</p>}
+                                        {activeSection === 'status' && <p className="mt-2 text-xs leading-5 text-gray-500">Statuses that Purrtal has rules for, such as Assigned and Disposed, cannot be renamed or removed.</p>}
+                                        {activeSection === 'condition' && <p className="mt-2 text-xs leading-5 text-gray-500">Conditions that Purrtal has rules for, such as Good and Broken, cannot be renamed or removed.</p>}
                                     </div>
                                     <button type="submit" className="inline-flex w-full items-center justify-center rounded-md bg-emerald-600 px-4 py-2.5 text-xs font-black uppercase tracking-wide text-white shadow-sm hover:bg-emerald-700">
                                         Add {singularLabels[activeSection]}

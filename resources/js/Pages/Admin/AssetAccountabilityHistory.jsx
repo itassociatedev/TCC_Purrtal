@@ -116,7 +116,11 @@ export default function AssetAccountabilityHistory({ assetId, version, canMarkPa
                                             </dd>
                                         </div>
                                     )}
-                                    
+                                    {current && row.form_url && (
+                                        <div className="sm:col-span-2">
+                                            <a href={row.form_url} target="_blank" rel="noopener noreferrer" className="tap-link mt-1 inline-block text-[11px] font-black uppercase tracking-wider text-indigo-700 hover:text-indigo-900">Print accountability form</a>
+                                        </div>
+                                    )}
                                     {canMarkPaper && current && !row.acknowledged_at && (
                                         <div className="sm:col-span-2">
                                             <button

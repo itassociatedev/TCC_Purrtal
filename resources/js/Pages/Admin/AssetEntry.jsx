@@ -35,7 +35,7 @@ function PhotoBar({ withPhoto, pending, total, loading, className }) {
     );
 }
 
-export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
+export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = [], departments = [], branches = [], assetOptions = {}, users = [], homeBranch = null, canEnterAssets = false, canAddAssetRecords = false, canSubmitPhotos = false }) {
     const { auth } = usePage().props;
     const assetLinks = getAssetLinks(auth);
     const assetRows = useAssetRows('entry', firstAssets, assetIds);
@@ -233,6 +233,7 @@ export default function AssetEntry({ assets: firstAssets, assetIds, suppliers = 
                         branches={branches}
                         assetOptions={assetOptions}
                         users={users}
+                        homeBranch={homeBranch}
                     />
                 </div>
             )}

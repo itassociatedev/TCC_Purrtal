@@ -31,6 +31,8 @@ beforeEach(function () {
     Schema::dropIfExists('asset_assignments');
     Schema::dropIfExists('asset_photo_submissions');
     Schema::dropIfExists('assets');
+    Schema::dropIfExists('asset_change_requests');
+    Schema::dropIfExists('asset_staff_requests');
     Schema::create('assets', function (Blueprint $table) {
         $table->id();
         $table->string('name');
@@ -128,6 +130,16 @@ beforeEach(function () {
         $table->unsignedBigInteger('assignment_id')->nullable();
         $table->unsignedBigInteger('user_id')->nullable();
         $table->string('status')->default('open');
+        $table->string('kind')->default('issue');
+        $table->text('resolution_note')->nullable();
+        $table->timestamps();
+    });
+    Schema::create('asset_change_requests', function (Blueprint $table) {
+        $table->id();
+        $table->string('action');
+        $table->string('status')->default('pending');
+        $table->json('payload')->nullable();
+        $table->unsignedBigInteger('target_id')->nullable();
         $table->timestamps();
     });
     Schema::create('asset_import_items', function (Blueprint $table) {

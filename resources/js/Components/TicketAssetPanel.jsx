@@ -85,7 +85,7 @@ export default function TicketAssetPanel({ asset, staff = false, ticketDone = fa
         {staff && asset.update_not_approved && <p className="ticket-error" role="alert">The asset update was not approved: {asset.update_not_approved}{!ticketDone && ' Fix this, then resolve the ticket again.'}</p>}
         {!guided && asset.already_released && <p role="status">This asset is no longer with the employee.</p>}
         {!guided && asset.waiting_approval && <p role="status">The return is waiting for approval in Asset Approvals.</p>}
-        {asset.kind === 'return' && asset.status === 'resolved' && <p role="status">Return confirmed. The asset was received.</p>}
+        {asset.kind === 'return' && asset.status === 'resolved' && !asset.already_released && <p role="status">Return confirmed. The asset was received.</p>}
         {asset.kind === 'return' && asset.status === 'rejected' && <p role="status">Return declined.</p>}
         {!mode && (asset.can_confirm || asset.can_decline) && <div className="ticket-dialog-actions">
             {asset.can_decline && <button type="button" className="ticket-secondary" onClick={() => start('decline')}>Decline return</button>}

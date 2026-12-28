@@ -483,8 +483,10 @@ class AssetAccess
     public static function assertVisibleIds($user, iterable $ids): void
     {
         $ids = collect($ids)->map(fn ($id) => (int) $id)->filter()->unique();
+        $visible = self::visibleIds($user, $ids);
+        AssetRules::nameArchived($ids->diff($visible)->all());
         abort_if(
-            count(self::visibleIds($user, $ids)) !== $ids->count(),
+            count($visible) !== $ids->count(),
             403,
             'One or more selected assets are outside your branch or team.'
         );

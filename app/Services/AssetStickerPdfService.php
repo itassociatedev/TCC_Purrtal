@@ -48,7 +48,8 @@ class AssetStickerPdfService
 
     private array $commands = [];
 
-    public function render(Collection|array $assets): string
+    /** @param ?callable(int): void $progress told how many stickers are done after each page */
+    public function render(Collection|array $assets, ?callable $progress = null): string
     {
         $this->pages = [];
         $this->commands = [];
@@ -60,6 +61,9 @@ class AssetStickerPdfService
                 $this->sticker($asset, $index);
             }
             $this->finishPage();
+            if ($progress) {
+                $progress(min($assets->count(), count($this->pages) * self::COLUMNS * self::ROWS));
+            }
         }
 
         if ($this->pages === []) {
@@ -77,7 +81,8 @@ class AssetStickerPdfService
 
     private function finishPage(): void
     {
-        $this->pages[] = $this->commands;
+        // Packed page by page: a thousand stickers took 18 MB, too much for mobile data and for the server's memory.
+        $this->pages[] = gzcompress("q\n".implode("\n", $this->commands)."\nQ\n");
     }
 
     private function sticker($asset, int $index): void
@@ -160,10 +165,16 @@ class AssetStickerPdfService
                 if ($matrix->get($column, $row) !== 1) {
                     continue;
                 }
+                // Dark modules beside each other are one bar.
+                $length = 1;
+                while ($column + $length < $matrix->getWidth() && $matrix->get($column + $length, $row) === 1) {
+                    $length++;
+                }
 
                 $moduleX = $x + (($column + $quietZone) * $moduleSize);
                 $moduleY = $y + $size - (($row + $quietZone + 1) * $moduleSize);
-                $path[] = sprintf('%.3f %.3f %.3f %.3f re', $moduleX, $moduleY, $moduleSize, $moduleSize);
+                $path[] = sprintf('%.3f %.3f %.3f %.3f re', $moduleX, $moduleY, $moduleSize * $length, $moduleSize);
+                $column += $length;
             }
         }
 
@@ -275,9 +286,8 @@ class AssetStickerPdfService
             $pageObject = 3 + ($index * 2);
             $contentObject = $pageObject + 1;
             $kids[] = $pageObject.' 0 R';
-            $stream = "q\n".implode("\n", $page)."\nQ\n";
             $objects[$pageObject] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 '.$fontRegular.' 0 R /F2 '.$fontBold.' 0 R >> /XObject << /Cat '.$logoObject.' 0 R >> >> /Contents '.$contentObject.' 0 R >>';
-            $objects[$contentObject] = '<< /Length '.strlen($stream).">>\nstream\n".$stream.'endstream';
+            $objects[$contentObject] = '<< /Length '.strlen($page)." /Filter /FlateDecode >>\nstream\n".$page."\nendstream";
         }
 
         $objects[2] = '<< /Type /Pages /Kids ['.implode(' ', $kids).'] /Count '.$count.' >>';

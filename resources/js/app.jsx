@@ -7,7 +7,7 @@ import './bootstrap';
 import TaskProgress from './Components/Assets/TaskProgress';
 import NotificationPopups from './Components/NotificationPopups';
 import ConnectionNotice from './Components/ConnectionNotice';
-import { isBusy, isLightConnection } from './Utils/connection.mjs';
+import { isAssetSave, isBusy, isLightConnection } from './Utils/connection.mjs';
 
 import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
@@ -46,6 +46,11 @@ router.on('exception', (event) => {
     event.preventDefault();
     if (config?.method !== 'get') say('No connection, so this may not have been saved. Keep this page open and try again when you are back online.');
     else if (!config.headers?.['X-Inertia-Partial-Data']) say('No connection, so the page could not be opened. You are still on the same page. Try again when you are back online.');
+});
+
+// The login ended while a form was open: ConnectionNotice says so, and the form stays as it is.
+router.on('invalid', event => {
+    if (event.detail.response?.status === 419 && isAssetSave(event.detail.response.config)) event.preventDefault();
 });
 
 if (window.isSecureContext && 'serviceWorker' in navigator) {

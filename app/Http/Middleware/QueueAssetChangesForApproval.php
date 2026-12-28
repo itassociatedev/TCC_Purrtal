@@ -108,7 +108,7 @@ class QueueAssetChangesForApproval
             ],
             'admin.assets.accountability' => ['type' => 'required|in:individual,shared'],
             'admin.assets.bulk-transfer', 'admin.assets.unassign' => ['ids' => 'required|array|min:1'],
-            'admin.assets.set' => AssetSetController::RULES + ['main_id' => 'required|integer|exists:assets,id'],
+            'admin.assets.set' => AssetSetController::RULES + ['main_id' => 'required|integer'],
             'admin.assets.set.remove' => AssetSetController::RULES,
             'admin.assets.confirm-return' => ['condition_on_return' => 'required|string|max:100'],
             default => [],

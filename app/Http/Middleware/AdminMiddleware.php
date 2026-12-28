@@ -111,12 +111,13 @@ class AdminMiddleware
             'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),
             'admin.assets.shared-team' => AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN),
             'admin.assets.export-excel', 'admin.assets.log-export',
-            'admin.assets.tasks.export', 'admin.assets.tasks.download' => AssetAccess::allows($user, AssetAccess::EXPORT),
-            // Each background task is only readable by the user who started it.
-            'admin.assets.tasks.show' => true,
+            'admin.assets.tasks.export' => AssetAccess::allows($user, AssetAccess::EXPORT),
+            // Each background task is only readable by the user who started it; the download checks what kind of file it is.
+            'admin.assets.tasks.show', 'admin.assets.tasks.download' => true,
+            'admin.assets.import-check' => AssetAccess::allows($user, AssetAccess::IMPORT),
             'admin.assets.template', 'admin.assets.log-template',
             'admin.assets.import-batches', 'admin.assets.import-batches.download' => $importOrReverse,
-            'admin.assets.sticker', 'admin.assets.stickers', 'admin.assets.stickers.pdf' => AssetAccess::canPrintAssetStickers($user),
+            'admin.assets.sticker', 'admin.assets.stickers', 'admin.assets.tasks.stickers' => AssetAccess::canPrintAssetStickers($user),
             'admin.assets.archived', 'admin.assets.archived.export' => AssetAccess::canViewArchived($user),
             // The controller lets the archiver and the requester see their own proof photo.
             'admin.assets.archived.proof' => true,

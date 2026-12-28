@@ -1,3 +1,4 @@
+import { holderNames } from '@/Utils/assetHolders.mjs';
 import React, { useEffect, useMemo, useState } from 'react';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -46,12 +47,11 @@ export default function AssetsExportOverviewModal({ show, onClose, assets, onDow
     const visible = useMemo(() => {
         const term = query.trim().toLowerCase();
         if (!term) return assets;
-        return assets.filter((asset) => [asset.name, asset.asset_tag, branchLabel(asset.branch), asset.user?.name || asset.assigned_personnel, asset.condition, asset.category]
+        return assets.filter((asset) => [asset.name, asset.asset_tag, branchLabel(asset.branch), ...holderNames(asset), asset.condition, asset.category]
             .some((value) => String(value || '').toLowerCase().includes(term)));
     }, [assets, query]);
 
-    // 10 rows per page, but a search shows every match at once (12 matches means 12 rows).
-    const pageSize = query.trim() ? Math.max(10, visible.length) : 10;
+    const pageSize = 10;
     const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
     const currentPage = Math.min(page, totalPages);
     const start = (currentPage - 1) * pageSize;

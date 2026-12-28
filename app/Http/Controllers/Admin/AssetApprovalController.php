@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use RuntimeException;
@@ -750,14 +751,19 @@ class AssetApprovalController extends Controller
         $data = $request->validate([
             'associate_id' => ['required', 'integer', 'exists:users,id'],
             'starts_at' => ['required', 'date'],
-            'ends_at' => ['required', 'date', 'after:starts_at'],
-        ]);
+            'ends_at' => ['required', 'date', 'after:starts_at', 'after:now'],
+        ], ['ends_at.after' => 'Choose an end that is later than the start and than now.']);
         $associate = User::findOrFail($data['associate_id']);
         abort_unless(
             AssetAccess::canReceiveHandoff($associate),
             422,
             'Choose an IT Associate or IT Intern to delegate approvals to.'
         );
+
+        // One period at a time per person, so revoking it really ends their access.
+        $overlap = AssetApprovalDelegation::where('supervisor_id', $supervisor->id)->where('associate_id', $associate->id)->whereNull('revoked_at')->where('ends_at', '>', now())
+            ->where('starts_at', '<', Carbon::parse($data['ends_at']))->where('ends_at', '>', Carbon::parse($data['starts_at']))->first();
+        throw_if($overlap, ValidationException::withMessages(['associate_id' => "{$associate->name} can already approve from {$overlap?->starts_at->format('M j, g:i A')} to {$overlap?->ends_at->format('M j, g:i A')}. Revoke that first, or choose another period."]));
 
         AssetApprovalDelegation::create([
             'supervisor_id' => $supervisor->id,
@@ -776,7 +782,9 @@ class AssetApprovalController extends Controller
         abort_unless((int) $delegation->supervisor_id === (int) $request->user()->id, 403);
 
         if (!$delegation->revoked_at) {
-            $delegation->update(['revoked_at' => now()]);
+            // Also the same person's other periods that overlap it, made before this was refused: revoked means no access.
+            AssetApprovalDelegation::where('supervisor_id', $delegation->supervisor_id)->where('associate_id', $delegation->associate_id)->whereNull('revoked_at')
+                ->where('starts_at', '<', $delegation->ends_at)->where('ends_at', '>', $delegation->starts_at)->update(['revoked_at' => now()]);
             AssetAudit::log('Take back', "Revoked the approval delegation to user #{$delegation->associate_id}.");
         }
 

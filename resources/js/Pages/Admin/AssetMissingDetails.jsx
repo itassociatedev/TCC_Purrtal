@@ -532,7 +532,7 @@ function MissingDetails({ assets = [], users = [], departments = [], suppliers =
             <>
                 <div className="min-w-0">
                     {key === 'accountability' ? holderEntry(where, ids, label)
-                        : spec.onePerAsset && ids.length > 1 ? <p className="text-sm text-gray-600">Each asset has its own. Show each asset to enter them.</p>
+                        : spec.onePerAsset && ids.length > 1 ? <p className="text-sm text-gray-600">Show each asset to enter them one by one.</p>
                             : <DetailInput field={spec} value={sharedValue(ids, key)} options={options[key] || []} label={`${spec.label} for ${label}`} disabled={ids.every(id => waitingSet.has(`${id}:${key}`))} onSave={value => (value === null && needsApproval ? dropDraft(ids, key) : saveDetail(where, ids, key, value))} />}
                     {problems[where] && <p role="alert" className="mt-1 text-sm font-semibold text-red-700">{problems[where]}</p>}
                 </div>

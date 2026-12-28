@@ -61,6 +61,17 @@ class Asset extends Model
                     : auth()->id();
             }
         });
+        // Every way to save an asset: the forms, an approved request or photo, a ticket, an import.
+        static::saving(function (Asset $asset) {
+            $attributes = $asset->getAttributes();
+            if (array_key_exists('unit_value', $attributes)) {
+                $asset->unit_value ??= 0;
+            }
+            if (array_key_exists('qty', $attributes)) {
+                $asset->qty ??= 1;
+            }
+            \App\Support\AssetRules::refuseDisposedWhileHeld($asset);
+        });
         // An asset in a set is where its main item is, whichever page saves it.
         static::updating(function (Asset $asset) {
             $follows = $asset->isDirty('user_id') || $asset->user_id ? self::SET_PLACE : [...self::SET_PLACE, 'assigned_personnel'];

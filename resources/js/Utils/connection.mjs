@@ -9,6 +9,8 @@ const STILL_SAVING = 'x-still-saving';
 /** Saves the server recognises when they come twice. Other modules' saves are never repeated. */
 const SAVES = /^\/(admin\/assets|asset-photo-review|asset-photos|my-assets|tickets)(\/|$)/;
 
+export const SIGNED_OUT = 'Your login has ended, so this was not saved. Sign in again in a new tab, then come back and save.';
+
 const listeners = new Set();
 const waiting = new Set();
 const running = new Map();
@@ -16,6 +18,8 @@ const lostSaves = new Map();
 let current = 'ok';
 
 const pathOf = config => new URL(config.url, window.location.href).pathname;
+/** A save of an asset or ticket page. */
+export const isAssetSave = config => SAVES.test(pathOf(config));
 const isRead = config => (config.method || 'get').toLowerCase() === 'get' || /\/admin\/assets\/rows\//.test(config.url);
 
 export function canRepeat(config) {
@@ -73,7 +77,7 @@ function pause(ms, signal) {
     });
 }
 
-export function watchConnection(axios) {
+export function watchConnection(axios, signedOut = () => {}) {
     const start = config => {
         if (config.background) return;
         const request = { slow: false };
@@ -105,6 +109,13 @@ export function watchConnection(axios) {
         const { config, response } = error;
         if (!config) throw error;
         end(config);
+        // The page was open longer than the login lasts. Asking who is signed in also renews the key every save needs.
+        if (response?.status === 419 && isAssetSave(config) && !config.signedInAgain) {
+            const { data } = await axios.get('/signed-in', { background: true }).catch(() => ({}));
+            if (data?.signed_in) return axios({ ...config, signedInAgain: true });
+            signedOut(config);
+            if (response.data?.message) response.data.message = SIGNED_OUT;
+        }
         const stillSaving = response?.headers?.[STILL_SAVING];
         const lost = error.code === 'ERR_NETWORK' || error.code === 'ETIMEDOUT' || stillSaving;
         const tries = config.tries ?? 0;

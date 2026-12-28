@@ -37,11 +37,11 @@ const blankAsset = branch => ({
     model_no: '', serial_no: '', color: '', remarks: '', image: null, units: [],
 });
 
-export default function AssetRegisterForm({ assets = [], departments = [], branches = [], assetOptions = {}, users = [] }) {
+export default function AssetRegisterForm({ assets = [], departments = [], branches = [], assetOptions = {}, users = [], homeBranch = null }) {
     const safeUsers = getArray(users);
     let safeBranches = getArray(branches);
     if (safeBranches.length === 0) safeBranches = ['Makati', 'Greenhills', 'Alabang'];
-    const defaultBranch = safeBranches.map(branchName).find(name => String(name || '').toLowerCase() === 'makati') || 'Makati';
+    const defaultBranch = homeBranch || branchName(safeBranches[0]);
 
     const configuredCategories = getArray(assetOptions?.categories);
     const configuredStatuses = getArray(assetOptions?.statuses);

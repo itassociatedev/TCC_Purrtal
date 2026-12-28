@@ -18,7 +18,7 @@ export default function AssetImageSourceButtons({ onSelect }) {
                 Choose from gallery or files
                 <input type="file" accept="image/*" disabled={preparing} onChange={handleChange} className="sr-only" />
             </label>
-            <label className="flex cursor-pointer items-center justify-center rounded-md bg-indigo-600 px-3 py-3 text-center text-sm font-bold text-white hover:bg-indigo-700 sm:py-2 sm:text-xs">
+            <label className="flex cursor-pointer items-center justify-center rounded-md bg-indigo-600 px-3 py-3 text-center text-sm font-bold !text-white hover:bg-indigo-700 sm:py-2 sm:text-xs">
                 {preparing ? 'Preparing photo…' : 'Take a picture'}
                 <input type="file" accept="image/*" disabled={preparing} capture="environment" onChange={handleChange} className="sr-only" />
             </label>

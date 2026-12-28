@@ -6,7 +6,9 @@ import LineIcon from '@/Components/LineIcon';
 import { forgetTask, trackedTasks } from '@/Utils/assetTasks';
 import useLeaveWarning from '@/Utils/useLeaveWarning';
 
-const titles = { import: 'Importing', approval: 'Approving', export: 'Downloading' };
+const titles = { import: 'Importing', approval: 'Approving', export: 'Downloading', stickers: 'Making stickers' };
+// These end in a file to download. The server finishes them whatever happens to the page.
+const makesFile = task => task.type === 'export' || task.type === 'stickers';
 const CLOSE_AFTER = 10000;
 const finished = task => task.state === 'done' || task.state === 'failed';
 
@@ -47,7 +49,7 @@ export default function TaskProgress() {
     }, [waiting]);
 
     // Failures and downloads stay until closed: the message and the file link are only here.
-    const closing = ids.filter(id => tasks[id]?.state === 'done' && tasks[id].type !== 'export').join(',');
+    const closing = ids.filter(id => tasks[id]?.state === 'done' && !makesFile(tasks[id])).join(',');
     useEffect(() => {
         if (!closing) return undefined;
         const timer = setTimeout(() => closing.split(',').forEach(forgetTask), CLOSE_AFTER);
@@ -58,7 +60,8 @@ export default function TaskProgress() {
     const busy = shown.filter(id => !finished(tasks[id])).length;
     const working = shown.some(id => tasks[id].state === 'running');
     const isStuck = task => task.state === 'queued' && !working && Date.now() - task.since > 30000;
-    useLeaveWarning(shown.some(id => !finished(tasks[id]) && !isStuck(tasks[id])));
+    const mustStay = shown.some(id => !finished(tasks[id]) && !makesFile(tasks[id]));
+    useLeaveWarning(shown.some(id => !finished(tasks[id]) && !makesFile(tasks[id]) && !isStuck(tasks[id])));
     if (!shown.length) return null;
 
     return (
@@ -70,7 +73,7 @@ export default function TaskProgress() {
                 </button>
                 {!busy && <button type="button" aria-label="Close" onClick={() => shown.forEach(forgetTask)} className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700"><LineIcon name="close" /></button>}
             </div>
-            {open && busy > 0 && <p className="border-b border-gray-100 px-4 py-2 text-xs text-gray-600">You can open other pages. Please do not refresh until this is finished.</p>}
+            {open && busy > 0 && <p className="border-b border-gray-100 px-4 py-2 text-xs text-gray-600">{mustStay ? 'You can open other pages. Please do not refresh until this is finished.' : 'You can open other pages or refresh. This goes on, and the file will be here.'}</p>}
             {open && <ul className="max-h-72 divide-y divide-gray-100 overflow-auto">
                 {shown.map(id => {
                     const task = tasks[id];
@@ -85,11 +88,11 @@ export default function TaskProgress() {
                             {!finished(task) && <>
                                 {!stuck && <ProgressBar value={percent} label={task.label} />}
                                 <p className="flex justify-between gap-2 text-xs tabular-nums text-gray-500">
-                                    {stuck ? 'Still waiting. The background worker may not be running.' : task.state === 'queued' ? (working ? 'Next in line…' : 'Waiting to start…') : percent === null ? (task.type === 'export' ? 'Preparing the file…' : 'Reading the file…') : <><span>{task.done.toLocaleString()} of {task.total.toLocaleString()} assets</span><span className="font-semibold">{Math.floor(percent)}%</span></>}
+                                    {stuck ? 'Still waiting. The background worker may not be running.' : task.state === 'queued' ? (working ? 'Next in line…' : 'Waiting to start…') : percent === null ? (makesFile(task) ? 'Preparing the file…' : 'Reading the file…') : <><span>{task.done.toLocaleString()} of {task.total.toLocaleString()} {task.type === 'stickers' ? 'stickers' : 'assets'}</span><span className="font-semibold">{Math.floor(percent)}%</span></>}
                                 </p>
                             </>}
-                            {finished(task) && <p role="status" className={`text-xs ${task.state === 'failed' ? 'text-red-600' : 'text-gray-600'}`}>{task.message}</p>}
-                            {task.state === 'done' && task.type === 'export' && <a href={route('admin.assets.tasks.download', id)} download className="inline-block font-bold text-indigo-700 hover:underline">Download file</a>}
+                            {finished(task) && <p role="status" className={`max-h-48 overflow-y-auto whitespace-pre-line text-xs ${task.state === 'failed' ? 'text-red-600' : 'text-gray-600'}`}>{task.message}</p>}
+                            {task.state === 'done' && makesFile(task) && <a href={route('admin.assets.tasks.download', id)} download className="inline-block font-bold text-indigo-700 hover:underline">Download file</a>}
                             {task.state === 'done' && task.type === 'import' && <button type="button" onClick={() => router.reload()} className="font-bold text-indigo-700 hover:underline">Refresh list</button>}
                         </li>
                     );

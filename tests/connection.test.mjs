@@ -63,3 +63,20 @@ test('a cancelled request stops waiting', async () => {
     await assert.rejects(save, error => axios.isCancel(error));
     assert.equal(sent.length, 1);
 });
+
+test('a save after the login was renewed goes through, and one without a login is told', async () => {
+    const expired = config => Promise.reject(new axios.AxiosError('419', 'ERR_BAD_REQUEST', config, null, { status: 419, data: { message: 'CSRF token mismatch.' }, headers: {}, config }));
+    const signedIn = yes => config => Promise.resolve({ data: { signed_in: yes }, status: 200, headers: {}, config });
+    let told = 0;
+    const page = axios.create({ adapter: config => (answers.shift() ?? saved)(config) });
+    watchConnection(page, () => told++);
+    answers = [expired, signedIn(true)];
+    assert.equal((await page.post('/admin/assets', {})).data, 'ok');
+    answers = [expired, signedIn(true), expired];
+    await assert.rejects(page.post('/admin/assets', {}));
+    assert.equal(told, 0);
+    answers = [expired, signedIn(false)];
+    const error = await page.post('/admin/assets', {}).catch(caught => caught);
+    assert.match(error.response.data.message, /Sign in again/);
+    assert.equal(told, 1);
+});

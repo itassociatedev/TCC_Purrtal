@@ -947,6 +947,7 @@ export default function AssetApprovals({
                                 <p className="py-4 text-sm text-gray-500">No delegations have been created.</p>
                             ) : delegationRows.map(delegation => {
                                 const active = isActive(delegation);
+                                const ended = new Date(delegation.ends_at) <= new Date();
                                 return (
                                     <div key={delegation.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
                                         <div>
@@ -954,10 +955,10 @@ export default function AssetApprovals({
                                             <p className="text-xs text-gray-500">{formatDate(delegation.starts_at)} — {formatDate(delegation.ends_at)}</p>
                                         </div>
                                         <div className="flex items-center gap-3">
-                                            <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${delegation.revoked_at ? 'bg-gray-100 text-gray-600' : active ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                                                {delegation.revoked_at ? 'Revoked' : active ? 'Active' : 'Scheduled / expired'}
+                                            <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${delegation.revoked_at || ended ? 'bg-gray-100 text-gray-600' : active ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                                {delegation.revoked_at ? 'Revoked' : active ? 'Active' : ended ? 'Ended' : 'Scheduled'}
                                             </span>
-                                            {!delegation.revoked_at && (
+                                            {!delegation.revoked_at && !ended && (
                                                 <SecondaryButton type="button" onClick={() => revokeDelegation(delegation)} className="!px-3 !py-1.5 text-xs">
                                                     Revoke
                                                 </SecondaryButton>

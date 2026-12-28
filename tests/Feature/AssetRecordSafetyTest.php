@@ -126,14 +126,17 @@ class AssetRecordSafetyTest extends TestCase
         $this->assertSame($tags, Asset::orderBy('asset_tag')->pluck('name', 'asset_tag')->all());
     }
 
-    public function test_a_tag_in_other_letters_or_twice_in_one_file_updates_the_same_asset(): void
+    public function test_a_tag_in_other_letters_updates_the_same_asset_and_a_repeated_row_must_be_corrected(): void
     {
         $asset = Asset::create(['name' => 'Chair', 'asset_tag' => 'mkt-00005', 'branch' => 'Makati']);
+        $header = ['Asset Tag', 'Asset Name', 'Branch'];
 
-        $this->import([['Asset Tag', 'Asset Name', 'Branch'], ['MKT-00005', 'Office chair', 'Makati'], ['MKT-00009', 'Table', 'Makati'], ['MKT-00009', 'Long table', 'Makati']]);
-
+        $this->import([$header, ['MKT-00005', 'Office chair', 'Makati'], ['MKT-00009', 'Table', 'Makati']]);
         $this->assertSame('Office chair', $asset->fresh()->name);
-        $this->assertSame(['Long table'], Asset::whereKeyNot($asset->id)->pluck('name')->all());
+
+        $file = UploadedFile::fake()->createWithContent('twice.csv', "Asset Tag,Asset Name,Branch\nMKT-00010,Table,Makati\nmkt-00010,Long table,Makati\n");
+        $this->post(route('admin.assets.import-workbook'), ['file' => $file])->assertSessionHasErrors(['file' => "Nothing was imported. Correct this row first:\nRow 3 (Long table): It is the same asset as row 2."]);
+        $this->assertSame(['Table'], Asset::whereKeyNot($asset->id)->pluck('name')->all());
     }
 
     public function test_a_short_list_keeps_everything_it_does_not_mention(): void

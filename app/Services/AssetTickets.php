@@ -173,7 +173,7 @@ class AssetTickets
             }
 
             if ($row) {
-                $this->waitingUpdate($row)?->update(['status' => 'rejected', 'reviewed_at' => now(), 'review_note' => 'The ticket is not about this asset.']);
+                $this->dropUpdate($this->waitingUpdate($row), 'The ticket is not about this asset.');
                 app(TicketSla::class)->resumeWork($locked);
             }
             if (!$asset) {
@@ -200,6 +200,15 @@ class AssetTickets
     {
         return AssetChangeRequest::where('action', self::UPDATE_ACTION)->where('target_id', $row->asset_id)->where('status', 'pending')->lockForUpdate()->get()
             ->firstWhere('payload.staff_request_id', $row->id);
+    }
+
+    /** Its picture goes too, once everything is saved: a newer update may still use it until then. */
+    private function dropUpdate(?AssetChangeRequest $waiting, string $why): void
+    {
+        if ($waiting) {
+            $waiting->update(['status' => 'rejected', 'reviewed_at' => now(), 'review_note' => $why]);
+            DB::afterCommit(fn () => app(AssetChangeApprovalService::class)->cleanupAfterDecision($waiting));
+        }
     }
 
     /** An update of an asset that was archived meanwhile can never be approved, so it holds nothing up. */
@@ -298,7 +307,7 @@ class AssetTickets
         BrokenAssetPhotos::check($form, 'broken_photo', $asset, $condition, $row, $photo);
 
         // The newest finding counts: an older one still waiting must not be approved after it.
-        $waiting?->update(['status' => 'rejected', 'reviewed_at' => now(), 'review_note' => 'Replaced by a newer update from the same ticket.']);
+        $this->dropUpdate($waiting, 'Replaced by a newer update from the same ticket.');
         if ($asset->only(array_keys($values)) === $values) {
             return;
         }
@@ -399,7 +408,7 @@ class AssetTickets
                 'holder' => $asset?->assigned_personnel,
                 'photo_url' => $row->photo_path ? Storage::disk('public')->url($row->photo_path) : null,
                 'can_open' => in_array((int) $row->asset_id, $visible, true),
-                'already_released' => $open && !$held,
+                'already_released' => ($open && !$held) || ($row->kind === 'return' && str_starts_with((string) $row->resolution_note, AssetAccountabilityService::CLOSED_BY_ITSELF)),
                 'waiting_approval' => $isWaiting,
                 'not_approved' => $confirmation?->status === 'rejected' ? $confirmation->review_note : null,
                 'can_confirm' => $held && !$isWaiting && $assigns && ($leader || (int) $ticket->assigned_to === (int) $actor->id),

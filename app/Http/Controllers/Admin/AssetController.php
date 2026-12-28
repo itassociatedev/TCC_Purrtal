@@ -26,6 +26,7 @@ use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use App\Support\AssetListRows;
 use App\Support\AssetPageRows;
+use App\Support\AssetRules;
 use App\Support\SharedTeam;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -52,6 +53,17 @@ class AssetController extends Controller
         $codes = AssetAccess::branchCodes($user);
 
         return array_values(array_filter($branches, fn ($branch) => in_array(strtoupper((string) ($branch['code'] ?? '')), $codes, true)));
+    }
+
+    /** Where a new asset most likely is: the user's own branch, else Makati. */
+    private function homeBranch($user): ?string
+    {
+        $options = collect($this->branchOptions($user));
+        $own = AssetAccess::branchCodes($user);
+
+        return ($options->first(fn ($branch) => in_array(strtoupper((string) ($branch['code'] ?? '')), $own, true))
+            ?? $options->first(fn ($branch) => strcasecmp((string) $branch['name'], 'Makati') === 0)
+            ?? $options->first())['name'] ?? null;
     }
 
     /** Employee pickers never offer disabled accounts, and need only these fields. */
@@ -90,6 +102,7 @@ class AssetController extends Controller
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'users' => $users,
             'branches' => $this->branchOptions($user),
+            'homeBranch' => $this->homeBranch($user),
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'canArchiveAssets' => AssetAccess::allows($user, AssetAccess::ARCHIVE),
@@ -140,6 +153,7 @@ class AssetController extends Controller
             ...AssetPageRows::props('entry', $user),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'branches' => $this->branchOptions($user),
+            'homeBranch' => $this->homeBranch($user),
             'departments' => Department::all(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'users' => $users,
@@ -180,21 +194,8 @@ class AssetController extends Controller
         );
 
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            ...AssetRules::fields(),
             'asset_tag' => 'nullable|string|max:255|unique:assets',
-            'category' => 'nullable|string|max:255',
-            'classification' => 'nullable|string|max:255',
-            'department' => 'nullable|string|max:255',
-            'branch' => 'nullable|string|max:255',
-            'assigned_personnel' => 'nullable|string|max:255',
-            'area' => 'nullable|string|max:255',
-            'purchase_date' => 'nullable|date',
-            'supplier_id' => 'nullable|exists:suppliers,id',
-            'supplier_name' => 'nullable|string|max:255',
-            'warranty_expiration' => 'nullable|date',
-            'deviation' => 'nullable|string|max:255',
-            'condition' => 'required|string|max:255',
-            'unit_value' => 'nullable|numeric|min:0',
             'qty' => 'nullable|integer|min:1|max:50',
             'units' => 'nullable|array|max:50',
             'units.*.serial_no' => 'nullable|string|max:255',
@@ -203,21 +204,9 @@ class AssetController extends Controller
             'units.*.remarks' => 'nullable|string|max:1000',
             'units.*.condition' => 'nullable|string|max:255',
             'units.*.image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
-            'asset_status' => 'required|string|max:255',
-            'model_no' => 'nullable|string|max:255',
-            'serial_no' => 'nullable|string|max:255',
-            'color' => 'nullable|string|max:255',
-            'remarks' => 'nullable|string|max:1000',
-            'user_id' => 'nullable|exists:users,id',
             'user_ids' => 'nullable|array',
             'user_ids.*' => 'integer|distinct|exists:users,id',
-            'accountability_type' => 'nullable|in:individual,shared',
-            'team_leader_id' => 'nullable|integer|exists:users,id',
-            'excluded_user_ids' => 'nullable|array',
-            'excluded_user_ids.*' => 'integer',
-            'set_main_id' => 'nullable|integer|exists:assets,id',
-            'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120', //泙 Validates image
-        ], ['qty.max' => 'You can add at most 50 assets at a time.']);
+        ], AssetRules::messages());
 
         // Added straight into a set: the main item decides the holder, department and area.
         $setMain = null;
@@ -279,10 +268,11 @@ class AssetController extends Controller
             $stagedHolder['assigned_personnel'] = $setMain->assigned_personnel;
         }
         $typedTag = trim((string) ($validated['asset_tag'] ?? ''));
+        AssetRules::check($validated, null, $leaderId || filled($setMain ? $setMain->assigned_personnel : ($validated['assigned_personnel'] ?? null)));
 
         $branchCode = null;
         if ($count === 1 && $typedTag !== '') {
-            $this->refuseTakenTag($typedTag);
+            AssetRules::refuseTakenTag($typedTag);
             $tags = [$typedTag];
         } else {
             $branchCode = AssetTagGenerator::codeForBranch($validated['branch'] ?? null);
@@ -368,16 +358,6 @@ class AssetController extends Controller
         return back()->with('success', trim($message));
     }
 
-    private function refuseTakenTag(string $tag): void
-    {
-        if (AssetTagGenerator::isWaiting($tag)) {
-            throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} is already waiting for IT approval."]);
-        }
-        if (AssetTagGenerator::isArchived($tag)) {
-            throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} belongs to an archived asset. Restore that asset, or use another tag."]);
-        }
-    }
-
     private function syncCreatedAssetAccountability(Asset $asset, array $accountability): void
     {
         $ctx = AccountabilityContext::fromRequest(request(), 'create');
@@ -410,43 +390,25 @@ class AssetController extends Controller
             $this->authorizeAsset($request, AssetAccess::canUseBranch($user, $request->input('branch')), 'You can only move assets within your own branch.');
         }
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'asset_tag' => 'required|string|max:255|unique:assets,asset_tag,' . $asset->id,
-            'category' => 'nullable|string|max:255',
-            'classification' => 'nullable|string|max:255',
-            'department' => 'nullable|string|max:255',
-            'branch' => 'nullable|string|max:255',
-            'assigned_personnel' => 'nullable|string|max:255',
-            'area' => 'nullable|string|max:255',
-            'purchase_date' => 'nullable|date',
-            'user_id' => 'nullable|exists:users,id',
+            ...AssetRules::fields(),
+            'asset_tag' => 'required|string|max:255|unique:assets,asset_tag,'.$asset->id,
+            'qty' => 'nullable|integer|min:1|max:100000',
             'changes_set' => 'nullable|boolean',
-            'set_main_id' => 'nullable|integer|exists:assets,id',
             'changes_accountability' => 'nullable|boolean',
             'accountability_type' => 'nullable|required_if_accepted:changes_accountability|in:individual,shared',
-            'team_leader_id' => 'nullable|integer|exists:users,id',
-            'excluded_user_ids' => 'nullable|array',
-            'excluded_user_ids.*' => 'integer',
-            'supplier_id' => 'nullable|exists:suppliers,id',
-            'supplier_name' => 'nullable|string|max:255',
-            'warranty_expiration' => 'nullable|date',
-            'deviation' => 'nullable|string|max:255',
-            'condition' => 'required|string|max:255',
-            'unit_value' => 'nullable|numeric|min:0',
-            'qty' => 'nullable|integer|min:1',
-            'asset_status' => 'required|string|max:255',
-            'model_no' => 'nullable|string|max:255',
-            'serial_no' => 'nullable|string|max:255',
-            'color' => 'nullable|string|max:255',
-            'remarks' => 'nullable|string|max:1000',
-            'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
-        ]);
+        ], ['qty.max' => 'The quantity is too large.'] + AssetRules::messages());
+        // An emptied price is 0 and an emptied quantity is 1; the asset list cannot hold a blank one.
+        foreach (['unit_value' => 0, 'qty' => 1] as $field => $blank) {
+            if (array_key_exists($field, $validated)) {
+                $validated[$field] ??= $blank;
+            }
+        }
 
         if (!$this->isApprovalReplay($request)) {
             BrokenAssetPhotos::check($request, 'image', $asset, $validated['condition']);
         }
         if (strcasecmp($validated['asset_tag'], (string) $asset->asset_tag) !== 0) {
-            $this->refuseTakenTag($validated['asset_tag']);
+            AssetRules::refuseTakenTag($validated['asset_tag']);
         }
 
         // The edit form sends the asset's current user_id (for a shared asset, the leader). Only a
@@ -499,6 +461,9 @@ class AssetController extends Controller
         } elseif ($changesHolder && $asset->accountability_type === 'shared') {
             return back()->withErrors(['user_id' => 'This asset has shared accountability. Use the Accountability editor to change holders.']);
         }
+
+        $personnel = $toSet && $toSet['main_id'] ? $setMain->assigned_personnel : ($asset->user_id ? null : ($validated['assigned_personnel'] ?? $asset->assigned_personnel));
+        AssetRules::check($validated, $asset, $toTeam || $newHolderId || $asset->user_id || filled($personnel));
 
         // Only unassigning puts a held asset in storage; a status on its own would leave it stored and still assigned.
         if ($asset->user_id && !$changesHolder && $validated['asset_status'] === 'In Storage' && $asset->asset_status !== 'In Storage') {
@@ -625,6 +590,7 @@ class AssetController extends Controller
         $user = Auth::user();
         abort_unless(AssetAccess::allows($user, AssetAccess::VIEW_LIST) && AssetAccess::canSeeAsset($user, $asset), 403);
 
+        $prints = AssetAccess::allows($user, AssetAccess::ASSIGN);
         $rows = AssetAssignment::with(['assignedBy:id,name', 'requestedBy:id,name', 'releasedBy:id,name', 'acknowledgedBy:id,name'])
             ->where('asset_id', $asset->id)
             ->orderByDesc('assigned_at')
@@ -633,6 +599,7 @@ class AssetController extends Controller
             ->map(fn (AssetAssignment $row) => [
                 'id' => $row->id,
                 'user_name' => $row->user_name,
+                'form_url' => $prints && !$row->released_at && $row->user_id ? route('masterlist.pdf', ['employee' => $row->user_id], false) : null,
                 'accountability_type' => $row->accountability_type,
                 'is_team_leader' => $row->is_team_leader,
                 'assigned_at' => $row->assigned_at?->toIso8601String(),
@@ -669,9 +636,10 @@ class AssetController extends Controller
         if (!$this->isApprovalReplay($request)) {
             AssetAccess::assertVisibleIds($user, (array) $request->input('ids', []));
         }
+        $request->validate(['ids' => 'required|array|min:1', 'ids.*' => 'integer']);
+        AssetRules::refuseArchived($request->input('ids'));
         $data = $request->validate([
             'ids' => 'required|array',
-            'ids.*' => 'exists:assets,id',
             'user_id' => 'nullable|exists:users,id',
             'accountability_type' => 'nullable|in:individual,shared',
             'user_ids' => 'nullable|array',
@@ -740,7 +708,8 @@ class AssetController extends Controller
     public function unassign(Request $request)
     {
         $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::ASSIGN));
-        $data = $request->validate(['ids' => ['required', 'array', 'min:1'], 'ids.*' => ['integer', 'exists:assets,id']]);
+        $data = $request->validate(['ids' => ['required', 'array', 'min:1'], 'ids.*' => ['integer']]);
+        AssetRules::refuseArchived($data['ids']);
         if (!$this->isApprovalReplay($request)) {
             AssetAccess::assertVisibleIds($request->user(), $data['ids']);
         }

@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AssetApprovalController;
 use App\Jobs\RunAssetApproval;
 use App\Jobs\RunAssetExport;
 use App\Jobs\RunAssetImport;
+use App\Jobs\RunAssetStickers;
 use App\Models\Asset;
 use App\Models\AssetChangeRequest;
 use App\Models\Department;
@@ -170,4 +171,41 @@ it('tells the IT Supervisor about a new request, in the feed the open page check
         ->assertJsonPath('portal.total', 1)
         ->assertJsonPath('portal.notifications.0.data.message', "{$intern->name} asked for your approval.")
         ->assertJsonCount(0, 'notifications');
+});
+
+it('makes a sticker for every chosen asset, counts them, and lets only the maker download the file', function () {
+    Storage::fake('local');
+    Queue::fake();
+    $admin = assetAdmin();
+    AssetTask::workerSeen();
+    // More than PHP reads from a form with one field per asset (max_input_vars, 1,000).
+    $rows = collect(range(1, 1150))->map(fn ($n) => ['name' => "Chair {$n}", 'asset_tag' => sprintf('MKT-%05d', $n), 'branch' => 'Makati']);
+    $rows->chunk(100)->each(fn ($part) => Asset::insert($part->all()));
+    $ids = Asset::pluck('id');
+
+    $this->actingAs($admin)->postJson(route('admin.assets.tasks.stickers'), ['task' => 'task000000005', 'ids' => $ids->implode(','), 'count' => 1150])->assertOk();
+    Asset::whereKey($ids->last())->delete();
+    Queue::assertPushed(RunAssetStickers::class, fn ($job) => (bool) app()->call([$job, 'handle']) || true);
+
+    expect(AssetTask::get($admin->id, 'task000000005'))->toMatchArray(['state' => 'done', 'type' => 'stickers', 'done' => 1150, 'total' => 1150])
+        ->and(AssetTask::get($admin->id, 'task000000005')['message'])->toContain('1,149 stickers are ready')->toContain('1 of the chosen assets was archived');
+    $file = $this->get(route('admin.assets.tasks.download', 'task000000005'))->assertOk()->assertDownload('asset-stickers-'.now()->format('Y-m-d').'.pdf')->streamedContent();
+    expect(substr_count(preg_replace_callback('/FlateDecode >>\nstream\n(.*?)\nendstream/s', fn ($part) => gzuncompress($part[1]), $file), '(ASSET NAME:)'))->toBe(1149);
+    $this->actingAs(assetAdmin())->get(route('admin.assets.tasks.download', 'task000000005'))->assertNotFound();
+});
+
+it('refuses to start stickers when part of the selection is lost, and says so when they fail', function () {
+    Storage::fake('local');
+    $admin = assetAdmin();
+    $id = Asset::create(['name' => 'Chair', 'asset_tag' => 'MKT-00001', 'branch' => 'Makati'])->id;
+
+    $this->actingAs($admin)->postJson(route('admin.assets.tasks.stickers'), ['task' => 'task000000006', 'ids' => (string) $id, 'count' => 2])->assertStatus(422);
+    expect(AssetTask::get($admin->id, 'task000000006'))->toBeNull();
+
+    (new RunAssetStickers($admin->id, [$id], 'task000000006', 'https://purrtal.test'))->failed(new RuntimeException('Disk full.'));
+    expect(AssetTask::get($admin->id, 'task000000006'))->toMatchArray(['state' => 'failed'])
+        ->and(AssetTask::get($admin->id, 'task000000006')['message'])->toContain('there is no file');
+
+    $intern = User::factory()->create(['position_id' => AssetTestPositions::idFor('Employee') ?? null]);
+    $this->actingAs($intern)->postJson(route('admin.assets.tasks.stickers'), ['task' => 'task000000007', 'ids' => (string) $id])->assertForbidden();
 });

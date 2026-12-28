@@ -36,6 +36,8 @@ import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import isRowTap from '@/Utils/tapToTick';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+import { countHolders, holderNames } from '@/Utils/assetHolders.mjs';
+import useGrowingRows from '@/Utils/useGrowingRows';
 import PageNumberInput from '@/Components/PageNumberInput';
 import PaginationControls from '@/Components/PaginationControls';
 import AssetsExportOverviewModal from '@/Pages/Admin/AssetsExportOverviewModal';
@@ -59,7 +61,7 @@ const getSafeStr = (val) => {
     return String(val).toLowerCase().trim();
 };
 
-export default function Assets({ auth, assets, assetIds, suppliers, branches, users, departments, assetOptions = {}, canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
+export default function Assets({ auth, assets, assetIds, suppliers, branches, users, departments, assetOptions = {}, homeBranch = null, canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
@@ -118,7 +120,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     ])].sort(), [assetOptions, rawAssets]);
 
     // GET ALL UNIQUE PERSONNEL FOR FILTER
-    const allPersonnel = useMemo(() => [...new Set(rawAssets.map(a => a?.user?.name || a?.assigned_personnel).filter(Boolean))].sort(), [rawAssets]);
+    const allPersonnel = useMemo(() => [...new Set(rawAssets.flatMap(holderNames))].sort(), [rawAssets]);
 
     // DYNAMIC AREA STATE WITH TARGETED ASSIGNMENT UTILITIES
     // CUSTOM CONFIRMATION DIALOG STATE
@@ -332,7 +334,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             asset?.sticker_code,
             asset?.t_number,
             asset?.model_no,
-            asset?.user?.name || asset?.assigned_personnel,
+            ...holderNames(asset),
         ].some(value => getSafeStr(value).includes(searchTerm));
 
         const selectedBranch = getSafeStr(filters.filterBranch);
@@ -348,8 +350,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             || getSafeStr(asset?.condition) === getSafeStr(filters.filterCondition);
         const matchesPersonnel = !filters.filterPersonnel
             || (filters.filterPersonnel === '__unassigned__'
-                ? !getSafeStr(asset?.user?.name || asset?.assigned_personnel)
-                : getSafeStr(asset?.user?.name || asset?.assigned_personnel) === getSafeStr(filters.filterPersonnel));
+                ? holderNames(asset).length === 0
+                : holderNames(asset).some(name => getSafeStr(name) === getSafeStr(filters.filterPersonnel)));
         const matchesDate = isDateInRange(asset, filters.dateRangeType, filters.customStartDate, filters.customEndDate);
 
         let matchesWarranty = true;
@@ -381,6 +383,12 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
     };
 
+    // Filtered by one employee: their accountability form can be printed.
+    const personToPrint = useMemo(() => {
+        const wanted = getSafeStr(filterPersonnel);
+        return wanted ? safeUsers.find(person => getSafeStr(person?.name) === wanted) || null : null;
+    }, [filterPersonnel, safeUsers]);
+
     // The box shows each letter at once; the list follows when the device is ready.
     const settledFilters = useDeferredValue(activeFilters);
     const filteredAssets = useMemo(() => {
@@ -392,7 +400,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         const branchBreakdown = {};
         const conditionBreakdown = { 'Good': 0, 'Broken': 0, 'For Repair': 0, 'Defective': 0, 'For checking': 0, 'Missing': 0, 'Obsolete': 0 };
         const maintenanceConditions = new Set(conditions.map(getSafeStr).filter(condition => !['good', 'excellent', 'fair'].includes(condition)));
-        const uniquePersonnel = new Set();
 
         safeBranches.forEach(b => {
             const bName = typeof b === 'object' ? (b?.name || '') : String(b);
@@ -414,9 +421,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             totalCurrentValue += depData.current;
             totalAccumulatedDepreciation += depData.accumulated;
             
-            if (asset?.user_id) uniquePersonnel.add(`id_${asset.user_id}`);
-            else if (asset?.assigned_personnel) uniquePersonnel.add(`name_${getSafeStr(asset.assigned_personnel)}`);
-
             if (maintenanceConditions.has(getSafeStr(asset?.condition))) needsMaintenance++;
 
             const branchKey = getBranchValue(asset?.branch) || 'Unassigned';
@@ -429,7 +433,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             conditionBreakdown[cond] = (conditionBreakdown[cond] || 0) + qty;
         });
 
-        const assignedCount = uniquePersonnel.size;
+        const assignedCount = countHolders(filteredAssets);
 
         return { totalItems, totalRecords, totalValue, totalCurrentValue, totalAccumulatedDepreciation, assignedCount, needsMaintenance, branchBreakdown, conditionBreakdown };
     }, [filteredAssets, safeBranches, conditions]);
@@ -465,6 +469,9 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         const start = (currentPage - 1) * pageSize;
         return sortedAssets.slice(start, start + pageSize);
     }, [sortedAssets, currentPage, pageSize]);
+    // "Show all matches" and the Old search have every match on one page; its rows are drawn while scrolling.
+    const allOnOnePage = pageSize > searchRows && pageSize >= displayedAssets.length;
+    const [drawnRows, endOfRows] = useGrowingRows(paginatedAssets.length, allOnOnePage, settledFilters);
     useEffect(() => {
         if (currentPage > totalPages) setCurrentPage(totalPages);
     }, [currentPage, totalPages]);
@@ -628,7 +635,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </select>
                 </div>
             )}
-            <button type="button" onClick={clearAllFilters} title="Remove All Filters" className="max-lg:order-last max-lg:col-span-2 max-lg:min-h-[44px] w-full min-w-0 truncate text-xs font-black uppercase tracking-wider text-gray-600 hover:text-indigo-800 bg-white px-4 py-2 rounded shadow-sm border border-gray-300">Remove All Filters</button>
+            <button type="button" onClick={clearAllFilters} title="Remove All Filters" className="max-lg:order-last max-lg:col-span-2 max-lg:min-h-[44px] w-full min-w-0 text-xs font-black uppercase leading-tight tracking-wide text-gray-600 hover:text-indigo-800 bg-white px-2 py-2 rounded shadow-sm border border-gray-300">Remove All Filters</button>
             </div>
             {activeTab === 'assetList' && (
                 <div className="contents lg:flex lg:flex-wrap lg:gap-4 lg:items-end lg:mt-4 lg:pt-4 lg:border-t lg:border-gray-200">
@@ -668,8 +675,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         setUnitIndex(0); setPreviewTags([]); setUnitPreviews({});
         // Branch-limited users only get their own branches in `branches`.
         const branchNames = (safeBranches || []).map(b => (typeof b === 'object' ? b?.name : b)).filter(Boolean);
-        const makati = branchNames.find(name => String(name || '').toLowerCase() === 'makati');
-        setData('branch', makati || branchNames[0] || 'Makati');
+        setData('branch', homeBranch || branchNames[0] || 'Makati');
         setIsModalOpen(true);
     };
 
@@ -1170,6 +1176,11 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 {showOnlySelected ? 'Show All Assets' : `Isolate Selected (${selectedAssets.length})`}
                             </button>
                         )}
+                        {canAssign && personToPrint && (
+                            <a href={route('masterlist.pdf', { employee: personToPrint.id })} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black text-indigo-700 hover:bg-indigo-100">
+                                Print accountability form
+                            </a>
+                        )}
                     </div>
 
                     {canSelectRows && selectedAssets.length > 0 && (
@@ -1182,7 +1193,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
                     {/* 🟢 FIXED-HEIGHT SCROLLABLE TABLE CONTAINER */}
                     <div className="bg-white rounded-lg shadow border border-gray-200 w-full flex flex-col mb-6 overflow-hidden">
-                        <div className="overflow-auto max-h-[550px] w-full relative">
+                        <div className="overflow-auto max-h-[550px] w-full relative [container-type:inline-size]">
                             <table className="asset-list-table min-w-full table-auto divide-y divide-gray-200 relative">
                                 <thead className="bg-gray-100 sticky top-0 z-20 shadow-sm border-b border-gray-200">
                                     <tr>
@@ -1222,12 +1233,13 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 <tbody key={currentPage} className="loaded-in bg-white divide-y divide-gray-200">
                                     {(!Array.isArray(displayedAssets) || displayedAssets.length === 0) ? (
                                         <tr>
-                                            <td colSpan="24" className="asset-list-main px-4 py-12 text-center">
-                                                <p className="font-bold text-gray-700 text-lg mb-2">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets found for the selected view configuration.'}</p>
+                                            <td colSpan="24" className="asset-list-main py-12">
+                                                {/* The table is wider than the screen, so the words stay in the part that shows. */}
+                                                <p className="sticky left-0 w-[100cqw] px-4 text-center font-bold text-gray-700 text-lg mb-2">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets found for the selected view configuration.'}</p>
                                             </td>
                                         </tr>
                                     ) : (
-                                        paginatedAssets.map((asset, index) => {
+                                        paginatedAssets.slice(0, drawnRows).map((asset, index) => {
                                             if (!asset) return null;
                                             
                                             const depData = getDepreciationData(asset);
@@ -1360,6 +1372,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                             </tr>
                                         )})
                                     )}
+                                    {drawnRows < paginatedAssets.length && <tr ref={endOfRows}><td colSpan="24" className="asset-list-main px-4 py-6 text-sm text-gray-500"><span className="sticky left-4">Loading more rows…</span></td></tr>}
                                 </tbody>
                             </table>
                         </div>
@@ -1760,7 +1773,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             <ImportFilesModal
                 show={isImportModalOpen}
                 branches={branchOptions.filter(branch => branch !== 'Unassigned').map(branch => ({ value: branch, label: branchLabel(safeBranches.find(item => branchName(item) === branch)) || branch }))}
-                savedTags={() => safeAssets.map(asset => asset.asset_tag)}
                 needsApproval={access.importNeedsApproval}
                 onClose={closeImportModal}
                 onDone={(messages, failed) => {
@@ -1841,7 +1853,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                 <div className="p-6">
                     <h2 className="text-lg font-black text-gray-900 uppercase tracking-wider">Confirm Archive Import</h2>
                     <p className="mt-2 text-sm text-gray-600">
-                        Are you sure? Confirm again to undo the asset changes from <span className="font-bold">{importDeleteConfirmation.batch?.original_filename}</span>. Newly created assets will be archived, updated assets restored, and the workbook archived to OneDrive while remaining available for download in Saved Imports.
+                        Are you sure? Confirm again to undo the asset changes from <span className="font-bold">{importDeleteConfirmation.batch?.original_filename}</span>. Newly created assets will be archived, updated assets get their earlier values back, assets changed after the import stay as they are, and the workbook archived to OneDrive while remaining available for download in Saved Imports.
                     </p>
                     <div className="mt-6 flex justify-end gap-3">
                         <SecondaryButton type="button" onClick={closeImportDeleteConfirmation} disabled={isReversingImport}>Cancel</SecondaryButton>
