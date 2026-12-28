@@ -12,7 +12,7 @@ class TaskModuleRecurrence
 {
     public function generate(): void
     {
-        if (!config('task_module.server_enabled') || !Schema::hasTable('task_module_records')) return;
+        if (!config('task_module.server_enabled') || !\App\Support\SchemaCache::hasTable('task_module_records')) return;
         $records=TaskModuleRecord::where('payload->template','standard')->whereNull('payload->parentId')->whereNotNull('payload->frequency')->get();
         $groups=$records->groupBy(fn($record)=>$record->payload['repeatSeriesId'] ?? $record->payload['id']);
         $today=CarbonImmutable::now('Asia/Manila')->startOfDay();

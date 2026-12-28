@@ -14,7 +14,7 @@ class TaskModuleController extends Controller
 {
     private function available(): void
     {
-        abort_unless(config('task_module.server_enabled') && Schema::hasTable('task_module_records'), 503, 'Task server storage has not been enabled.');
+        abort_unless(config('task_module.server_enabled') && \App\Support\SchemaCache::hasTable('task_module_records'), 503, 'Task server storage has not been enabled.');
     }
     public function index(Request $request, TaskModuleAccess $access)
     {

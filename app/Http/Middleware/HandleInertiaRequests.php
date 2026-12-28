@@ -84,8 +84,8 @@ class HandleInertiaRequests extends Middleware
             $user->load(['role', 'role.adminAcls', 'position', 'department', 'branch', 'branches']);
 
             try {
-                $assetsSchemaReady = Schema::hasTable('assets') && Schema::hasColumn('assets', 'user_id');
-                $sharedAssetsReady = $assetsSchemaReady && Schema::hasTable('asset_user');
+                $assetsSchemaReady = \App\Support\SchemaCache::hasTable('assets') && \App\Support\SchemaCache::hasColumn('assets', 'user_id');
+                $sharedAssetsReady = $assetsSchemaReady && \App\Support\SchemaCache::hasTable('asset_user');
             } catch (\Throwable $e) {
                 $assetsSchemaReady = false;
             }
