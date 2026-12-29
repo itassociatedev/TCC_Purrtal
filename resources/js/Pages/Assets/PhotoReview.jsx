@@ -1,7 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
+import { LoadingImage } from '@/Components/Assets/Loading';
+import PhotoViewer from '@/Components/Assets/PhotoViewer';
+import { photoSize } from '@/Utils/assetPhotoUrl';
+import isRowTap from '@/Utils/tapToTick';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -40,6 +44,9 @@ export default function PhotoReview({
     const selectableIds = useMemo(() => pendingRows.map(row => row.id), [pendingRows]);
     const allSelected = tab === 'pending' && selectableIds.length > 0 && selectableIds.every(id => selected.includes(id));
     const toggleSelected = id => setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+    const untick = ids => setSelected(current => current.filter(id => !ids.includes(id)));
+    // Decided by someone else meanwhile: no longer counted.
+    useEffect(() => setSelected(ids => (ids.every(id => selectableIds.includes(id)) ? ids : ids.filter(id => selectableIds.includes(id)))), [selectableIds]);
     const toggleAll = () => setSelected(allSelected ? [] : selectableIds);
     // Uploading to OneDrive takes seconds: one decision at a time, so a second click cannot send it twice.
     const post = (url, data, what, onSuccess) => {
@@ -54,26 +61,14 @@ export default function PhotoReview({
         post(route('asset-photo-review.bulk-decide'), { ids, decision, reason: message }, 'selected', () => setSelected([]));
     };
 
-    const handleKeyDown = (event, submission) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            if (tab === 'pending' && canDecide) {
-                if (event.target.closest('[data-action="approve"]')) {
-                    approve(submission);
-                } else if (!sending && event.target.closest('[data-action="reject"]')) {
-                    setSelected([submission.id]);
-                    setReason('');
-                    setRejecting(true);
-                }
-            }
-        }
-    };
+    // Once one card is ticked, a click below the photo of any card ticks it too.
+    const picking = tab === 'pending' && canDecide && selected.length > 0 && !sending;
 
     const content = (
         <>
-        <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="min-h-[calc(100dvh-8rem)] pt-2 pb-[calc(env(safe-area-inset-bottom)+2rem)] max-w-7xl mx-auto sm:px-6 lg:px-8">
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-                <div className="p-6 border-b space-y-4">
+                <div className="p-4 sm:p-6 border-b space-y-4">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <h1 className="text-lg font-black text-gray-900">Photo submissions</h1>
@@ -127,7 +122,7 @@ export default function PhotoReview({
                     )}
                 </div>
 
-                <div className="p-6" id={tab === 'pending' ? 'pending-panel' : 'rejected-panel'} role="tabpanel" aria-labelledby={tab === 'pending' ? 'pending-tab' : 'rejected-tab'}>
+                <div className="p-4 sm:p-6" id={tab === 'pending' ? 'pending-panel' : 'rejected-panel'} role="tabpanel" aria-labelledby={tab === 'pending' ? 'pending-tab' : 'rejected-tab'}>
                     {rows.length === 0 ? (
                         <div className="text-center py-12">
                             <svg className="mx-auto h-12 w-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -178,7 +173,6 @@ export default function PhotoReview({
                                     key={submission.id}
                                     role="listitem"
                                     tabIndex={0}
-                                    onKeyDown={(e) => handleKeyDown(e, submission)}
                                     className={`relative group bg-gray-50 rounded-lg border border-gray-200 overflow-hidden transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent ${selected.includes(submission.id) ? 'ring-2 ring-indigo-500 border-indigo-500' : ''}`}
                                     aria-selected={selected.includes(submission.id)}
                                 >
@@ -212,8 +206,8 @@ export default function PhotoReview({
                                             onClick={() => setPreviewing(submission)}
                                             aria-label={`View larger photo for ${submission.asset?.asset_tag || 'asset'}`}
                                         >
-                                            <img
-                                                src={route('asset-photo-review.preview', submission.id)}
+                                            <LoadingImage
+                                                src={photoSize(route('asset-photo-review.preview', submission.id), 'medium')}
                                                 alt={`Submitted photo for ${submission.asset?.asset_tag || 'asset'}`}
                                                 className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
                                                 loading="lazy"
@@ -226,7 +220,7 @@ export default function PhotoReview({
                                         </div>
                                     </div>
 
-                                    <div className="p-4">
+                                    <div className={`p-4 ${picking ? 'cursor-pointer touch-manipulation' : ''}`} onClick={picking ? event => { if (isRowTap(event)) toggleSelected(submission.id); } : undefined}>
                                         <div className="font-bold text-gray-900 break-words" title={submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}>
                                             {submission.asset?.name || submission.asset_data?.name || 'Asset unavailable'}
                                         </div>
@@ -237,9 +231,9 @@ export default function PhotoReview({
                                             {submission.submission_type === 'new_asset' ? 'New asset + photo' : submission.submission_type === 'asset_update' ? 'Asset update + photo' : 'Photo update'}
                                         </span>
                                         {reviewFields(submission).length > 0 && (
-                                            <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 rounded-md border border-gray-200 bg-white p-3 text-xs">
+                                            <dl className="mt-3 grid grid-cols-1 min-[360px]:grid-cols-2 gap-x-3 gap-y-2 rounded-md border border-gray-200 bg-white p-3 text-xs">
                                                 {reviewFields(submission).map(([label, value]) => (
-                                                    <div key={label} className="min-w-0"><dt className="font-bold text-gray-400">{label}</dt><dd className="truncate font-semibold text-gray-700" title={String(value)}>{value}</dd></div>
+                                                    <div key={label} className="min-w-0"><dt className="font-bold text-gray-400">{label}</dt><dd className="break-words font-semibold text-gray-700 sm:truncate" title={String(value)}>{value}</dd></div>
                                                 ))}
                                             </dl>
                                         )}
@@ -251,7 +245,7 @@ export default function PhotoReview({
                                         </div>
 
                                         {canDecide ? (
-                                            <div className="mt-4 flex gap-2" role="group" aria-label="Photo actions">
+                                            <div className="mt-4 flex flex-wrap gap-2 sm:flex-nowrap" role="group" aria-label="Photo actions">
                                                 <button
                                                     type="button"
                                                     data-action="approve"
@@ -272,7 +266,7 @@ export default function PhotoReview({
                                                 </button>
                                             </div>
                                         ) : null}
-                                        {tab === 'pending' && renderHandoff ? renderHandoff(submission) : null}
+                                        {tab === 'pending' && renderHandoff ? renderHandoff(submission, selected, untick) : null}
                                     </div>
                                 </article>
                             ))}
@@ -282,24 +276,15 @@ export default function PhotoReview({
             </div>
         </div>
 
-        <Modal show={Boolean(previewing)} onClose={() => setPreviewing(null)} maxWidth="5xl">
-            {previewing && (
-                <div className="p-4 sm:p-6">
-                    <div className="mb-4 flex items-start justify-between gap-4">
-                        <div>
-                            <h2 className="text-lg font-black text-gray-900">{previewing.asset?.asset_tag || 'Asset photo'}</h2>
-                            <p className="text-sm text-gray-500">{previewing.asset?.name || 'Asset details unavailable'}</p>
-                        </div>
-                        <SecondaryButton onClick={() => setPreviewing(null)}>Close</SecondaryButton>
-                    </div>
-                    <img
-                        src={route('asset-photo-review.preview', previewing.id)}
-                        alt={`Large submitted photo for ${previewing.asset?.asset_tag || 'asset'}`}
-                        className="mx-auto max-h-[75dvh] w-full rounded-lg bg-gray-100 object-contain"
-                    />
-                </div>
-            )}
-        </Modal>
+        <PhotoViewer
+            photo={previewing && {
+                src: photoSize(route('asset-photo-review.preview', previewing.id), 'medium'),
+                fullSrc: route('asset-photo-review.preview', previewing.id),
+                name: previewing.asset?.name || previewing.asset_data?.name || 'Asset photo',
+                tag: previewing.asset?.asset_tag || previewing.asset_data?.asset_tag,
+            }}
+            onClose={() => setPreviewing(null)}
+        />
 
         <Modal show={rejecting} onClose={() => setRejecting(false)} maxWidth="md" title="Reject selected photos">
             <div className="p-6">

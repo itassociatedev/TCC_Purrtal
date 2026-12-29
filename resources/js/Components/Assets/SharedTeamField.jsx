@@ -2,7 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 
 /**
  * The people a shared asset belongs to. The server decides (App\Support\SharedTeam): the whole department in the
- * asset's branch. The leader can be chosen when there is more than one, and people can be left out of this asset.
+ * asset's branch. The leader can be chosen when there is more than one, or anyone when the team has none. A team leader cannot be left out.
  * excludedIds null means not loaded yet: the server answers with the ones saved for assetId.
  */
 export default function SharedTeamField({ branch = '', department = '', leaderId = '', onLeaderChange, assetId, excludedIds = null, onExcludedChange, error }) {
@@ -40,6 +40,7 @@ export default function SharedTeamField({ branch = '', department = '', leaderId
     const isExcluded = member => (excludedIds || []).includes(member.id);
     const included = team ? team.members.filter(member => !isExcluded(member)) : [];
     const excluded = team ? team.members.filter(isExcluded) : [];
+    const fixed = team ? team.members.filter(member => team.fixed_ids.includes(member.id)) : [];
     const leaders = included.filter(member => team.leader_ids.includes(member.id));
     const leader = leaders.find(member => member.id === Number(leaderId));
 
@@ -77,7 +78,7 @@ export default function SharedTeamField({ branch = '', department = '', leaderId
                             {included.map(member => (
                                 <li key={member.id} className="flex items-center rounded-full bg-indigo-50 px-1 text-xs text-indigo-700">
                                     <span className="px-1.5 py-1">{member.name}{member.id === (leader || leaders[0])?.id ? ' • shown' : ''}</span>
-                                    {included.length > 1 && (
+                                    {included.length > 1 && !team.fixed_ids.includes(member.id) && (
                                         <button
                                             type="button"
                                             aria-label={`Remove ${member.name}`}
@@ -91,6 +92,9 @@ export default function SharedTeamField({ branch = '', department = '', leaderId
                                 </li>
                             ))}
                         </ul>
+                        {fixed.length > 0 && (
+                            <p className="mt-1 text-xs text-gray-500">{fixed.map(member => member.name).join(', ')} {fixed.length > 1 ? 'are team leaders' : 'is the team leader'} and cannot be removed.</p>
+                        )}
                     </div>
                     {excluded.length > 0 && (
                         <div>

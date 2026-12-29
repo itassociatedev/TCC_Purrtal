@@ -1,8 +1,10 @@
 import { Link } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
+import AssetPhoto from '@/Components/Assets/AssetPhoto';
+import AssetSetField from '@/Components/Assets/AssetSetField';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { ISSUE_TYPE_LABELS } from '@/Components/Assets/StaffAssetActionModal';
-import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+import assetPhotoUrl, { photoSize } from '@/Utils/assetPhotoUrl';
 
 const REQUEST_STATUS = {
     open: ['Open', 'bg-amber-50 text-amber-700 border-amber-200'],
@@ -25,8 +27,10 @@ const branchName = (branch) => {
 };
 
 /** One asset the employee holds: its details, their accountability and the actions they can take. */
-export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) {
+export default function MyAssetDetailsModal({ show, asset, assets = [], onOpen, onClose, onAction }) {
     const mine = asset?.my_accountability;
+    const fullPhoto = assetPhotoUrl(asset);
+    const photo = photoSize(fullPhoto, 'medium');
     const details = asset ? [
         ['Category', asset.category],
         ['Model No.', asset.model_no],
@@ -49,6 +53,10 @@ export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) 
                         </div>
                         <span className="shrink-0 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-bold text-gray-700">{asset.condition || 'Unknown'}</span>
                     </div>
+
+                    <AssetSetField asset={asset} assets={assets} onOpen={onOpen} />
+
+                    {photo && <AssetPhoto key={photo} src={photo} fullSrc={fullPhoto} name={asset.name} tag={asset.asset_tag} className="mb-6" />}
 
                     <dl className="grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
                         {details.map(([label, value]) => (
@@ -128,10 +136,6 @@ export default function MyAssetDetailsModal({ show, asset, onClose, onAction }) 
                         )}
                     </div>
                 )}
-
-                    {assetPhotoUrl(asset) && (
-                        <img src={assetPhotoUrl(asset)} alt={asset.name} onError={(event) => { event.currentTarget.hidden = true; }} className="mt-6 max-h-96 w-full rounded-lg border border-gray-200 bg-gray-50 object-contain" />
-                    )}
 
                     <div className="mt-6 flex justify-end">
                         <SecondaryButton type="button" onClick={onClose}>Close</SecondaryButton>

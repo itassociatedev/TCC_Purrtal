@@ -394,6 +394,7 @@ class TicketController extends Controller
             'filters' => ['location_filter' => $locationFilter, 'branch_filter' => $branchFilter, 'assignee_filter' => $assigneeFilter, 'resolver_filter' => $resolverFilter, 'leaderboard_period' => $filters['leaderboard_period'] ?? 'all', 'priority_filter' => $priorityFilter, 'closed_period' => $filters['closed_period'] ?? '', 'date_from' => $filters['date_from'] ?? '', 'date_to' => $filters['date_to'] ?? '', 'status_filter' => $statusFilter, 'sort' => $sort, 'direction' => $direction, 'sort_active' => $request->filled('sort'), 'view' => $legacyStatusView ? 'all' : $view, 'search' => $filters['search'] ?? '', 'report_period' => $filters['report_period'] ?? 'all', 'per_page' => $perPage],
             'categories' => config('ticketing.categories'),
             'assetConditions' => $role === 'employee' ? [] : (app(\App\Services\AssetDropdownOptionService::class)->forForms()['conditions'] ?? []),
+            'assetStatuses' => $role === 'employee' ? [] : (app(\App\Services\AssetDropdownOptionService::class)->forForms()['statuses'] ?? []),
             // The shared role/department exceptions may choose any affected branch.
             'departments' => \App\Models\Department::orderBy('name')->get(['id', 'name']),
             'ticketLocations' => TicketLocation::query()
@@ -700,6 +701,8 @@ class TicketController extends Controller
             'troubleshooting_performed' => ['nullable', 'string', 'max:5000'],
             'corrective_actions' => ['nullable', 'string', 'max:5000'],
             'resolution_details' => ['nullable', 'string', 'max:5000'],
+            'asset_condition' => ['nullable', 'string', 'max:255'],
+            'asset_status' => ['nullable', 'string', 'max:255'],
             'workaround' => ['nullable', 'string', 'max:5000'],
             'recovery_plan' => ['nullable', 'string', 'max:5000'],
             'vendor' => ['nullable', 'string', 'max:255'],
@@ -715,7 +718,8 @@ class TicketController extends Controller
         if (!empty($data['linked_ticket_id'])) {
             $data['linked_ticket_code'] = Ticket::whereKey($data['linked_ticket_id'])->value('ticket_code');
         }
-        DB::transaction(function () use ($actor, $ticket, $role, $data, $requesterAction, $action) {
+        $waitsForAsset = false;
+        DB::transaction(function () use ($actor, $ticket, $role, $data, $requesterAction, $action, &$waitsForAsset) {
             $locked = Ticket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
             if (in_array($locked->status, Ticket::REVIEW_HOLD_STATUSES, true)) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['action' => 'This ticket is awaiting revision or has been rejected.']);
@@ -766,12 +770,49 @@ class TicketController extends Controller
                 abort_if($role === 'member' && $locked->assigned_to !== $actor->id, 403);
                 // Detect elapsed breaches before any priority change can hide them.
                 $sla->check($locked);
-                $sla->apply($locked, $actor, $role, $data);
+                $resolving = $action === 'save' && ($data['status'] ?? null) === 'resolved' && !in_array($locked->status, ['resolved', 'closed'], true);
+                $assets = app(AssetTickets::class);
+                [$condition, $status] = [$data['asset_condition'] ?? null, $data['asset_status'] ?? null];
+                if (!$resolving) {
+                    $sla->apply($locked, $actor, $role, $data);
+                    $assets->saveFindings($locked, $actor, $condition, $status, false, request());
+                    return;
+                }
+                $sla->requireResolution($locked, $data);
+                $sla->resumeWork($locked);
+                $assets->saveFindings($locked, $actor, $condition, $status, true, request());
+                // The ticket and the asset must not disagree, so it is resolved only once the asset update is approved.
+                if ($waitsForAsset = $assets->updateWaiting($locked)) {
+                    $sla->apply($locked, $actor, $role, \Illuminate\Support\Arr::except($data, 'status'));
+                    $sla->holdResolution($locked, $actor, $data);
+                } else {
+                    $sla->apply($locked, $actor, $role, $data);
+                }
             }
         });
         if ($action === 'dismiss_feedback') return back();
         return back()->with('success', $action === 'feedback'
             ? ($preview ? 'Feedback submitted in preview. No live notifications were sent.' : 'Feedback submitted. Thank you.')
-            : 'Ticket changes saved.');
+            : ($waitsForAsset ? 'Saved. The asset update was sent to Asset Approvals, and the ticket will be resolved once it is approved.' : 'Ticket changes saved.'));
+    }
+
+    /** Assets IT can link to a ticket, by tag, name, serial number or holder. */
+    public function searchAssets(Request $request)
+    {
+        abort_unless(TicketAccess::role($request->user()) !== 'employee', 403);
+        $data = $request->validate(['search' => ['nullable', 'string', 'max:100']]);
+
+        return response()->json(app(AssetTickets::class)->search($request->user(), $data['search'] ?? ''));
+    }
+
+    /** IT links the asset a ticket is about, picks another one, or removes the link (no asset_id). */
+    public function linkAsset(Request $request, Ticket $ticket)
+    {
+        [$actor, $preview] = $this->context($request);
+        abort_unless($ticket->is_preview === $preview, 404);
+        $data = $request->validate(['asset_id' => ['present', 'nullable', 'integer']]);
+        app(AssetTickets::class)->link($ticket, $actor, $data['asset_id']);
+
+        return back()->with('success', $data['asset_id'] ? 'Asset linked to the ticket.' : 'The asset is no longer linked to the ticket.');
     }
 }

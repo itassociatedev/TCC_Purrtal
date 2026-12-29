@@ -15,9 +15,7 @@ it('serves a linked local image as image bytes without asset-page details', func
     Storage::disk('public')->put('asset-photos/photo.png', $image);
 
     $submissions = Mockery::mock(HasMany::class);
-    $submissions->shouldReceive('where')->with('status', 'approved')->once()->andReturnSelf();
-    $submissions->shouldReceive('whereNotNull')->with('onedrive_item_id')->once()->andReturnSelf();
-    $submissions->shouldReceive('latest')->with('reviewed_at')->once()->andReturnSelf();
+    $submissions->shouldReceive('current')->once()->andReturnSelf();
     $submissions->shouldReceive('first')->once()->andReturnNull();
 
     $asset = Mockery::mock(Asset::class)->makePartial();
@@ -28,12 +26,12 @@ it('serves a linked local image as image bytes without asset-page details', func
 
     expect($response->getStatusCode())->toBe(200)
         ->and($response->headers->get('Content-Type'))->toBe('image/png')
-        ->and($response->headers->get('Cache-Control'))->toContain('public')
+        ->and($response->headers->get('Cache-Control'))->toContain('private')
         ->and($response->headers->get('Cache-Control'))->toContain('max-age=300')
         ->and($response->getContent())->toBe($image);
 });
 
-it('renders a public asset card with non-financial details and a signed image URL', function () {
+it('renders a public asset card with non-financial details and photo addresses by sticker code', function () {
     $asset = Mockery::mock(Asset::class)->makePartial();
     $asset->setAttribute('id', 42);
     $asset->setAttribute('name', 'Exam Table');
@@ -42,6 +40,7 @@ it('renders a public asset card with non-financial details and a signed image UR
     $asset->setAttribute('area', 'Treatment Room 2');
     $asset->setAttribute('assigned_personnel', 'Jordan Lee');
     $asset->setAttribute('image_path', 'asset-photos/exam-table.png');
+    $asset->setAttribute('qr_code', 'ABCDEFGHJK');
 
     $response = app(AssetPhotoController::class)->showPublicAsset($asset);
     $request = Request::create('/assets/42/public-view');
@@ -49,17 +48,15 @@ it('renders a public asset card with non-financial details and a signed image UR
     $page = $response->toResponse($request)->getData(true);
     $details = $page['props']['asset'];
 
-    parse_str((string) parse_url($details['imageUrl'], PHP_URL_QUERY), $query);
-
     expect($page['component'])->toBe('PublicAssetImage')
-        ->and(array_keys($details))->toBe(['name', 'assetTag', 'branch', 'location', 'assignedPersonnel', 'imageUrl'])
+        ->and(array_keys($details))->toBe(['name', 'assetTag', 'branch', 'location', 'assignedPersonnel', 'imageUrl', 'fullImageUrl'])
         ->and($details['name'])->toBe('Exam Table')
         ->and($details['assetTag'])->toBe('GH-0042')
         ->and($details['branch'])->toBe('Greenhills')
         ->and($details['location'])->toBe('Treatment Room 2')
         ->and($details['assignedPersonnel'])->toBe('Jordan Lee')
-        ->and(parse_url($details['imageUrl'], PHP_URL_PATH))->toBe('/assets/42/public-image-file')
-        ->and($query)->toHaveKey('signature');
+        ->and($details['imageUrl'])->toBe('/a/ABCDEFGHJK/photo?size=medium')
+        ->and($details['fullImageUrl'])->toBe('/a/ABCDEFGHJK/photo');
 });
 
 it('redirects previously printed image QR links to the public asset card', function () {

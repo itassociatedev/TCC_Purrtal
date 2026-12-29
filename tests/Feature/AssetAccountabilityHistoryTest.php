@@ -15,11 +15,13 @@ use App\Services\AssetAccountabilityService;
 use App\Support\AccountabilityContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\FakesOneDrive;
 use Tests\TestCase;
 
 /** Accountability plan, Phase 2: the asset_assignments history ledger. */
 class AssetAccountabilityHistoryTest extends TestCase
 {
+    use FakesOneDrive;
     use RefreshDatabase;
 
     private function admin(): User

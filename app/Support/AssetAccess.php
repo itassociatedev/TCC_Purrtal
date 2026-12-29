@@ -11,6 +11,7 @@ use App\Models\AssetPhotoSubmission;
 use App\Models\AssetStaffRequest;
 use App\Services\AssetTagGenerator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -216,6 +217,22 @@ class AssetAccess
         return self::isItSupervisor($user) || self::isExecutiveVicePresident($user);
     }
 
+    /**
+     * Their own photos are saved without a review: the IT Supervisor, and whoever the supervisor made a temporary
+     * delegate, while that lasts (Jamiero, 2026-12-28). The EVP may approve photos, but their own still wait.
+     */
+    public static function savesOwnPhotos($user): bool
+    {
+        return self::isItSupervisor($user) || self::activeAssetDelegation($user) !== null;
+    }
+
+    /** This add or edit form holds a photo that needs no review, so the details sent with it do not wait either. */
+    public static function sendsOwnPhoto(Request $request): bool
+    {
+        return self::savesOwnPhotos($request->user())
+            && ($request->hasFile('image') || collect((array) $request->file('units'))->pluck('image')->filter()->isNotEmpty());
+    }
+
     /** Only the IT Supervisor hands approval tasks to IT Associates and Interns. */
     public static function canManageAssetDelegations($user): bool
     {
@@ -324,6 +341,32 @@ class AssetAccess
             || self::hasActiveHandoffs($user);
     }
 
+    /** How many waiting changes, photos and staff requests this user can decide on. Shown beside Asset Approvals in the menu. */
+    public static function pendingApprovalCount($user): int
+    {
+        $changes = AssetChangeRequest::where('status', 'pending');
+        $photos = AssetPhotoSubmission::where('status', 'pending');
+
+        if (self::canApprove($user) || self::activeAssetDelegation($user) !== null) {
+            return $changes->count() + $photos->count() + AssetStaffRequest::queuedFor($user)->count();
+        }
+        if (!self::isItStaff($user)) {
+            return 0;
+        }
+
+        // Without a full queue: only the tasks the supervisor handed over.
+        $handoffs = AssetApprovalHandoff::where('to_user_id', $user->id)
+            ->where('status', AssetApprovalHandoff::ACTIVE)
+            ->get(['asset_change_request_id', 'asset_photo_submission_id', 'asset_staff_request_id']);
+        if ($handoffs->isEmpty()) {
+            return 0;
+        }
+
+        return $changes->whereIn('id', $handoffs->pluck('asset_change_request_id')->filter())->count()
+            + $photos->whereIn('id', $handoffs->pluck('asset_photo_submission_id')->filter())->count()
+            + AssetStaffRequest::queuedFor($user)->whereIn('id', $handoffs->pluck('asset_staff_request_id')->filter())->count();
+    }
+
     /** The approvals page: reviewers, plus anyone who can send requests (to follow their own). */
     public static function canViewAssetApprovals($user): bool
     {
@@ -370,6 +413,7 @@ class AssetAccess
             'canViewHistory' => self::allows($user, self::VIEW_HISTORY),
             'canViewApprovals' => self::canViewAssetApprovals($user),
             'canApprove' => self::canApprove($user),
+            'savesOwnPhotos' => self::savesOwnPhotos($user),
             'canManageDelegations' => self::canManageAssetDelegations($user),
             'canReverseImport' => self::allows($user, self::REVERSE_IMPORT),
             'readOnly' => !self::allows($user, self::ADD) && !self::allows($user, self::ASSIGN),
@@ -439,8 +483,10 @@ class AssetAccess
     public static function assertVisibleIds($user, iterable $ids): void
     {
         $ids = collect($ids)->map(fn ($id) => (int) $id)->filter()->unique();
+        $visible = self::visibleIds($user, $ids);
+        AssetRules::nameArchived($ids->diff($visible)->all());
         abort_if(
-            count(self::visibleIds($user, $ids)) !== $ids->count(),
+            count($visible) !== $ids->count(),
             403,
             'One or more selected assets are outside your branch or team.'
         );

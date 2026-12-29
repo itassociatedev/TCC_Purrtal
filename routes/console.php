@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('tickets:check-sla')->everyMinute()->withoutOverlapping();
 Schedule::command('assets:upload-held-proofs')->everyFiveMinutes()->withoutOverlapping();
 
+Schedule::call(fn () => \App\Services\AssetPhotoFiles::deleteOld())->name('asset-photo-copies')->daily()->withoutOverlapping();
+
 // Read notifications only; unread ones stay however old they are. --pretend counts without deleting.
 Artisan::command('notifications:delete-old-read {--pretend}', function () {
     $old = fn () => DB::table('notifications')->where('read_at', '<', now()->subDays(90));

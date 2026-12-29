@@ -139,6 +139,10 @@ class AssetAccountabilityFormPdfService
         $this->employeeInformation($user);
         $this->assetSection('Individual Accountability', $personal);
         $this->assetSection('Shared Accountability', $shared);
+        if ($personal->isEmpty() && $shared->isEmpty()) {
+            $this->text('No assets listed.', self::LEFT, $this->y - 14, 9, false, self::MUTED);
+            $this->y -= 22;
+        }
         $this->signoff();
         $this->closePage();
     }
@@ -209,9 +213,13 @@ class AssetAccountabilityFormPdfService
 
     // ---------------------------------------------------------------- tables
 
+    /** A section without assets is left out, heading included. */
     private function assetSection(string $title, $assets): void
     {
         $assets = collect($assets)->values();
+        if ($assets->isEmpty()) {
+            return;
+        }
         $widths = $this->columnWidths();
         $rows = $assets->map(fn ($asset) => [
             $this->clean($asset->name ?? null),
@@ -222,15 +230,11 @@ class AssetAccountabilityFormPdfService
         ])->all();
 
         $this->y -= 5;
-        $first = $rows === [] ? 22.0 : $this->rowHeight($rows[0], $widths);
+        $first = $this->rowHeight($rows[0], $widths);
         // Heading + table header + first row must fit, otherwise the section starts on a fresh page.
         $this->ensureSpace(19 + 20 + $first);
         $this->heading($title);
         $this->tableHeader($widths);
-
-        if ($rows === []) {
-            $this->emptyRow();
-        }
 
         foreach ($rows as $row) {
             $height = $this->rowHeight($row, $widths);
@@ -261,14 +265,6 @@ class AssetAccountabilityFormPdfService
             $this->text(self::HEADERS[$i], $x + 4, $this->y - 13, 8.5, true, self::BLUE);
             $x += $width;
         }
-        $this->y -= $height;
-    }
-
-    private function emptyRow(): void
-    {
-        $height = 22.0;
-        $this->strokeRect(self::LEFT, $this->y - $height, self::RIGHT - self::LEFT, $height, self::GRID, 0.6);
-        $this->text('No assets listed.', self::LEFT + 4, $this->y - 14, 8.5, false, self::FAINT);
         $this->y -= $height;
     }
 

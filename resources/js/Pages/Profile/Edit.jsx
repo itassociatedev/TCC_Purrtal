@@ -1,6 +1,7 @@
 import PaginationControls from '@/Components/PaginationControls';
 import { getDashboardLinks } from '@/Config/navigation';
 import SidebarLayout from '@/Layouts/SidebarLayout';
+import { useLiveProps } from '@/Utils/useLive';
 import { Head } from '@inertiajs/react';
 import UpdatePasswordForm from './Partials/UpdatePasswordForm';
 import UpdateProfileInformationForm from './Partials/UpdateProfileInformationForm';
@@ -19,6 +20,7 @@ const formatDate = (value) => {
 export default function Edit({ mustVerifyEmail, status, accountability = {}, issueTypes }) {
 
     const dashboardLinks = getDashboardLinks();
+    useLiveProps(['assets', 'approvals'], ['accountability']);
     const summary = accountability.summary || { individual: 0, shared: 0, pending: 0, open_requests: 0 };
     const lists = { individual: accountability.individual || [], shared: accountability.shared || [] };
     const hasAssets = lists.individual.length + lists.shared.length > 0;
@@ -149,6 +151,8 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                     <MyAssetDetailsModal
                         show={details.open && Boolean(assetById(details.id))}
                         asset={assetById(details.id)}
+                        assets={allAssets}
+                        onOpen={(asset) => setDetails({ open: true, id: asset.id })}
                         onClose={() => setDetails(previous => ({ ...previous, open: false }))}
                         onAction={(mode) => { setDetails(previous => ({ ...previous, open: false })); openAction(mode, assetById(details.id)); }}
                     />

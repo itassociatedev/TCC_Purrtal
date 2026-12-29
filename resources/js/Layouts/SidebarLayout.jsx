@@ -4,11 +4,30 @@ import { newNotices } from '@/Components/noticePopups.mjs';
 import DisplaySettings from '@/Components/DisplaySettings';
 import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown from '@/Components/Dropdown';
+import DevAccountSwitcher from '@/Components/DevAccountSwitcher';
 import FlashMessage from '@/Components/FlashMessage';
+import { AssetPageSkeleton, useOpeningAssetPage } from '@/Components/Assets/Loading';
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
+import { isLightConnection } from '@/Utils/connection.mjs';
+import { receiveMarks } from '@/Utils/live.mjs';
+import useLive from '@/Utils/useLive';
 import { cloneElement, useEffect, useRef, useState } from 'react';
 import { hasHRModuleAccess, moduleHasAccess, hasPermission, canViewModuleCard, getFirstAttendanceRoute } from '@/Config/navigation';
+
+let shownCount = null;
+
+/** Pops when the number changes, not each time a page opens. */
+function PendingCount({ count }) {
+    const [changed] = useState(() => shownCount !== null && shownCount !== count);
+    useEffect(() => { shownCount = count; }, [count]);
+    return (
+        <span className={`${changed ? 'number-pop' : ''} ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-bold tabular-nums text-white`}>
+            <span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+            <span className="sr-only">{count} waiting for approval</span>
+        </span>
+    );
+}
 
 export default function SidebarLayout({
     header,
@@ -37,7 +56,16 @@ export default function SidebarLayout({
     return date.toLocaleDateString();
     };
 
-    const { auth, devAccountSwitcher } = usePage().props;
+    const { auth, devAccountSwitcher, pendingAssetApprovals: countOnOpening = 0 } = usePage().props;
+    const [pendingAssetApprovals, setPendingAssetApprovals] = useState(countOnOpening);
+    useEffect(() => setPendingAssetApprovals(countOnOpening), [countOnOpening]);
+    useLive(['approvals'], async () => {
+        if (!route().current('admin.assets.*') || !sidebarLinks.some(link => link.showsPendingApprovals)) return true;
+        const { data } = await axios.get(route('admin.assets.approvals.count'), { background: true, timeout: 30000 });
+        setPendingAssetApprovals(data.count);
+        return true;
+    });
+    const openingAssetPage = useOpeningAssetPage();
     const [settingsOpen,setSettingsOpen]=useState(false);
     const [installPrompt, setInstallPrompt] = useState(null);
     const [supportsHomeScreenInstall, setSupportsHomeScreenInstall] = useState(false);
@@ -60,9 +88,6 @@ export default function SidebarLayout({
 
         window.addEventListener('beforeinstallprompt', captureInstallPrompt);
         window.addEventListener('appinstalled', markInstalled);
-        if (window.isSecureContext && 'serviceWorker' in navigator) {
-            navigator.serviceWorker.register('/service-worker.js').catch(() => {});
-        }
 
         return () => {
             window.removeEventListener('beforeinstallprompt', captureInstallPrompt);
@@ -194,21 +219,26 @@ export default function SidebarLayout({
         setTicketFeed(null);
         if (!auth?.user?.id) return;
         let stopped = false;
+        let asking = false;
         const refresh = async () => {
-            if (document.hidden || pendingNotificationReads.current.size) return;
+            if (asking || document.hidden || navigator.onLine === false || pendingNotificationReads.current.size) return;
+            asking = true;
             try {
                 const revision = ticketFeedRevision.current;
-                const response = await axios.get(route('notifications.ticketing-feed'), { params: ticketFeedParams });
+                const response = await axios.get(route('notifications.ticketing-feed'), { params: ticketFeedParams, background: true, timeout: 30000 });
+                receiveMarks(response.headers['x-live']);
                 if (stopped || revision !== ticketFeedRevision.current) return;
                 setTicketFeed(response.data);
                 showPortalNotifications(response.data.portal);
                 popUpNew([...response.data.portal.notifications, ...response.data.notifications]);
-            } catch (error) { console.error('Unable to refresh IT notifications', error); }
+            } catch (error) { console.error('Unable to refresh IT notifications', error); } finally { asking = false; }
         };
         refresh();
-        const timer = setInterval(refresh, 20000);
-        window.addEventListener('focus', refresh);
-        return () => { stopped = true; clearInterval(timer); window.removeEventListener('focus', refresh); };
+        const timer = setInterval(refresh, isLightConnection() ? 30000 : 10000);
+        // Back in this tab, or back online: catch up at once. A phone does not always say "focus" when it is unlocked.
+        const events = [[window, 'focus'], [window, 'online'], [document, 'visibilitychange']];
+        events.forEach(([target, name]) => target.addEventListener(name, refresh));
+        return () => { stopped = true; clearInterval(timer); events.forEach(([target, name]) => target.removeEventListener(name, refresh)); };
     }, [isItUser, auth?.user?.id, ticketPreviewPerson]);
     // Ticket notifications never enter the regular portal list or badge.
     const itNotifications = ticketFeed?.notifications || (ticketPreviewPerson ? [] : auth.ticketNotifications) || [];
@@ -289,51 +319,6 @@ export default function SidebarLayout({
 
     const user = auth?.user;
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-    const [showDevSwitcher, setShowDevSwitcher] = useState(false);
-    const [devSearch, setDevSearch] = useState('');
-    const [devUsers, setDevUsers] = useState([]);
-
-    useEffect(() => {
-        if (!showDevSwitcher || !devAccountSwitcher?.enabled) return;
-        const timer = setTimeout(async () => {
-            try {
-                const response = await axios.get(route('dev.account-switcher.users'), { params: { search: devSearch } });
-                setDevUsers(Array.isArray(response.data?.data) ? response.data.data : []);
-            } catch (error) {
-                setDevUsers([]);
-            }
-        }, 200);
-        return () => clearTimeout(timer);
-    }, [showDevSwitcher, devSearch, devAccountSwitcher?.enabled]);
-
-    const switchDevelopmentAccount = (targetId) => {
-        router.post(route('dev.account-switcher.switch', targetId), {}, { preserveScroll: true });
-    };
-
-    const restoreDevelopmentAccount = () => {
-        router.post(route('dev.account-switcher.restore'), {}, { preserveScroll: true });
-    };
-
-    const getDevelopmentGroups = () => {
-        const groups = { 'EVP / Higher Positions': [], 'Team Leaders': [], 'IT Department': [], 'IT Interns': [], 'Regular Employees': [] };
-        devUsers.forEach((target) => {
-            const role = String(target.role?.name || '').toLowerCase();
-            const position = String(target.position?.name || '').toLowerCase();
-            const directoryPosition = String(target.directory_position || '').toLowerCase();
-            const directoryBranch = String(target.directory_branch || '').toLowerCase();
-            const department = String(target.department?.name || '').toLowerCase();
-            const leadershipText = role + ' ' + position + ' ' + directoryPosition;
-            const isIntern = (department.includes('it') || role.includes('it') || position.includes('it') || directoryBranch.includes('it department')) && (leadershipText.includes('intern') || leadershipText.includes('trainee'));
-            const isHigher = directoryPosition.includes('executive vice president') || directoryPosition.includes('president') || directoryPosition.includes('chairman') || directoryPosition.includes('chief') || leadershipText.includes('evp') || leadershipText.includes('director') || leadershipText.includes('vice president');
-            const isTeamLeader = directoryPosition.includes('team leader') || leadershipText.includes('team leader') || leadershipText.includes('team lead') || leadershipText.includes('supervisor') || leadershipText.includes('manager') || leadershipText.includes('department head') || leadershipText.includes(' tl');
-            if (isIntern) groups['IT Interns'].push(target);
-            else if (isHigher) groups['EVP / Higher Positions'].push(target);
-            else if (isTeamLeader) groups['Team Leaders'].push(target);
-            else if (department.includes('it') || role.includes('it') || position.includes('it') || directoryBranch.includes('it department') || directoryPosition.includes('it ')) groups['IT Department'].push(target);
-            else groups['Regular Employees'].push(target);
-        });
-        return groups;
-    };
 
     // 🟢 CHECK: Identify which Quick Links the user has access to
     const showDocumentQuickLink = canViewModuleCard(auth, 'documents');
@@ -773,6 +758,9 @@ export default function SidebarLayout({
                                         ) : (
                                             <Link prefetch cacheFor="5s" href={link.href} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition ease-in-out duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 focus-visible:ring-offset-1 ${(activeSidebarLinkLabel ? link.label === activeSidebarLinkLabel : link.active) ? 'bg-gray-100 pl-3 font-bold text-gray-900 shadow-[inset_3px_0_0_#000]' : ''}`}>
                                                 {renderSidebarIcon(link)} <span>{link.label}</span>
+                                                {link.showsPendingApprovals && pendingAssetApprovals > 0 && (
+                                                    <PendingCount key={pendingAssetApprovals} count={pendingAssetApprovals} />
+                                                )}
                                             </Link>
                                         )}
                                     </li>
@@ -837,26 +825,7 @@ export default function SidebarLayout({
                     <div className="clinic-workspace-label"><span>The Cat Clinic</span><strong>{activeModule==='General'?'Staff portal':activeModule}</strong></div>
                     {/* Right Side Header Items - Reduced gap on mobile */}
                     <div className="flex flex-1 items-center justify-end gap-1.5 sm:gap-3">
-                        {devAccountSwitcher?.enabled && (
-                            <Dropdown>
-                                <Dropdown.Trigger>
-                                    <button type="button" onClick={() => setShowDevSwitcher(value => !value)} className="inline-flex h-[36px] sm:h-[42px] items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 sm:px-3 text-[10px] sm:text-xs font-black uppercase tracking-wide text-amber-800 shadow-sm hover:bg-amber-100" aria-label="Development account switcher">
-                                        <span>DEV</span>
-                                        <svg className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293 1.414 1.414-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" /></svg>
-                                    </button>
-                                </Dropdown.Trigger>
-                                <Dropdown.Content align="right" width="96">
-                                    <div className="w-[min(24rem,90vw)] p-3" onClick={event => event.stopPropagation()}>
-                                        <div className="flex items-center justify-between gap-2"><div><p className="text-xs font-black uppercase tracking-wide text-amber-800">Development accounts</p><p className="text-[10px] text-gray-500">{devAccountSwitcher.currentUser?.name}</p></div>{devAccountSwitcher.isImpersonating && <button type="button" onClick={restoreDevelopmentAccount} className="text-[10px] font-bold text-indigo-700 hover:underline">Return</button>}</div>
-                                        <input value={devSearch} onChange={event => setDevSearch(event.target.value)} placeholder="Search name, position, department..." className="mt-3 w-full rounded border-gray-300 text-xs" />
-                                        <div className="mt-2 max-h-[min(28rem,65vh)] overflow-y-auto rounded border border-gray-200 bg-white">
-                                            {Object.entries(getDevelopmentGroups()).map(([groupName, targets]) => targets.length > 0 && <div key={groupName}><div className="sticky top-0 border-b border-gray-100 bg-gray-50 px-2 py-1 text-[10px] font-black uppercase tracking-wide text-gray-500">{groupName}</div>{targets.map(target => <button type="button" key={target.id} onClick={() => switchDevelopmentAccount(target.id)} className="block w-full border-b border-gray-50 px-2 py-2 text-left text-xs hover:bg-amber-50"><span className="block font-bold text-gray-800">{target.name}</span><span className="block text-gray-500">{target.position?.name || 'No position'} · {target.department?.name || 'No department'}</span></button>)}</div>)}
-                                            {!devUsers.length && <p className="px-2 py-3 text-xs text-gray-500">No matching users.</p>}
-                                        </div>
-                                    </div>
-                                </Dropdown.Content>
-                            </Dropdown>
-                        )}
+                        {devAccountSwitcher?.enabled && <DevAccountSwitcher {...devAccountSwitcher} />}
 
                         {/* 🔽 Wrapped Notifications Dropdown 🔽 */}
                         <div className="mobile-notification-fix">
@@ -997,12 +966,13 @@ export default function SidebarLayout({
                 </header>
 
                 <main className="clinic-content flex-1 overflow-y-auto bg-gray-100 p-4 sm:p-6 lg:p-8">
+                    {openingAssetPage && <AssetPageSkeleton />}
                     {header && (
-                        <div className={`clinic-page-heading ${isAccountabilityModule ? 'mb-2' : 'mb-3 sm:mb-6'} rounded-lg bg-white p-4 shadow-sm ${headerClassName}`.trim()}>
+                        <div className={`clinic-page-heading ${openingAssetPage ? 'hidden' : ''} ${isAccountabilityModule ? 'mb-2' : 'mb-3 sm:mb-6'} rounded-lg bg-white p-4 shadow-sm ${headerClassName}`.trim()}>
                             {header}
                         </div>
                     )}
-                    <div className="clinic-page-body">{children}</div>
+                    <div className={`clinic-page-body ${openingAssetPage ? 'hidden' : ''}`}>{children}</div>
                 </main>
             </div>
         </div>

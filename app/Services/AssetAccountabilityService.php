@@ -3,7 +3,10 @@
 namespace App\Services;
 
 use App\Models\Asset;
+use App\Models\AssetApprovalHandoff;
 use App\Models\AssetAssignment;
+use App\Models\AssetChange;
+use App\Models\AssetStaffRequest;
 use App\Models\SystemLog;
 use App\Models\User;
 use App\Notifications\AssetAssignedNotification;
@@ -25,8 +28,14 @@ class AssetAccountabilityService
 {
     public const LOG_MODULE = 'Accountability Management Module';
 
+    /** A broken or retired asset keeps its status when only some of its people change. */
+    private const OUT_OF_USE = ['Maintenance', 'Inactive', 'Disposed'];
+
     /** Source of assets shared from the Missing Details page, often hundreds at a time. */
     public const SHARED_IN_BULK = 'missing_details_shared';
+
+    /** True while the assets of a set are given the holder of their main item. */
+    private bool $following = false;
 
     /**
      * Share the asset with its whole team (see SharedTeam). The people come from the asset's branch and department,
@@ -44,9 +53,8 @@ class AssetAccountabilityService
         $members = SharedTeam::without($team, $excludedIds ?? self::excludedIds($asset));
         DB::transaction(function () use ($asset, $team, $members, $leaderId, $ctx, $excludedIds) {
             $this->lockHolders($asset);
-            if ($excludedIds !== null) {
-                $this->saveExcluded($asset, $team->pluck('id')->intersect($excludedIds)->all());
-            }
+            $excluded = $excludedIds === null ? self::excludedIds($asset) : $team->pluck('id')->intersect($excludedIds)->all();
+            $this->saveExcluded($asset, array_diff($excluded, SharedTeam::fixedIds($team)));
             $this->assign($asset, 'shared', $members->pluck('id')->all(), SharedTeam::leaderId($members, $leaderId), $ctx);
         });
     }
@@ -106,7 +114,7 @@ class AssetAccountabilityService
             }
 
             $disabled = array_values(array_filter(array_keys($before), fn ($id) => $people->get($id)?->status === 'Disabled'));
-            $staying = $members->whereNotIn('id', ($excludedOf->get($asset->id) ?? collect())->pluck('user_id'))->values();
+            $staying = SharedTeam::staying($members, ($excludedOf->get($asset->id) ?? collect())->pluck('user_id')->all());
             $leader = $staying->isEmpty() ? null : SharedTeam::leaderId($staying, $asset->user_id);
             $after = [];
             foreach ([...$staying->pluck('id')->all(), ...$disabled] as $id) {
@@ -125,7 +133,7 @@ class AssetAccountabilityService
                 if ($asset?->accountability_type !== 'shared') {
                     return;
                 }
-                $members = $members->whereNotIn('id', self::excludedIds($asset))->values();
+                $members = SharedTeam::staying($members, self::excludedIds($asset));
                 if ($members->isNotEmpty()) {
                     $this->assign($asset, 'shared', [...$members->pluck('id')->all(), ...$disabled], SharedTeam::leaderId($members, $asset->user_id), $ctx);
                 } elseif ($disabled === []) {
@@ -143,6 +151,11 @@ class AssetAccountabilityService
     {
         if (!$asset->exists) {
             return;
+        }
+
+        // Its main item may have changed it a moment ago, in this same save.
+        if ($asset->setMain()->exists()) {
+            $asset->refresh();
         }
 
         $holder = fn (?Asset $row) => $row ? [(int) $row->getOriginal('user_id'), $row->getOriginal('accountability_type') ?: 'individual'] : null;
@@ -164,6 +177,7 @@ class AssetAccountabilityService
 
         DB::transaction(function () use ($asset, $type, $userIds, $leaderId, $ctx) {
             $this->lockHolders($asset);
+            $this->refuseOwnHolder($asset, $type, $userIds, $leaderId, $ctx);
             $users = $userIds ? User::whereIn('id', $userIds)->get(['id', 'name', 'status'])->keyBy('id') : collect();
             if ($users->count() !== count($userIds)) {
                 throw ValidationException::withMessages(['user_ids' => 'One of the selected employees no longer exists.']);
@@ -204,11 +218,12 @@ class AssetAccountabilityService
 
             $previousNames = $this->describeHolders($before, $beforeType, $asset);
 
+            $keepsStatus = array_intersect_key($before, $pivot) && in_array($asset->asset_status, self::OUT_OF_USE, true);
             $asset->forceFill([
                 'accountability_type' => $type,
                 'user_id' => $leaderId,
                 'assigned_personnel' => $leaderId ? $users[$leaderId]->name : null,
-                'asset_status' => $userIds ? 'Assigned' : 'In Storage',
+                'asset_status' => $keepsStatus ? $asset->asset_status : ($userIds ? 'Assigned' : 'In Storage'),
             ])->save();
             // Only what changed: sync() would rewrite every person of a shared asset when one of them leaves.
             $asset->accountableUsers()->detach(array_keys(array_diff_key($before, $pivot)));
@@ -229,7 +244,101 @@ class AssetAccountabilityService
                 "{$asset->asset_tag}: {$typeText}. Holders: {$holders}. Previously: {$previousNames}.",
                 $ctx
             );
+            $this->followMain($asset, 'transferred', $ctx);
         });
+    }
+
+    /**
+     * Put assets under a main item. They move to its area and department, and get its holder.
+     *
+     * @param  list<int>  $ids
+     */
+    public function addToSet(Asset $main, array $ids, AccountabilityContext $ctx): void
+    {
+        DB::transaction(function () use ($main, $ids, $ctx) {
+            // Locked in one order, so two people saving sets at once wait for each other.
+            $assets = Asset::active()->whereIn('id', [...$ids, $main->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $main = $assets->pull($main->id);
+            $refuse = fn (string $message) => throw ValidationException::withMessages(['asset' => $message]);
+            if (!$main || $assets->isEmpty()) {
+                $refuse('Choose a main item and at least one other asset.');
+            }
+            if ($main->setMain()->exists()) {
+                $refuse("{$main->name} ({$main->asset_tag}) is already part of another set, so it cannot be a main item.");
+            }
+            foreach ($assets as $part) {
+                $label = "{$part->name} ({$part->asset_tag})";
+                $current = $part->setMain()->first();
+                if ($current?->id === $main->id) {
+                    continue;
+                }
+                match (true) {
+                    $current !== null => $refuse("{$label} is already in the set of {$current->name} ({$current->asset_tag}). Remove it from that set first."),
+                    $part->setParts()->exists() => $refuse("{$label} is the main item of another set."),
+                    $part->branch !== $main->branch => $refuse("{$label} is in another branch. Transfer it to {$main->branch} first."),
+                    default => null,
+                };
+                $part->update($main->only(['department', 'area']));
+                DB::table('asset_set_items')->insert(['asset_id' => $part->id, 'main_asset_id' => $main->id]);
+                // Open asset lists reload only what changed lately.
+                $part->touch();
+                AssetChange::store($part, [['label' => 'Part of set', 'from' => '', 'to' => "{$main->name} ({$main->asset_tag})"]]);
+            }
+            $this->followMain($main, 'transferred', $ctx);
+        });
+    }
+
+    /** @param  list<int>  $ids */
+    public function removeFromSet(array $ids): void
+    {
+        DB::transaction(function () use ($ids) {
+            foreach (Asset::whereIn('id', $ids)->whereHas('setMain')->lockForUpdate()->get() as $part) {
+                $main = $part->setMain()->first();
+                DB::table('asset_set_items')->where('asset_id', $part->id)->delete();
+                $part->touch();
+                AssetChange::store($part, [['label' => 'Part of set', 'from' => "{$main->name} ({$main->asset_tag})", 'to' => '']]);
+            }
+        });
+    }
+
+    /** An asset in a set changes holder only together with its main item. */
+    private function refuseOwnHolder(Asset $asset, string $type, array $userIds, ?int $leaderId, AccountabilityContext $ctx): void
+    {
+        // Staff changes and undoing an import handle every asset of the set themselves.
+        if ($this->following || in_array($ctx->source, ['staff_change', 'import_reversal'], true) || !$main = $asset->setMain()->first()) {
+            return;
+        }
+        sort($userIds);
+        $holders = $this->holders($main);
+        if ([$type, $userIds, $leaderId] !== [$holders['type'], $holders['ids'], $holders['leader']]) {
+            throw ValidationException::withMessages(['asset' => "{$asset->name} ({$asset->asset_tag}) is part of the set of {$main->name} ({$main->asset_tag}). Transfer the main item, or remove this one from the set first."]);
+        }
+    }
+
+    /** Give every asset of the set the holder its main item has now. */
+    private function followMain(Asset $main, string $reason, AccountabilityContext $ctx): void
+    {
+        $parts = $this->following ? collect() : $main->setParts()->orderBy('assets.id')->get();
+        if ($parts->isEmpty()) {
+            return;
+        }
+        $holders = $this->holders($main);
+        $this->following = true;
+        try {
+            foreach ($parts as $part) {
+                if ($holders['ids']) {
+                    $this->giveBack($part, $holders, $ctx);
+                } elseif ($this->holders($part)['ids']) {
+                    $this->release($part, $reason, $ctx);
+                }
+                // An imported name without an account.
+                if (!$holders['ids'] && $part->assigned_personnel !== $main->assigned_personnel) {
+                    $part->update(['assigned_personnel' => $main->assigned_personnel]);
+                }
+            }
+        } finally {
+            $this->following = false;
+        }
     }
 
     /**
@@ -278,6 +387,10 @@ class AssetAccountabilityService
             $this->lockHolders($asset);
             $before = $this->currentHolders($asset, lock: true);
             $previousNames = $this->describeHolders($before, $asset->accountability_type ?: 'individual', $asset);
+            // Returned or unassigned on its own, so it is no longer with its set.
+            if (!$this->following && $ctx->source !== 'staff_change' && ($before || $asset->user_id)) {
+                $this->removeFromSet([$asset->id]);
+            }
 
             $asset->forceFill([
                 'user_id' => null,
@@ -300,6 +413,10 @@ class AssetAccountabilityService
                 "{$asset->asset_tag}: released ({$reason}). Previously: {$previousNames}.{$condition}",
                 $ctx
             );
+            // An archived main item leaves its set behind; the others stay with their holder.
+            if (!in_array($reason, ['archived', 'import_reversed'], true)) {
+                $this->followMain($asset, $reason, $ctx);
+            }
         });
     }
 
@@ -393,12 +510,19 @@ class AssetAccountabilityService
                 'source' => $ctx->source,
                 'remarks' => $ctx->remarks,
             ]);
+            if ($row) {
+                // The same person under another type: what they asked for goes on.
+                AssetStaffRequest::where('assignment_id', $row->id)->whereIn('status', ['open', 'in_progress'])->update(['assignment_id' => $created->id]);
+            }
             $this->notifyHolder($created, $users[$userId], $ctx);
         }
     }
 
     private function notifyHolder(AssetAssignment $row, User $user, AccountabilityContext $ctx): void
     {
+        if ($this->following) {
+            return; // One notification for the main item is enough.
+        }
         if ($ctx->actor && $ctx->actor->id === $user->id) {
             return; // Assigned it to themselves.
         }
@@ -422,6 +546,30 @@ class AssetAccountabilityService
                 'release_reason' => $reason,
                 'condition_on_return' => $conditionOnReturn,
             ]);
+        }
+        // A confirmed return closes its own request; with another accountability type the person still holds the asset.
+        if (!in_array($reason, ['returned', 'type_changed'], true)) {
+            $this->closeReturnRequests($rows, $reason, $ctx);
+        }
+    }
+
+    /** Starts the note of the return requests closed below. Restoring an archived asset opens those again. */
+    public const CLOSED_BY_ITSELF = 'Closed by itself: ';
+    public const LEFT_WHILE_ARCHIVED = self::CLOSED_BY_ITSELF.'the asset was archived.';
+
+    /** Someone who asked to return an asset and no longer has it does not need the request any more. */
+    private function closeReturnRequests(Collection $rows, string $reason, AccountabilityContext $ctx): void
+    {
+        $requests = AssetStaffRequest::where('kind', 'return')->whereIn('assignment_id', $rows->pluck('id'))->whereIn('status', ['open', 'in_progress'])->lockForUpdate()->get();
+        foreach ($requests as $request) {
+            $note = match ($reason) {
+                'archived', 'import_reversed' => self::LEFT_WHILE_ARCHIVED,
+                'transferred', 'removed_from_group' => self::CLOSED_BY_ITSELF.'someone else is accountable for the asset now.',
+                default => self::CLOSED_BY_ITSELF.'the asset is no longer assigned to the employee.',
+            };
+            $request->update(['status' => 'resolved', 'handled_by' => $ctx->actor?->id, 'resolution_note' => $note, 'resolved_at' => now()]);
+            AssetApprovalHandoff::where('asset_staff_request_id', $request->id)->where('status', AssetApprovalHandoff::ACTIVE)->update(['status' => AssetApprovalHandoff::COMPLETED]);
+            app(AssetTickets::class)->record($request, 'asset_return_closed', 'Return request closed: '.lcfirst(substr($note, strlen(self::CLOSED_BY_ITSELF))));
         }
     }
 

@@ -49,6 +49,11 @@ class AccountabilityPdfService
 
         $this->assetSection('Individual Accountability', $personalAssets);
         $this->assetSection('Shared Accountability', $sharedAssets);
+        if (collect($personalAssets)->isEmpty() && collect($sharedAssets)->isEmpty()) {
+            $this->y -= 10;
+            $this->text('No assets listed.', self::LEFT, $this->y, 11, false, [0.08, 0.08, 0.08]);
+            $this->y -= 10;
+        }
         $this->acknowledgment();
 
         $this->finishPage();
@@ -99,9 +104,13 @@ class AccountabilityPdfService
         $this->y -= max(18, count($lines) * 12);
     }
 
+    /** A section without assets is left out, heading included. */
     private function assetSection(string $title, $assets): void
     {
         $assets = collect($assets)->values();
+        if ($assets->isEmpty()) {
+            return;
+        }
         $this->ensureSpace(64);
         $this->sectionHeading($title);
         // Match the supplied DOCX's 1830/1665/1830/1305/2909 twip column grid.

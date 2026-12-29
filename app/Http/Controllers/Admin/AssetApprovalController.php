@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use RuntimeException;
@@ -55,7 +56,7 @@ class AssetApprovalController extends Controller
         }
 
         // Other requests point at an import batch, an archived asset or a setting, whose ids can match an unrelated asset.
-        return in_array($change->action, ['admin.assets.update', 'admin.assets.archive', 'admin.assets.accountability'], true)
+        return in_array($change->action, ['admin.assets.update', 'admin.assets.archive', 'admin.assets.accountability', AssetTickets::UPDATE_ACTION], true)
             ? $change->target_id
             : null;
     }
@@ -175,18 +176,23 @@ class AssetApprovalController extends Controller
                 : User::whereIn('id', $userIds)->get(['id', 'name'])->keyBy('id');
 
             $teams = [];
-            // A confirmed return is worked on in a ticket.
-            $tickets = AssetStaffRequest::with('ticket:id,ticket_code')
-                ->whereIn('id', $changes->where('action', 'admin.assets.confirm-return')->pluck('target_id'))->get()->pluck('ticket', 'id');
+            // A confirmed return, or an asset updated from its issue report, is worked on in a ticket.
+            $staffRequestId = fn (AssetChangeRequest $change) => match ($change->action) {
+                'admin.assets.confirm-return' => $change->target_id,
+                AssetTickets::UPDATE_ACTION => $change->payload['staff_request_id'],
+                default => null,
+            };
+            $tickets = AssetStaffRequest::with('ticket:id,ticket_code,sla_state')
+                ->whereIn('id', $changes->map($staffRequestId)->filter())->get()->pluck('ticket', 'id');
             $opensTickets = TicketAccess::role(request()->user()) !== 'employee';
 
-            return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById, $tickets, $opensTickets, &$teams) {
+            return $page->through(function (AssetChangeRequest $change) use ($requestDetails, $assetsById, $usersById, $tickets, $staffRequestId, $opensTickets, &$teams) {
                 $payload = $change->payload ?? [];
                 $filling = $change->action === AssetMissingDetailsController::FILL_ACTION;
                 $allAssetIds = self::relatedAssetIds($change);
                 // Missing details list their assets per entry instead.
                 $relatedAssetIds = $filling ? collect() : $allAssetIds;
-                $ticket = $change->action === 'admin.assets.confirm-return' ? $tickets->get($change->target_id) : null;
+                $ticket = $tickets->get($staffRequestId($change));
                 $relatedUserIds = collect([$payload['user_id'] ?? null, $payload['team_leader_id'] ?? null])
                     ->merge(is_array($payload['user_ids'] ?? null) ? $payload['user_ids'] : [])
                     ->merge(is_array($payload['excluded_user_ids'] ?? null) ? $payload['excluded_user_ids'] : [])
@@ -200,7 +206,8 @@ class AssetApprovalController extends Controller
                     : collect();
 
                 return $requestDetails($change) + [
-                    'ticket' => $ticket ? ['id' => $ticket->id, 'code' => $ticket->ticket_code, 'can_open' => $opensTickets] : null,
+                    'ticket' => $ticket ? ['id' => $ticket->id, 'code' => $ticket->ticket_code, 'can_open' => $opensTickets,
+                        'resolves' => $change->action === AssetTickets::UPDATE_ACTION && !empty($ticket->sla_state['held_resolution']['waiting'])] : null,
                     // Approved in the background right now.
                     'applying' => $change->status === 'pending' && Cache::has(self::applyingKey($change->id)),
                     'people' => $change->status === 'pending' ? AssetChangeApprovalService::people($change, $teams) : null,
@@ -320,7 +327,11 @@ class AssetApprovalController extends Controller
             : [];
 
         return Inertia::render('Admin/AssetApprovals', [
-            'startedTasks' => session('started_asset_tasks', []),
+            // Also the ones still running: another request may have used up the flash, or the page was refreshed.
+            'startedTasks' => collect(session('started_asset_tasks', []))
+                ->merge(collect($pendingChangeIds)->map(fn ($id) => Cache::get(self::applyingKey($id)))
+                    ->filter(fn ($running) => is_array($running) && $running['user'] === $user->id)->pluck('task'))
+                ->unique()->values()->all(),
             'requests' => $requests,
             'pendingChangeIds' => $pendingChangeIds,
             'pendingTotal' => $pendingTotal,
@@ -429,9 +440,7 @@ class AssetApprovalController extends Controller
             return back()->withErrors(['approval' => $error]);
         }
 
-        return back()->with('success', in_array($change->action, self::IMPORT_ACTIONS, true) && $result
-            ? 'Approved. '.$result
-            : 'Asset change approved and applied.');
+        return back()->with('success', $result ? 'Approved. '.$result : 'Asset change approved and applied.');
     }
 
     private const ALREADY_APPLYING = 'This request is being approved right now. Wait for it to finish.';
@@ -451,7 +460,7 @@ class AssetApprovalController extends Controller
         }
         // Outlasts the job's own time limit, then frees the request if the worker was stopped halfway.
         $task = 'approval'.$change->id.'x'.strtolower(Str::random(10));
-        if (Cache::add(self::applyingKey($change->id), true, now()->addMinutes(30))) {
+        if (Cache::add(self::applyingKey($change->id), ['user' => $actor->id, 'task' => $task], now()->addMinutes(30))) {
             AssetTask::put($actor->id, $task, ['type' => 'approval', 'state' => 'queued', 'label' => $change->summary]);
             RunAssetApproval::dispatch($actor->id, $change->id, $task, $note);
         }
@@ -473,11 +482,12 @@ class AssetApprovalController extends Controller
         ]);
 
         $approved = 0;
+        $photosWaiting = 0;
         $skipped = 0;
         $failures = [];
         $started = [];
         AssetChangeRequest::whereIn('id', array_unique($data['ids']))->orderBy('id')->get()
-            ->each(function (AssetChangeRequest $change) use ($actor, $service, $data, &$approved, &$skipped, &$failures, &$started) {
+            ->each(function (AssetChangeRequest $change) use ($actor, $service, $data, &$approved, &$photosWaiting, &$skipped, &$failures, &$started) {
                 if ($change->status !== 'pending' || !AssetAccess::canDecide($actor, $change) || Cache::has(self::applyingKey($change->id))) {
                     $skipped++;
 
@@ -488,9 +498,10 @@ class AssetApprovalController extends Controller
 
                     return;
                 }
-                $error = $this->approveOne($actor, $change, $service, $data['note'] ?? null);
+                $error = $this->approveOne($actor, $change, $service, $data['note'] ?? null, result: $result);
                 if ($error === null) {
                     $approved++;
+                    $photosWaiting += (int) str_contains((string) $result, AssetController::PHOTO_WAITS);
                 } else {
                     $failures[] = "#{$change->id} {$change->summary}: {$error}";
                 }
@@ -503,13 +514,14 @@ class AssetApprovalController extends Controller
         if ($approved === 0 && $failures === []) {
             return back()->withErrors(['approval' => 'Nothing to approve: the selected requests are no longer pending.']);
         }
+        $photoNote = $photosWaiting ? " {$photosWaiting} of them still need the photo approved in Photo Submissions." : '';
         if ($failures !== []) {
             $response = back()->withErrors(['approval' => count($failures).' request(s) could not be applied: '.implode(' | ', array_slice($failures, 0, 5))]);
 
-            return $approved > 0 ? $response->with('success', "Approved and applied {$approved} request(s).") : $response;
+            return $approved > 0 ? $response->with('success', "Approved and applied {$approved} request(s).{$photoNote}") : $response;
         }
 
-        return back()->with('success', "Approved and applied {$approved} request(s)".($skipped ? " ({$skipped} skipped)." : '.'));
+        return back()->with('success', "Approved and applied {$approved} request(s)".($skipped ? " ({$skipped} skipped)." : '.').$photoNote);
     }
 
     /** Applies one pending request and marks it approved. Returns null on success, else the reason it failed. */
@@ -540,10 +552,13 @@ class AssetApprovalController extends Controller
                     'review_note' => $note,
                     'failure_message' => null,
                 ]);
+                if ($lockedChange->action === AssetTickets::UPDATE_ACTION && $report = AssetStaffRequest::find($lockedChange->payload['staff_request_id'])) {
+                    app(AssetTickets::class)->updateDecided($report, true);
+                }
                 if ((int) $lockedChange->requested_by !== (int) $actor->id) {
                     $lockedChange->requester?->notify(new AssetReviewFeedback(
                         'Your asset change request was approved.',
-                        $lockedChange->summary.($result && in_array($lockedChange->action, self::IMPORT_ACTIONS, true) ? '. '.$result : ''),
+                        $lockedChange->summary.($result ? '. '.$result : ''),
                         route('admin.assets.approvals.index', ['tab' => 'changes', 'view' => 'mine'], false)
                     ));
                 }
@@ -595,6 +610,10 @@ class AssetApprovalController extends Controller
             if ($change->action === 'admin.assets.confirm-return' && $return = AssetStaffRequest::find($change->target_id)) {
                 app(AssetTickets::class)->record($return, 'asset_return_not_approved', "The return was not approved yet: {$data['note']}");
             }
+            if ($change->action === AssetTickets::UPDATE_ACTION && $report = AssetStaffRequest::find($change->payload['staff_request_id'])) {
+                app(AssetTickets::class)->record($report, 'asset_update_not_approved', "The asset update was not approved yet: {$data['note']}");
+                app(AssetTickets::class)->updateDecided($report, false);
+            }
         });
         $service->cleanupAfterDecision($change->fresh());
         $this->closeHandoffs($change);
@@ -611,11 +630,17 @@ class AssetApprovalController extends Controller
 
         $data = $request->validate([
             'type' => ['required', 'in:change,photo,staff'],
-            'id' => ['required', 'integer'],
+            'id' => ['required_without:ids', 'integer'],
+            'ids' => ['nullable', 'array', 'min:1', 'max:500', 'prohibited_if:type,staff'],
+            'ids.*' => ['integer', 'distinct'],
             'to_user_id' => ['required', 'integer', 'exists:users,id'],
         ]);
         $delegate = User::with('position')->findOrFail($data['to_user_id']);
         abort_unless(AssetAccess::canReceiveHandoff($delegate), 422, 'Tasks can only be handed to an IT Associate or IT Intern.');
+
+        if (isset($data['ids'])) {
+            return $this->handOffTicked($data['type'], $data['ids'], $supervisor, $delegate);
+        }
 
         [$task, $column, $label] = match ($data['type']) {
             'change' => [$task = AssetChangeRequest::findOrFail($data['id']), 'asset_change_request_id', "asset request #{$task->id}"],
@@ -645,6 +670,53 @@ class AssetApprovalController extends Controller
         AssetAudit::log('Handoff', "Handed {$label} to {$delegate->name} (user #{$delegate->id}).");
 
         return back()->with('success', "Handed off to {$delegate->name}.");
+    }
+
+    /** Every ticked request or photo to one person. One that was handled or handed to someone meanwhile is left as it is, and named. */
+    private function handOffTicked(string $type, array $ids, User $supervisor, User $delegate)
+    {
+        [$model, $column, $label, $word] = $type === 'change'
+            ? [AssetChangeRequest::class, 'asset_change_request_id', 'asset request', 'request']
+            : [AssetPhotoSubmission::class, 'asset_photo_submission_id', 'photo submission', 'photo'];
+
+        [$handed, $left] = DB::transaction(function () use ($model, $column, $type, $ids, $supervisor, $delegate) {
+            $tasks = $model::query()->when($type === 'photo', fn ($query) => $query->with('asset:id,name,asset_tag'))
+                ->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+            $holders = AssetApprovalHandoff::with('toUser:id,name')
+                ->whereIn($column, $ids)->where('status', AssetApprovalHandoff::ACTIVE)->get()->keyBy($column);
+            $left = array_fill(0, count($ids) - $tasks->count(), 'one that no longer exists');
+            $handed = [];
+            foreach ($tasks as $task) {
+                $holder = $holders->get($task->id);
+                if ($task->status !== 'pending' || $holder) {
+                    $name = $type === 'change' ? $task->summary : ($task->asset?->name ?? $task->asset_data['name'] ?? "photo #{$task->id}");
+                    $left[] = $name.($task->status !== 'pending' ? ' (already handled)' : ' (already with '.($holder->toUser?->name ?? 'a former user').')');
+
+                    continue;
+                }
+                AssetApprovalHandoff::create([
+                    $column => $task->id,
+                    'from_user_id' => $supervisor->id,
+                    'to_user_id' => $delegate->id,
+                    'status' => AssetApprovalHandoff::ACTIVE,
+                ]);
+                $handed[] = $task->id;
+            }
+
+            return [$handed, $left];
+        });
+
+        foreach ($handed as $id) {
+            AssetAudit::log('Handoff', "Handed {$label} #{$id} to {$delegate->name} (user #{$delegate->id}).");
+        }
+        $count = count($handed);
+        if (!$left) {
+            return back()->with('success', "Handed off {$count} ".Str::plural($word, $count)." to {$delegate->name}.");
+        }
+        $more = count($left) - 5;
+
+        return back()->with('error', "Handed off {$count} of ".count($ids)." to {$delegate->name}. Not handed off: "
+            .implode(', ', array_slice($left, 0, 5)).($more > 0 ? " and {$more} more" : '').'.');
     }
 
     public function takeBackHandoff(Request $request, AssetApprovalHandoff $handoff)
@@ -679,14 +751,19 @@ class AssetApprovalController extends Controller
         $data = $request->validate([
             'associate_id' => ['required', 'integer', 'exists:users,id'],
             'starts_at' => ['required', 'date'],
-            'ends_at' => ['required', 'date', 'after:starts_at'],
-        ]);
+            'ends_at' => ['required', 'date', 'after:starts_at', 'after:now'],
+        ], ['ends_at.after' => 'Choose an end that is later than the start and than now.']);
         $associate = User::findOrFail($data['associate_id']);
         abort_unless(
             AssetAccess::canReceiveHandoff($associate),
             422,
             'Choose an IT Associate or IT Intern to delegate approvals to.'
         );
+
+        // One period at a time per person, so revoking it really ends their access.
+        $overlap = AssetApprovalDelegation::where('supervisor_id', $supervisor->id)->where('associate_id', $associate->id)->whereNull('revoked_at')->where('ends_at', '>', now())
+            ->where('starts_at', '<', Carbon::parse($data['ends_at']))->where('ends_at', '>', Carbon::parse($data['starts_at']))->first();
+        throw_if($overlap, ValidationException::withMessages(['associate_id' => "{$associate->name} can already approve from {$overlap?->starts_at->format('M j, g:i A')} to {$overlap?->ends_at->format('M j, g:i A')}. Revoke that first, or choose another period."]));
 
         AssetApprovalDelegation::create([
             'supervisor_id' => $supervisor->id,
@@ -705,7 +782,9 @@ class AssetApprovalController extends Controller
         abort_unless((int) $delegation->supervisor_id === (int) $request->user()->id, 403);
 
         if (!$delegation->revoked_at) {
-            $delegation->update(['revoked_at' => now()]);
+            // Also the same person's other periods that overlap it, made before this was refused: revoked means no access.
+            AssetApprovalDelegation::where('supervisor_id', $delegation->supervisor_id)->where('associate_id', $delegation->associate_id)->whereNull('revoked_at')
+                ->where('starts_at', '<', $delegation->ends_at)->where('ends_at', '>', $delegation->starts_at)->update(['revoked_at' => now()]);
             AssetAudit::log('Take back', "Revoked the approval delegation to user #{$delegation->associate_id}.");
         }
 

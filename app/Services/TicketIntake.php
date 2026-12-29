@@ -18,7 +18,8 @@ class TicketIntake
         $received = now()->utc();
         // Derive identity fields on the server. Commit ticket and database notifications together.
         return DB::transaction(function () use ($actor, $preview, $data, $received) {
-            if (isset($data['ticket_location_id']) && !TicketLocation::lockForUpdate()->find($data['ticket_location_id'])) {
+            $location = isset($data['ticket_location_id']) ? TicketLocation::withTrashed()->lockForUpdate()->find($data['ticket_location_id']) : null;
+            if (isset($data['ticket_location_id']) && (!$location || ($location->trashed() && !$location->isNoBranch()))) {
                 throw ValidationException::withMessages(['ticket_location_id' => 'That location was removed. Select another location.']);
             }
             $ticket = Ticket::create($data + ['creator_id' => $actor->id, 'employee_name' => $actor->name, 'is_preview' => $preview,

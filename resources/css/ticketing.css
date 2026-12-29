@@ -629,7 +629,7 @@ html[data-clinic-theme=dark] :is(.ticketing,.ticket-dialog,.ticket-rating-dialog
 .ticketing .ticket-faq-publish{display:flex;align-items:center;gap:10px}
 .ticketing .ticket-faq-publish input{width:auto;margin:0}
 html[data-clinic-theme=dark] .ticket-faq-window{--clinic-dark-surface:var(--g-1d2532,#1d2532);--clinic-dark-subtle:var(--g-263143,#263143);--clinic-dark-border:var(--g-46536a,#46536a);--clinic-dark-ink:var(--g-e2e8f0,#e2e8f0)}
-@media(max-width:700px){.ticket-faq-admin-grid{grid-template-columns:1fr}.ticket-faq-chat{right:16px;bottom:16px}.ticket-faq-answer{padding:18px}}
+@media(max-width:700px){.ticket-faq-admin-grid{grid-template-columns:1fr}.ticket-faq-chat{position:static;padding:8px 16px 20px}.ticket-faq-answer{padding:18px}}
 
 /* FAQ workspace separates browsing, authoring and the employee reading experience. */
 .ticket-faq-page-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;margin:22px 0}
@@ -715,11 +715,21 @@ html:not([data-clinic-theme=dark]) .clinic-shell .ticketing.ticket-faq-admin but
 .ticket-asset-panel p { margin: 3px 0; overflow-wrap: anywhere; }
 .ticket-asset-panel a { color: #4f3ee7; text-decoration: underline; }
 .ticket-asset-panel img { width: 96px; height: 96px; margin-top: 8px; border-radius: 6px; object-fit: cover; }
-.ticket-asset-panel form { margin-top: 10px; padding: 0; }
+.ticket-asset-panel form { margin-top: 10px; padding: 0; animation: settle-in 180ms ease-out; }
 .ticket-asset-steps { margin-top: 10px; }
 .ticket-asset-steps ol { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 6px; padding-left: 18px; list-style: decimal; }
 .ticket-asset-steps li { margin-right: 6px; }
 .ticket-asset-steps li.done { text-decoration: line-through; opacity: .7; }
-.ticket-asset-steps li[aria-current] { font-weight: 700; }
+.ticket-asset-steps li[aria-current] { font-weight: 700; animation: settle-in 220ms ease-out; }
 :root[data-clinic-theme="dark"] .ticket-asset-panel { border-color: var(--g-3a475f,#3a475f); }
 :root[data-clinic-theme="dark"] .ticket-asset-panel a { color: #a9b4ff; }
+.ticket-asset-link :is(label, input) { display: block; width: 100%; }
+.ticket-asset-link input { margin: 4px 0 8px; }
+.ticket-asset-link .ticket-dialog-actions { padding: 0; margin-top: 8px; }
+.ticket-asset-link ul { max-height: 240px; margin: 6px 0; overflow-y: auto; border: 1px solid #d9deea; border-radius: 6px; }
+.ticket-asset-link li + li { border-top: 1px solid #d9deea; }
+.ticket-asset-link li button { display: block; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; overflow-wrap: anywhere; }
+.ticket-asset-link li button:is(:hover, :focus-visible):not(:disabled) { background: rgba(79, 62, 231, .08); }
+.ticket-asset-link li button:disabled { opacity: .6; }
+.ticket-asset-link li small { display: block; }
+.ticket-asset-link .ticket-error button { text-decoration: underline; }

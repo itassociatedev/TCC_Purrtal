@@ -19,7 +19,7 @@ class RunAssetImport implements ShouldQueue
     public int $tries = 1;
     public int $timeout = 1700;
 
-    public function __construct(public int $userId, public int $batchId, public string $task, public ?string $fallbackBranch)
+    public function __construct(public int $userId, public int $batchId, public string $task, public ?string $fallbackBranch, public array $options = [])
     {
         $this->onConnection('assets');
     }
@@ -33,7 +33,7 @@ class RunAssetImport implements ShouldQueue
         AssetTask::put($this->userId, $this->task, ['state' => 'running']);
 
         $message = $imports->runImport($batch, $file, $this->fallbackBranch, new AccountabilityContext(Auth::user(), 'import'),
-            fn (int $done, int $total) => AssetTask::put($this->userId, $this->task, compact('done', 'total')));
+            fn (int $done, int $total) => AssetTask::put($this->userId, $this->task, compact('done', 'total')), $this->options);
 
         AssetTask::put($this->userId, $this->task, ['state' => 'done', 'message' => $message]);
     }

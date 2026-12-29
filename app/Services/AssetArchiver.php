@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\ArchivedAsset;
 use App\Models\Asset;
+use App\Models\AssetPhotoSubmission;
+use App\Notifications\AssetReviewFeedback;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAudit;
 use Illuminate\Http\UploadedFile;
@@ -23,6 +25,14 @@ class AssetArchiver
     public const REASON_IMPORT_REVERSAL = 'import_reversal';
 
     public const PROOF_RULES = ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'];
+
+    /** Read before archiving: photos that still wait for review leave the approvals together with their asset. */
+    public static function waitingPhotosNote(array $assetIds): string
+    {
+        $count = AssetPhotoSubmission::whereIn('asset_id', $assetIds)->where('status', 'pending')->count();
+
+        return $count ? " {$count} photo(s) that waited for review were kept with the archive. They wait again if the asset is restored." : '';
+    }
 
     /** Stores the broken-asset photo privately and returns its path. */
     public function storeProof(UploadedFile $photo): string
@@ -88,7 +98,7 @@ class AssetArchiver
         }
     }
 
-    /** Call inside a transaction, with the asset row locked. */
+    /** Call inside a transaction, with the asset row locked. ['held' => true] keeps the photo here until assets:upload-held-proofs uploads it. */
     public function archive(
         Asset $asset,
         ?int $archivedBy,
@@ -148,6 +158,14 @@ class AssetArchiver
             ->pluck('id')
             ->all();
         $archivedAsset = ArchivedAsset::create($attributes);
+
+        $asset->photoSubmissions()->where('status', 'pending')->with('submitter')->get()
+            ->filter(fn (AssetPhotoSubmission $photo) => (int) $photo->submitted_by !== (int) $archivedBy)
+            ->each(fn (AssetPhotoSubmission $photo) => $photo->submitter?->notify(new AssetReviewFeedback(
+                'The asset of your photo was archived.',
+                "{$asset->asset_tag} — {$asset->name}. Your photo was not reviewed. It waits for review again if the asset is restored.",
+                route('admin.assets.entry', [], false)
+            )));
 
         DB::table('asset_user')->where('asset_id', $asset->id)->delete();
         DB::table('asset_photo_submissions')->where('asset_id', $asset->id)->delete();

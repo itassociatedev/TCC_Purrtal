@@ -1,16 +1,23 @@
+import BrokenPhotoField from '@/Components/Assets/BrokenPhotoField';
+import { becomesBroken } from '@/Utils/assetFindings.mjs';
 import { ServerPagination } from '@/Components/PaginationControls';
 import React, { useEffect, useState } from 'react';
+import useLive, { reloadProps } from '@/Utils/useLive';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import InputError from '@/Components/InputError';
 import { getAssetLinks } from '@/Config/navigation';
+import isRowTap from '@/Utils/tapToTick';
 import PhotoReview from '@/Pages/Assets/PhotoReview';
-import assetPhotoUrl from '@/Utils/assetPhotoUrl';
+import assetPhotoUrl, { photoSize } from '@/Utils/assetPhotoUrl';
 import { trackTask } from '@/Utils/assetTasks';
 import RequestAssets from '@/Components/Assets/RequestAssets';
 import { claimFlashEvent } from '@/Components/flashEvents.mjs';
+import useConfirm from '@/Utils/useConfirm';
+import DateRangeField from '@/Components/DateRangeField';
+import { PhotoButton } from '@/Components/Assets/PhotoViewer';
 
 const localDateTime = date => {
     const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -26,11 +33,11 @@ const requestDetailGroups = [
     { title: 'Condition and status', fields: [['condition', 'Condition'], ['asset_status', 'Status']] },
     { title: 'Purchase and value', fields: [['purchase_date', 'Purchase date'], ['supplier_name', 'Supplier'], ['warranty_expiration', 'Warranty expiry'], ['deviation', 'Warranty period'], ['unit_value', 'Unit value'], ['qty', 'Quantity'], ['total_value', 'Total value']] },
     { title: 'Specifications', fields: [['model_no', 'Model'], ['serial_no', 'Serial number'], ['color', 'Color'], ['remarks', 'Remarks']] },
-    { title: 'Import options', fields: [['fallback_branch', 'Fallback branch']] },
+    { title: 'Import options', fields: [['fallback_branch', 'Branch']] },
 ];
 
 const hiddenRequestFields = new Set([
-    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'supplier_id', 'units',
+    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'changes_accountability', 'changes_set', 'supplier_id', 'units', 'set_main_id',
     'file', 'image', 'image_path', 'photo_path', 'accountability_form',
     'user', 'supplier', 'created_at', 'updated_at', '_token', '_method',
     'accountable_users', 'accountableUsers', 'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status',
@@ -105,15 +112,13 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
     }
 
     return (
-        <div className="space-y-4 border-t border-gray-200 p-4">
+        <div className="space-y-4 border-t border-gray-200 p-2 sm:p-4">
             {photos.length > 0 && (
                 <section>
                     <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Attached photo{photos.length > 1 ? 's' : ''}</h3>
                     <div className="flex flex-wrap gap-3">
                         {photos.map((file, index) => (
-                            <a key={`${file.name}-${index}`} href={file.download_url} target="_blank" rel="noreferrer" title={`${file.name} — open full size`}>
-                                <img loading="lazy" decoding="async" src={file.download_url} alt={file.name} className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-white object-contain" />
-                            </a>
+                            <PhotoButton key={`${file.name}-${index}`} src={file.download_url} name={file.name} className="max-h-64 max-w-full rounded-lg border border-gray-200 bg-white object-contain" />
                         ))}
                     </div>
                 </section>
@@ -124,7 +129,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
                     <div className="flex flex-wrap gap-2">
                         {relatedAssets.map(asset => (
                             <span key={asset.id} className="flex items-center gap-3 rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm">
-                                {assetPhotoUrl(asset) && <img loading="lazy" decoding="async" src={assetPhotoUrl(asset)} alt="" onError={event => { event.currentTarget.style.display = 'none'; }} className="h-12 w-12 rounded-md border border-gray-200 object-cover" />}
+                                {assetPhotoUrl(asset) && <img loading="lazy" src={photoSize(assetPhotoUrl(asset), 'small')} alt="" onError={event => { event.currentTarget.style.display = 'none'; }} className="h-12 w-12 rounded-md border border-gray-200 object-cover" />}
                                 <span><span className="font-mono font-bold text-indigo-700">{asset.asset_tag || `Asset #${asset.id}`}</span>
                                 {asset.name && <span className="ml-2 text-gray-700">{asset.name}</span>}</span>
                             </span>
@@ -146,28 +151,28 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
                     </div>
                 </section>
             )}
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {groupedFields.map(group => (
-                    <section key={group.title} className="rounded-lg border border-gray-200 bg-white p-4">
+                    <section key={group.title} className="rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
                         <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-gray-500">{group.title}</h3>
                         <dl className="space-y-2">
                             {group.values.map(detail => (
-                                <div key={detail.label} className="flex items-start justify-between gap-3 text-sm">
+                                <div key={detail.label} className="flex flex-wrap items-start justify-between gap-x-3 text-sm lg:flex-nowrap">
                                     <dt className="text-gray-500">{detail.label}</dt>
-                                    <dd className="text-right font-semibold text-gray-900">{detail.value}</dd>
+                                    <dd className="ml-auto max-w-full break-words text-right lg:min-w-0 font-semibold text-gray-900">{detail.value}</dd>
                                 </div>
                             ))}
                         </dl>
                     </section>
                 ))}
                 {additionalFields.length > 0 && (
-                    <section className="rounded-lg border border-gray-200 bg-white p-4">
+                    <section className="rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
                         <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-gray-500">Other request details</h3>
                         <dl className="space-y-2">
                             {additionalFields.map(detail => (
-                                <div key={detail.label} className="flex items-start justify-between gap-3 text-sm">
+                                <div key={detail.label} className="flex flex-wrap items-start justify-between gap-x-3 text-sm lg:flex-nowrap">
                                     <dt className="text-gray-500">{detail.label}</dt>
-                                    <dd className="break-all text-right font-semibold text-gray-900">{detail.value}</dd>
+                                    <dd className="ml-auto max-w-full break-all text-right font-semibold text-gray-900">{detail.value}</dd>
                                 </div>
                             ))}
                         </dl>
@@ -177,15 +182,15 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
             {units.length > 0 && (
                 <section>
                     <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Individual unit details</h3>
-                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {units.map((unit, index) => (
-                            <div key={index} className="rounded-lg border border-gray-200 bg-white p-4">
+                            <div key={index} className="rounded-lg border border-gray-200 bg-white p-3 sm:p-4">
                                 <h4 className="mb-3 font-bold text-gray-800">{unit.title}</h4>
                                 <dl className="space-y-2">
                                     {unit.values.map(detail => (
-                                        <div key={detail.label} className="flex items-start justify-between gap-3 text-sm">
+                                        <div key={detail.label} className="flex flex-wrap items-start justify-between gap-x-3 text-sm lg:flex-nowrap">
                                             <dt className="text-gray-500">{detail.label}</dt>
-                                            <dd className="min-w-0 break-words text-right font-semibold text-gray-900">{detail.value}</dd>
+                                            <dd className="ml-auto max-w-full break-words text-right lg:min-w-0 font-semibold text-gray-900">{detail.value}</dd>
                                         </div>
                                     ))}
                                 </dl>
@@ -203,7 +208,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
  * Per-task handoff (IT Supervisor only): give one pending task to an IT Associate or Intern,
  * see who holds it, and take it back. Date-range delegation above still covers every task.
  */
-function HandoffControl({ type, id, holder, associates, onDone }) {
+function HandoffControl({ type, id, ids = [id], holder, associates, onDone, onHanded }) {
     const [to, setTo] = useState('');
     const [busy, setBusy] = useState(false);
     const options = { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => { setBusy(false); onDone?.(); } };
@@ -232,7 +237,7 @@ function HandoffControl({ type, id, holder, associates, onDone }) {
                 value={to}
                 onChange={event => setTo(event.target.value)}
                 aria-label="Hand this task to"
-                className="min-w-0 flex-1 rounded-md border-gray-300 py-1 text-xs shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
+                className="min-w-0 flex-1 basis-full rounded-md border-gray-300 py-1 text-xs shadow-sm sm:basis-0 focus:border-indigo-500 focus:ring-indigo-500"
             >
                 <option value="">Hand off to…</option>
                 {associates.map(associate => (
@@ -242,14 +247,24 @@ function HandoffControl({ type, id, holder, associates, onDone }) {
             <button
                 type="button"
                 disabled={!to || busy}
-                onClick={() => router.post(route('admin.assets.approvals.handoffs.store'), { type, id, to_user_id: to }, { ...options, onSuccess: () => setTo('') })}
+                onClick={() => router.post(route('admin.assets.approvals.handoffs.store'), { type, ...(ids.length > 1 ? { ids } : { id }), to_user_id: to }, {
+                    ...options,
+                    onSuccess: ({ props }) => {
+                        setTo('');
+                        const holders = props[`${type}Handoffs`] || {};
+                        onHanded?.(ids.filter(item => String(holders[item]?.to?.id) === to)); // what could not go stays ticked
+                    },
+                })}
                 className="rounded-md border border-gray-300 px-3 py-1.5 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
             >
-                Hand off
+                {ids.length > 1 ? `Hand off ${ids.length}` : 'Hand off'}
             </button>
         </div>
     );
 }
+
+/** From a ticked one, all the ticked ones go together. Those someone already holds stay out: they are taken back first. */
+const handoffIds = (id, ticked, holders) => (ticked.includes(id) ? ticked.filter(item => !holders[item]) : [id]);
 
 const statusPill = status => status === 'pending'
     ? 'bg-amber-50 text-amber-700 ring-amber-200'
@@ -265,8 +280,11 @@ const requestTypes = {
     'admin.assets.archived.restore': ['Restore', 'bg-teal-50 text-teal-700 ring-teal-200'],
     'admin.assets.accountability': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.bulk-transfer': ['Transfer', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
+    'admin.assets.set': ['Set', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
+    'admin.assets.set.remove': ['Set', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.unassign': ['Unassign', 'bg-indigo-50 text-indigo-700 ring-indigo-200'],
     'admin.assets.confirm-return': ['Returned', 'bg-violet-50 text-violet-700 ring-violet-200'],
+    'admin.assets.ticket-update': ['From ticket', 'bg-violet-50 text-violet-700 ring-violet-200'],
     'admin.assets.import': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
     'admin.assets.import-workbook': ['Import', 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200'],
     ...Object.fromEntries(['options.store', 'options.update', 'options.destroy', 'locations.store', 'locations.update', 'locations.destroy', 'branch-prefixes.update']
@@ -296,11 +314,14 @@ const compact = '!px-3 !py-2 !text-sm !normal-case !tracking-normal';
 // Columns on a wide screen; on a smaller one the same parts wrap, so the buttons stay in view.
 const rowGrid = 'flex flex-wrap xl:grid xl:grid-cols-[1.25rem_1.25rem_5.5rem_minmax(0,1fr)_7rem_5.5rem_11.5rem] items-center gap-x-3 gap-y-2';
 
-function Chevron({ open }) {
+/** The arrow of a row that opens. Also there for the keyboard, and while a click on the row itself ticks it. */
+function Chevron({ open, onClick }) {
     return (
-        <svg className={`h-4 w-4 text-gray-400 transition-transform ${open ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-        </svg>
+        <button type="button" aria-expanded={open} aria-label={open ? 'Hide the details' : 'Show the details'} onClick={event => { event.stopPropagation(); onClick(); }} className="-m-3 rounded-md p-3 text-gray-400 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500">
+            <svg className={`h-4 w-4 transition-transform ${open ? 'rotate-90' : ''}`} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+            </svg>
+        </button>
     );
 }
 
@@ -311,11 +332,11 @@ function MoreAssets({ changeId, shown, total }) {
 
 function ChangesTable({ rows, before, after, line }) {
     return (
-        <table className="mt-1 w-full table-fixed text-left text-sm">
+        <table className="changes-table mt-1 w-full table-fixed text-left text-sm">
             <thead><tr className="text-xs"><th className="w-40 py-1 pr-4 font-semibold">Detail</th><th className="py-1 pr-4 font-semibold">{before}</th><th className="py-1 font-semibold">{after}</th></tr></thead>
             <tbody>
                 {rows.map(row => (
-                    <tr key={row.label} className={`border-t align-top ${line}`}><td className="py-1.5 pr-4">{row.label}</td><td className="break-words py-1.5 pr-4">{row.now || 'Empty'}</td><td className="break-words py-1.5 font-semibold">{row.then || 'Empty'}</td></tr>
+                    <tr key={row.label} className={`border-t align-top ${line}`}><td className="py-1.5 pr-4">{row.label}</td><td data-label={before} className="break-words py-1.5 pr-4">{row.now || 'Empty'}</td><td data-label={after} className="break-words py-1.5 font-semibold">{row.then || 'Empty'}</td></tr>
                 ))}
             </tbody>
         </table>
@@ -380,7 +401,8 @@ function SameRequests({ changes, busy, onApprove, children }) {
     const [open, setOpen] = useState(false);
     const [typeLabel, typeStyle] = requestTypes[changes[0].action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
     // Missing details list what they fill in per entry; entries that ask the same are named once.
-    const asks = [...new Set((changes[0].comparison?.[0]?.changes || changes[0].payload?.units || [])
+    const files = changes[0].action === 'admin.assets.import-workbook';
+    const asks = files ? changes.map(change => requestTarget(change.summary)).join(', ') : [...new Set((changes[0].comparison?.[0]?.changes || changes[0].payload?.units || [])
         .map(row => `${row.label || row.title}: ${row.then || row.new_value || 'Empty'}`))].slice(0, 5).join(', ');
     const assets = changes.reduce((total, change) => total + Math.max(1, change.asset_total || 0), 0);
     return (
@@ -388,11 +410,11 @@ function SameRequests({ changes, busy, onApprove, children }) {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
                 <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
                 <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-gray-900">{changes.length} same requests for {assets.toLocaleString()} assets</p>
+                    <p className="text-sm font-semibold text-gray-900">{files ? `${changes.length} files to import` : `${changes.length} same requests for ${assets.toLocaleString()} assets`}</p>
                     <p className="break-words text-sm text-gray-600">From {changes[0].requester?.name || 'Former user'}{asks ? ` · ${asks}` : ''}</p>
                 </div>
                 <SecondaryButton type="button" className={compact} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide requests' : 'Show requests'}</SecondaryButton>
-                <PrimaryButton type="button" className={compact} disabled={busy} onClick={onApprove}>Approve all {changes.length}</PrimaryButton>
+                <PrimaryButton type="button" className={compact} disabled={busy} onClick={onApprove}>{busy ? 'Starting…' : `Approve all ${changes.length}`}</PrimaryButton>
             </div>
             {open && <div className="divide-y divide-gray-100 border-t border-gray-100">{children}</div>}
         </div>
@@ -400,7 +422,7 @@ function SameRequests({ changes, busy, onApprove, children }) {
 }
 
 /** One request = one quiet row. Everything else (details, files, hand-off, reject reason) opens on demand. */
-function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, holder, associates, selected, onToggle }) {
+function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, holder, handoffIds, associates, selected, picking, onToggle, onHanded }) {
     const [open, setOpen] = useState(false);
     const [rejecting, setRejecting] = useState(false);
     const [note, setNote] = useState('');
@@ -409,6 +431,9 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
     const newerAssets = change.newer_assets || [];
     const peopleChanges = change.people?.changes || [];
     const checkFirst = needsCheck(change);
+    const canTick = queueActive && pending && !change.applying;
+    // Once one request is ticked, a click on a row ticks it. The arrow still opens the details.
+    const ticks = picking && canTick && !checkFirst;
     const [typeLabel, typeStyle] = requestTypes[change.action] || ['Change', 'bg-gray-100 text-gray-700 ring-gray-200'];
     const send = (decision, body) => router.post(route(`admin.assets.approvals.${decision}`, change.id), body, {
         preserveScroll: true,
@@ -419,13 +444,13 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
 
     return (
         <div className={selected ? 'bg-indigo-50/50' : ''}>
-            <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={() => setOpen(value => !value)}>
+            <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={ticks ? event => { if (isRowTap(event)) onToggle(); } : () => setOpen(value => !value)}>
                 <span onClick={stop} className="flex">
-                    {queueActive && pending && !change.applying
+                    {canTick
                         ? <input type="checkbox" disabled={checkFirst} title={checkFirst ? 'Check this one on its own' : undefined} aria-label={`Select request ${change.id}`} checked={selected} onChange={onToggle} className="h-4 w-4 rounded border-gray-300 text-indigo-600 disabled:cursor-not-allowed disabled:bg-gray-100" />
                         : null}
                 </span>
-                <Chevron open={open} />
+                <Chevron open={open} onClick={() => setOpen(value => !value)} />
                 <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
                 <span className="min-w-0 grow basis-48">
                     <span className="block break-words text-sm font-semibold text-gray-900" title={change.summary}>{typeLabel === 'Settings' ? change.summary : requestTarget(change.summary)}</span>
@@ -453,10 +478,10 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                     <p className="text-sm text-gray-700">{change.summary}</p>
                     {change.ticket && (
                         <p className="text-sm text-gray-700">
-                            Return ticket: {change.ticket.can_open
+                            {change.action === 'admin.assets.confirm-return' ? 'Return ticket' : 'Ticket'}: {change.ticket.can_open
                                 ? <Link href={route('tickets.all', { selected_ticket: change.ticket.id })} className="font-semibold text-indigo-700 underline underline-offset-2">#{change.ticket.code}</Link>
                                 : <span className="font-semibold">#{change.ticket.code}</span>}
-                            {pending ? '. Approving moves the asset to In Storage. Rejecting sends your reason to the ticket.' : ''}
+                            {pending ? `. ${change.action === 'admin.assets.confirm-return' ? 'Approving moves the asset to In Storage. ' : change.ticket.resolves ? 'Approving also resolves the ticket. ' : ''}Rejecting sends your reason to the ticket.` : ''}
                         </p>
                     )}
                     {newerAssets.length > 0 && <NewerChangesNotice assets={newerAssets} total={change.newer_total} busy={busy} canApprove={canApprove} onApprove={() => send('approve', { note: '', approve_anyway: true })} />}
@@ -487,11 +512,11 @@ function ChangeRow({ change, queueActive, canApprove, canHandOff, showHandoff, h
                         <ApprovalRequestDetails changeId={change.id} payload={change.payload} relatedAssets={change.related_assets} assetTotal={change.asset_total} relatedUsers={change.related_users} files={change.files} />
                     </div>
                     {pending && canHandOff && showHandoff && (
-                        <HandoffControl type="change" id={change.id} holder={holder} associates={associates} />
+                        <HandoffControl type="change" id={change.id} ids={handoffIds} holder={holder} associates={associates} onHanded={onHanded} />
                     )}
                     {rejecting && pending && canApprove && (
                         <div className="flex flex-wrap items-center gap-2">
-                            <input autoFocus value={note} onChange={event => setNote(event.target.value)} maxLength="1000" placeholder="Why are you rejecting this? (required)" className="min-w-0 flex-1 rounded-md border-gray-300 text-sm shadow-sm focus:border-red-400 focus:ring-red-400" />
+                            <input autoFocus value={note} onChange={event => setNote(event.target.value)} maxLength="1000" placeholder="Why are you rejecting this? (required)" className="min-w-0 flex-1 basis-full rounded-md border-gray-300 text-sm shadow-sm sm:basis-0 focus:border-red-400 focus:ring-red-400" />
                             <button type="button" disabled={busy || !note.trim()} onClick={() => send('reject', { note: note.trim() })} className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">Reject request</button>
                             <button type="button" onClick={() => { setRejecting(false); setNote(''); }} className="text-sm text-gray-500 hover:underline">Cancel</button>
                         </div>
@@ -513,6 +538,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
     const canConfirmDirectly = row.can_confirm_directly ?? canConfirmByDefault;
     const [open, setOpen] = useState(false);
     const [action, setAction] = useState(null);
+    const [photo, setPhoto] = useState(null);
     const [note, setNote] = useState('');
     const [condition, setCondition] = useState('');
     const [errors, setErrors] = useState({});
@@ -536,13 +562,14 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
     const begin = next => {
         setOpen(true);
         setAction(next);
+        setPhoto(null);
         setNote('');
         setErrors({});
         setCondition(row.asset_condition && conditionOptions.includes(row.asset_condition) ? row.asset_condition : '');
     };
     const submit = () => {
         if (action === 'confirm') {
-            router.post(route('admin.assets.confirm-return', row.id), { condition_on_return: condition, resolution_note: note || null }, options);
+            router.post(route('admin.assets.confirm-return', row.id), { condition_on_return: condition, resolution_note: note || null, ...(photo && becomesBroken(condition, row.asset_condition) ? { broken_photo: photo } : {}) }, options);
         } else {
             setStatus(action, note || null);
         }
@@ -552,7 +579,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
         <div>
             <div className={`${rowGrid} cursor-pointer px-5 py-3 hover:bg-gray-50`} onClick={() => setOpen(value => !value)}>
                 <span />
-                <Chevron open={open} />
+                <Chevron open={open} onClick={() => setOpen(value => !value)} />
                 <span className={`w-fit rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset ${typeStyle}`}>{typeLabel}</span>
                 <span className="min-w-0 grow basis-48">
                     <span className="block break-words text-sm font-semibold text-gray-900">
@@ -577,9 +604,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
                 <div className="space-y-3 border-t border-gray-100 bg-gray-50/70 px-5 py-4 xl:pl-[3.75rem]">
                     <div className="flex flex-wrap items-start gap-4">
                         {row.photo_url && (
-                            <a href={row.photo_url} target="_blank" rel="noreferrer" title="Open full photo">
-                                <img loading="lazy" decoding="async" src={row.photo_url} alt="" className="h-24 w-24 rounded-lg border border-gray-200 object-cover" />
-                            </a>
+                            <PhotoButton src={row.photo_url} name={row.asset_name || 'this asset'} tag={row.asset_tag} className="h-24 w-24 rounded-lg border border-gray-200 object-cover" />
                         )}
                         <div className="min-w-[14rem] flex-1 space-y-1 text-sm text-gray-700">
                             <p className="font-semibold text-gray-900">
@@ -628,6 +653,7 @@ function StaffRequestRow({ row, conditionOptions, canConfirmDirectly: canConfirm
                                         <option value="">Select condition…</option>
                                         {conditionOptions.map(option => <option key={option} value={option}>{option}</option>)}
                                     </select>
+                                    {becomesBroken(condition, row.asset_condition) && <BrokenPhotoField tag={row.asset_tag} file={photo} onChange={setPhoto} error={errors.broken_photo} reported={Boolean(row.photo_url)} />}
                                     {errors.condition_on_return && <p className="mt-1 text-xs text-red-600">{errors.condition_on_return}</p>}
                                     <p className="mt-1 text-xs text-gray-500">
                                         The asset is released from {row.employee || 'the employee'} and moved to In Storage.
@@ -716,7 +742,7 @@ export default function AssetApprovals({
         window.axios
             .get(route('admin.assets.staff-requests.index'), { params: { scope: requestView === 'history' ? 'closed' : 'active' } })
             .then(({ data }) => { if (!cancelled) setStaffRows(data.requests || []); })
-            .catch(() => { if (!cancelled) setStaffRows([]); });
+            .catch(() => {}); // what is shown stays until the next try
         return () => { cancelled = true; };
     }, [requestView, staffKey, canHandleStaffRequests]);
     const shownStaffRows = staffRows.filter(row => {
@@ -727,16 +753,36 @@ export default function AssetApprovals({
     });
     const staffChanged = () => {
         setStaffKey(key => key + 1);
-        router.reload({ only: ['requests', 'pendingChangeIds', 'pendingTotal', 'openStaffRequestCount'], preserveScroll: true });
+        router.reload({ only: ['requests', 'pendingChangeIds', 'pendingTotal', 'openStaffRequestCount', 'pendingAssetApprovals'], preserveScroll: true });
     };
     const [selectedIds, setSelectedIds] = useState([]);
+    // Requests that others send or decide. A changed asset also changes what a request on it is compared with.
+    useLive(['approvals', 'assets'], async (marks, moved) => {
+        const done = await reloadProps(['requests', 'myRequests', 'history', 'pendingChangeIds', 'pendingTotal', 'openStaffRequestCount', 'pendingSubmissions',
+            'rejectedSubmissions', 'pendingCount', 'delegations', 'changeHandoffs', 'photoHandoffs', 'startedTasks']);
+        if (done && moved.includes('approvals')) setStaffKey(key => key + 1);
+        return done;
+    });
+    useEffect(() => setSelectedIds(ids => (ids.every(id => pendingChangeIds.includes(id)) ? ids : ids.filter(id => pendingChangeIds.includes(id)))), [pendingChangeIds]);
     // Import approvals running in the background: show them in the progress box, once each.
     useEffect(() => {
         startedTasks.forEach(id => { if (claimFlashEvent(`task:${id}`)) trackTask(id); });
     }, [startedTasks.join()]);
+    // Follow running approvals until they finish, also after a refresh, a lost connection or when someone else started them.
+    const anyApplying = visibleRequestRows.some(change => change.applying);
+    const [checks, setChecks] = useState(0);
+    useEffect(() => {
+        if (!anyApplying) return undefined;
+        const timer = setTimeout(() => router.reload({
+            only: ['requests', 'myRequests', 'pendingChangeIds', 'pendingTotal', 'startedTasks', 'pendingAssetApprovals'],
+            onFinish: () => setChecks(count => count + 1),
+        }), 4000);
+        return () => clearTimeout(timer);
+    }, [anyApplying, checks]);
     const queueActive = requestView === 'queue' && canApprove;
     const pagePendingIds = requestRows.filter(change => change.status === 'pending' && !change.applying && !needsCheck(change)).map(change => change.id);
     const [approving, setApproving] = useState(false);
+    const [confirmDialog, askConfirm] = useConfirm();
     const groups = queueActive ? [...requestRows
         .filter(change => change.same_key && pagePendingIds.includes(change.id))
         .reduce((all, change) => all.set(change.same_key, [...(all.get(change.same_key) || []), change]), new Map())
@@ -744,7 +790,8 @@ export default function AssetApprovals({
     const groupedIds = new Set(groups.flat().map(change => change.id));
     const singleRows = visibleRequestRows.filter(change => !groupedIds.has(change.id));
     // The server approves at most 500 in one go.
-    const selectableIds = pendingChangeIds.slice(0, 500);
+    const applyingIds = requestRows.filter(change => change.applying).map(change => change.id);
+    const selectableIds = pendingChangeIds.filter(id => !applyingIds.includes(id)).slice(0, 500);
     const allOnPageSelected = pagePendingIds.length > 0 && pagePendingIds.every(id => selectedIds.includes(id));
     const toggleOne = id => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
     const togglePage = () => setSelectedIds(current => allOnPageSelected
@@ -752,12 +799,17 @@ export default function AssetApprovals({
         : [...new Set([...current, ...pagePendingIds])]);
     const approveMany = ids => {
         if (ids.length === 0) return;
-        if (!window.confirm(`Approve and apply ${ids.length} asset request(s)?`)) return;
-        router.post(route('admin.assets.approvals.bulk-approve'), { ids }, {
-            preserveScroll: true,
-            onStart: () => setApproving(true),
-            onSuccess: () => setSelectedIds([]),
-            onFinish: () => setApproving(false),
+        const label = ids.length === 1 ? '1 request' : `${ids.length} requests`;
+        askConfirm({
+            title: `Approve ${label}?`,
+            message: 'The asset changes will be applied.',
+            confirmText: 'Approve',
+            onConfirm: () => router.post(route('admin.assets.approvals.bulk-approve'), { ids }, {
+                preserveScroll: true,
+                onStart: () => setApproving(true),
+                onSuccess: () => setSelectedIds([]),
+                onFinish: () => setApproving(false),
+            }),
         });
     };
     const isActive = delegation => !delegation.revoked_at && new Date(delegation.starts_at) <= new Date() && new Date(delegation.ends_at) > new Date();
@@ -771,9 +823,12 @@ export default function AssetApprovals({
             canHandOff={canHandOff}
             showHandoff={requestView === 'queue'}
             holder={changeHandoffs[change.id]}
+            handoffIds={handoffIds(change.id, selectedIds, changeHandoffs)}
             associates={associates}
             selected={selectedIds.includes(change.id)}
+            picking={selectedIds.length > 0}
             onToggle={() => toggleOne(change.id)}
+            onHanded={handed => setSelectedIds(current => current.filter(id => !handed.includes(id)))}
         />
     );
     const delegationForm = useForm({
@@ -812,7 +867,7 @@ export default function AssetApprovals({
         >
             <Head title="Asset Approvals" />
             {/* Room at the end, so the progress box never covers the last Approve or Reject button. */}
-            <div className="mx-auto max-w-7xl space-y-6 px-4 pb-64 pt-6 sm:px-6 lg:px-8">
+            <div className="live-list mx-auto max-w-7xl space-y-6 px-4 pb-64 pt-6 sm:px-6 lg:px-8">
                 <div className="flex gap-2 border-b border-gray-200" role="tablist" aria-label="Asset approval sections">
                     <button
                         type="button"
@@ -892,6 +947,7 @@ export default function AssetApprovals({
                                 <p className="py-4 text-sm text-gray-500">No delegations have been created.</p>
                             ) : delegationRows.map(delegation => {
                                 const active = isActive(delegation);
+                                const ended = new Date(delegation.ends_at) <= new Date();
                                 return (
                                     <div key={delegation.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
                                         <div>
@@ -899,10 +955,10 @@ export default function AssetApprovals({
                                             <p className="text-xs text-gray-500">{formatDate(delegation.starts_at)} — {formatDate(delegation.ends_at)}</p>
                                         </div>
                                         <div className="flex items-center gap-3">
-                                            <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${delegation.revoked_at ? 'bg-gray-100 text-gray-600' : active ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                                                {delegation.revoked_at ? 'Revoked' : active ? 'Active' : 'Scheduled / expired'}
+                                            <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${delegation.revoked_at || ended ? 'bg-gray-100 text-gray-600' : active ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                                {delegation.revoked_at ? 'Revoked' : active ? 'Active' : ended ? 'Ended' : 'Scheduled'}
                                             </span>
-                                            {!delegation.revoked_at && (
+                                            {!delegation.revoked_at && !ended && (
                                                 <SecondaryButton type="button" onClick={() => revokeDelegation(delegation)} className="!px-3 !py-1.5 text-xs">
                                                     Revoke
                                                 </SecondaryButton>
@@ -936,19 +992,19 @@ export default function AssetApprovals({
                         )}
                     </div>
 
-                    <form onSubmit={event => { event.preventDefault(); openList('changes', requestView, filterForm); }} className="flex flex-wrap items-end gap-3 border-b border-gray-200 px-5 py-3 text-xs font-semibold text-gray-700">
-                        <label className="min-w-[14rem] flex-1">Search
+                    <form onSubmit={event => { event.preventDefault(); openList('changes', requestView, filterForm); }} className="grid grid-cols-2 items-end gap-3 border-b border-gray-200 px-5 py-3 sm:flex sm:flex-wrap text-xs font-semibold text-gray-700">
+                        <label className="max-sm:col-span-2 flex-1 sm:min-w-[14rem]">Search
                             <input type="search" name="search" maxLength="120" value={filterForm.search || ''} onChange={setFilter} placeholder="Person, asset tag, asset name or note" className="mt-1 block w-full rounded-md border-gray-300 text-sm font-normal shadow-sm" />
                         </label>
-                        <label>Request type
-                            <select name="action" value={filterForm.action || ''} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm">
+                        <label className={`min-w-0 max-w-full ${requestView === 'queue' ? 'max-sm:col-span-2' : ''}`}>Request type
+                            <select name="action" value={filterForm.action || ''} onChange={setFilter} className="mt-1 block max-w-full max-sm:w-full rounded-md border-gray-300 text-sm font-normal shadow-sm">
                                 <option value="">All types</option>
                                 {Object.entries(actionOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                             </select>
                         </label>
                         {requestView !== 'queue' && (
-                            <label>Status
-                                <select name="status" value={filterForm.status || ''} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm">
+                            <label className="min-w-0">Status
+                                <select name="status" value={filterForm.status || ''} onChange={setFilter} className="mt-1 block max-sm:w-full rounded-md border-gray-300 text-sm font-normal shadow-sm">
                                     <option value="">All statuses</option>
                                     {requestView === 'mine' && <option value="pending">Pending</option>}
                                     <option value="approved">Approved</option>
@@ -956,14 +1012,9 @@ export default function AssetApprovals({
                                 </select>
                             </label>
                         )}
-                        <label>Sent from
-                            <input type="date" name="from" value={filterForm.from || ''} max={filterForm.to || undefined} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm" />
-                        </label>
-                        <label>Sent to
-                            <input type="date" name="to" value={filterForm.to || ''} min={filterForm.from || undefined} onChange={setFilter} className="mt-1 block rounded-md border-gray-300 text-sm font-normal shadow-sm" />
-                        </label>
-                        <PrimaryButton type="submit" className={compact}>Search requests</PrimaryButton>
-                        {hasFilters && <SecondaryButton type="button" className={compact} onClick={() => openList('changes', requestView, {})}>Clear filters</SecondaryButton>}
+                        <DateRangeField label="Date sent" from={filterForm.from} to={filterForm.to} onChange={(from, to) => setFilterForm(current => ({ ...current, from, to }))} className="min-w-0 max-sm:col-span-2 sm:w-56" buttonClassName="text-sm font-normal" />
+                        <PrimaryButton type="submit" className={`${compact} justify-center max-sm:col-span-2 max-sm:min-h-[44px]`}>Search requests</PrimaryButton>
+                        {hasFilters && <SecondaryButton type="button" className={`${compact} justify-center max-sm:col-span-2 max-sm:min-h-[44px]`} onClick={() => openList('changes', requestView, {})}>Clear filters</SecondaryButton>}
                     </form>
 
                     {queueActive && requestRows.length > 0 && (
@@ -973,11 +1024,11 @@ export default function AssetApprovals({
                                 Select this page
                             </label>
                             {selectableIds.length > pagePendingIds.length && (
-                                <button type="button" onClick={() => setSelectedIds(selectableIds)} className="font-medium text-indigo-700 hover:underline">Select {selectableIds.length < pendingChangeIds.length ? 'the oldest' : 'all'} {selectableIds.length}</button>
+                                <button type="button" onClick={() => setSelectedIds(selectableIds)} className="font-medium text-indigo-700 hover:underline">Select {selectableIds.length === 500 ? 'the oldest' : 'all'} {selectableIds.length}</button>
                             )}
                             <span role="status" className="text-indigo-900">{selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Tick requests to approve several at once.'}</span>
                             {selectedIds.length > 0 && <button type="button" onClick={() => setSelectedIds([])} className="text-gray-700 hover:underline">Clear selection</button>}
-                            <PrimaryButton type="button" disabled={selectedIds.length === 0 || approving} onClick={() => approveMany(selectedIds)} className={`ml-auto ${compact}`}>Approve selected ({selectedIds.length})</PrimaryButton>
+                            <PrimaryButton type="button" disabled={selectedIds.length === 0 || approving} onClick={() => approveMany(selectedIds)} className={`ml-auto ${compact}`}>{approving ? 'Starting…' : `Approve selected (${selectedIds.length})`}</PrimaryButton>
                         </div>
                     )}
                     {groups.length > 0 && (
@@ -1036,11 +1087,12 @@ export default function AssetApprovals({
                         pendingCount={pendingCount}
                         canDecide={canDecidePhotos}
                         renderHandoff={canHandOff
-                            ? submission => <HandoffControl type="photo" id={submission.id} holder={photoHandoffs[submission.id]} associates={associates} />
+                            ? (submission, ticked, untick) => <HandoffControl type="photo" id={submission.id} ids={handoffIds(submission.id, ticked, photoHandoffs)} holder={photoHandoffs[submission.id]} associates={associates} onHanded={untick} />
                             : null}
                     />
                 )}
             </div>
+            {confirmDialog}
         </SidebarLayout>
     );
 }

@@ -107,24 +107,26 @@ class AdminMiddleware
             'admin.assets.entry' => AssetAccess::canOpenEntry($user),
             'admin.assets.missing-details' => AssetAccess::allows($user, AssetAccess::EDIT),
             // More assets for a page already open: the same access as that page.
-            'admin.assets.rows' => \App\Support\AssetPageRows::allows((string) request()->route('page'), $user),
+            'admin.assets.rows', 'admin.assets.live' => \App\Support\AssetPageRows::allows((string) request()->route('page'), $user),
             'admin.assets.next-tag' => AssetAccess::allows($user, AssetAccess::ADD),
             'admin.assets.shared-team' => AssetAccess::allows($user, AssetAccess::ADD) || AssetAccess::allows($user, AssetAccess::ASSIGN),
             'admin.assets.export-excel', 'admin.assets.log-export',
-            'admin.assets.tasks.export', 'admin.assets.tasks.download' => AssetAccess::allows($user, AssetAccess::EXPORT),
-            // Each background task is only readable by the user who started it.
-            'admin.assets.tasks.show' => true,
+            'admin.assets.tasks.export' => AssetAccess::allows($user, AssetAccess::EXPORT),
+            // Each background task is only readable by the user who started it; the download checks what kind of file it is.
+            'admin.assets.tasks.show', 'admin.assets.tasks.download' => true,
+            'admin.assets.import-check' => AssetAccess::allows($user, AssetAccess::IMPORT),
             'admin.assets.template', 'admin.assets.log-template',
             'admin.assets.import-batches', 'admin.assets.import-batches.download' => $importOrReverse,
-            'admin.assets.sticker', 'admin.assets.stickers', 'admin.assets.stickers.pdf' => AssetAccess::canPrintAssetStickers($user),
+            'admin.assets.sticker', 'admin.assets.stickers', 'admin.assets.tasks.stickers' => AssetAccess::canPrintAssetStickers($user),
             'admin.assets.archived', 'admin.assets.archived.export' => AssetAccess::canViewArchived($user),
             // The controller lets the archiver and the requester see their own proof photo.
             'admin.assets.archived.proof' => true,
             'admin.assets.history' => AssetAccess::allows($user, AssetAccess::VIEW_HISTORY),
             // Accountability (Miel): history of one asset, IT's staff-request queue, paper acknowledgments.
-            'admin.assets.accountability-history' => AssetAccess::allows($user, AssetAccess::VIEW_LIST),
+            'admin.assets.accountability-history', 'admin.assets.details' => AssetAccess::allows($user, AssetAccess::VIEW_LIST),
             'admin.assets.staff-requests.index', 'admin.assets.staff-requests.update' => AssetStaffRequestController::canHandle($user),
             'admin.assets.assignments.acknowledge-paper', 'admin.assets.assignments.acknowledge-paper-bulk' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
+            'admin.assets.approvals.count' => true, // 0 for anyone who approves nothing
             'admin.assets.approvals.index', 'admin.assets.approvals.files.download',
             'admin.assets.approvals.approve', 'admin.assets.approvals.bulk-approve', 'admin.assets.approvals.reject' => AssetAccess::canViewAssetApprovals($user),
             'admin.assets.approvals.delegations.store', 'admin.assets.approvals.delegations.revoke',

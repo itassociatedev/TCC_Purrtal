@@ -44,7 +44,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: mbstring, pdo_mysql, zip, gd
+          extensions: mbstring, pdo_mysql, pdo_sqlite, zip, gd
           coverage: none
 
       - name: Install PHP dependencies
@@ -127,3 +127,20 @@ jobs:
         run: |
           npm ci
           npm run build
+
+      - name: Front-end tests
+        run: node --test tests/*.test.mjs
+
+      # 8. Asset and ticket tests, on in-memory SQLite. Picked by name, so new files join by themselves.
+      #    Other modules have tests that are known to fail, so they are not run here.
+      #    Unit files run one by one: some build their own tables and break when they share a process.
+      - name: Asset and ticket tests
+        env:
+          ONEDRIVE_ENABLED: 'false'
+        run: |
+          pick() { find "$1" -name '*Test.php' | grep -E '/[^/]*(Asset|Ticket|Accountability|SharedTeam|SupportClock|ImportedPersonnel)[^/]*$' | sort; }
+          pest() { php -d memory_limit=1G vendor/pestphp/pest/bin/pest --compact --colors=never "$@"; }
+          status=0
+          pest $(pick tests/Feature) || status=1
+          for f in $(pick tests/Unit); do pest "$f" || status=1; done
+          exit $status

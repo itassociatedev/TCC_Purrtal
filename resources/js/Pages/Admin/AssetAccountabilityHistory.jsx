@@ -38,7 +38,7 @@ const formatDate = (value) => {
 const TICKET_STATUS = { not_started: 'Not started', in_progress: 'In progress', resolved: 'Resolved', closed: 'Closed', revision_requested: 'Pending revision', rejected: 'Denied' };
 
 /** "Accountability history" section of the admin asset view modal. Loads when the asset changes. */
-export default function AssetAccountabilityHistory({ assetId, canMarkPaper = false }) {
+export default function AssetAccountabilityHistory({ assetId, version, canMarkPaper = false }) {
     const [state, setState] = useState({ loading: true, error: null, rows: [], tickets: [] });
     const [reloadKey, setReloadKey] = useState(0);
     const [markingId, setMarkingId] = useState(null);
@@ -65,13 +65,13 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
             .catch(() => { if (!cancelled) setState({ assetId, loading: false, error: 'The accountability history could not be loaded.', rows: [], tickets: [] }); });
 
         return () => { cancelled = true; };
-    }, [assetId, reloadKey]);
+    }, [assetId, version, reloadKey]);
 
     return (
-        <section className="asset-history-panel mt-6 rounded-lg border border-gray-100 bg-white p-5" aria-labelledby="asset-accountability-history-heading">
-            <h4 id="asset-accountability-history-heading" className="mb-3 text-[11px] font-black uppercase tracking-wider text-gray-400">
+        <section className="mt-8" aria-labelledby="asset-accountability-history-heading">
+            <h3 id="asset-accountability-history-heading" className="mb-3 text-sm font-bold text-gray-900">
                 Accountability history
-            </h4>
+            </h3>
 
             {state.loading && state.rows.length === 0 && <p role="status" className="asset-history-row placeholder-late flex min-h-[3.5rem] items-center rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-500">Loading history…</p>}
             {state.error && <p role="alert" className="text-xs font-bold text-red-600">{state.error}</p>}
@@ -116,7 +116,11 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
                                             </dd>
                                         </div>
                                     )}
-                                    
+                                    {current && row.form_url && (
+                                        <div className="sm:col-span-2">
+                                            <a href={row.form_url} target="_blank" rel="noopener noreferrer" className="tap-link mt-1 inline-block text-[11px] font-black uppercase tracking-wider text-indigo-700 hover:text-indigo-900">Print accountability form</a>
+                                        </div>
+                                    )}
                                     {canMarkPaper && current && !row.acknowledged_at && (
                                         <div className="sm:col-span-2">
                                             <button
@@ -138,7 +142,7 @@ export default function AssetAccountabilityHistory({ assetId, canMarkPaper = fal
 
             {state.tickets.length > 0 && (
                 <>
-                    <h4 className="mb-3 mt-5 text-[11px] font-black uppercase tracking-wider text-gray-400">Tickets about this asset</h4>
+                    <h3 className="mb-3 mt-5 text-sm font-bold text-gray-900">Tickets about this asset</h3>
                     <ul className="space-y-2">
                         {state.tickets.map((ticket) => (
                             <li key={ticket.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700">

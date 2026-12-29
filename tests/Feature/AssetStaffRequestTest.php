@@ -53,6 +53,12 @@ class AssetStaffRequestTest extends TestCase
         return AssetStaffRequest::where('kind', 'return')->latest('id')->firstOrFail();
     }
 
+    /** Requests from before every request got a ticket are still handled in Asset Approvals. */
+    private function withoutTickets(): void
+    {
+        AssetStaffRequest::query()->update(['ticket_id' => null]);
+    }
+
     // ---- Task 4.2: staff routes ----
 
     public function test_holder_reports_an_issue_with_a_photo_and_it_sees_it(): void
@@ -70,6 +76,7 @@ class AssetStaffRequestTest extends TestCase
         $this->assertSame(['issue', 'needs_repair', 'open', $employee->id], [$request->kind, $request->issue_type, $request->status, $request->user_id]);
         Storage::disk('public')->assertExists($request->photo_path);
         $this->assertTrue(SystemLog::where('action', 'Report Asset Issue')->exists());
+        $this->withoutTickets();
 
         $this->actingAs($this->itUser('IT Supervisor'))
             ->getJson(route('admin.assets.staff-requests.index'))
@@ -142,6 +149,7 @@ class AssetStaffRequestTest extends TestCase
         $employee = User::factory()->create();
         $asset = $this->personal($employee);
         $this->actingAs($employee)->postJson(route('staff.assets.issues.store', $asset), ['issue_type' => 'damaged', 'description' => 'Cracked.'])->assertCreated();
+        $this->withoutTickets();
         $request = AssetStaffRequest::firstOrFail();
         $associate = $this->itUser('IT Supervisor');
         // IT associates/interns cannot handle staff requests; only the supervisor, EVP or a delegate.
@@ -277,7 +285,8 @@ class AssetStaffRequestTest extends TestCase
         $this->actingAs($this->itUser('IT Supervisor'))->post(route('admin.assets.confirm-return', $request), ['condition_on_return' => 'Good'])
             ->assertSessionHasErrors('request');
         $this->assertSame($ana->id, $asset->fresh()->user_id);
-        $this->assertSame('open', $request->fresh()->status);
+        // It closed by itself when the asset went to someone else.
+        $this->assertSame('resolved', $request->fresh()->status);
     }
 
     public function test_asset_approvals_page_shows_the_staff_requests_tab_and_open_count(): void
@@ -285,6 +294,7 @@ class AssetStaffRequestTest extends TestCase
         $employee = User::factory()->create();
         $asset = $this->personal($employee);
         $this->returnRequest($employee, $asset);
+        $this->withoutTickets();
 
         $this->actingAs($this->itUser('IT Supervisor'))->get(route('admin.assets.approvals.index', ['tab' => 'staff-requests']))
             ->assertOk()
@@ -306,6 +316,7 @@ class AssetStaffRequestTest extends TestCase
         $associate = $this->itUser('IT Associate');
         $handed = $this->returnRequest($employee, $this->personal($employee, 'MKT-00011'));
         $other = $this->returnRequest($employee, $this->personal($employee, 'MKT-00012'));
+        $this->withoutTickets();
 
         // Without a hand-off the associate cannot open or update staff requests.
         $this->actingAs($associate)->getJson(route('admin.assets.staff-requests.index'))->assertRedirect(route('dashboard'));

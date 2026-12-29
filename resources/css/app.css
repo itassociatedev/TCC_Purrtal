@@ -1,4 +1,10 @@
-@import url('https://fonts.googleapis.com/css2?family=Gilroy:wght@400;500;600;700&display=swap');
+/* Figtree, served from our own site: a font from another website held back the whole page on a slow connection. Licence: resources/fonts/OFL.txt */
+@font-face { font-family: Figtree; font-style: normal; font-weight: 400; font-display: swap; src: url('../fonts/figtree-latin-ext-400-normal.woff2') format('woff2'); unicode-range: U+D, U+20, U+A0, U+100-113, U+116-127, U+12A-12B, U+12E-130, U+132-137, U+139-13E, U+141-148, U+14A-14D, U+150-151, U+154-161, U+164-165, U+16A-17E, U+1CD-1CE, U+218-21B, U+237, U+2C7, U+2DD, U+300-301, U+303-304, U+308, U+1E80-1E85, U+1E9E, U+1EF2-1EF3, U+2020, U+20B9; }
+@font-face { font-family: Figtree; font-style: normal; font-weight: 500; font-display: swap; src: url('../fonts/figtree-latin-ext-500-normal.woff2') format('woff2'); unicode-range: U+D, U+20, U+A0, U+100-113, U+116-127, U+12A-12B, U+12E-130, U+132-137, U+139-13E, U+141-148, U+14A-14D, U+150-151, U+154-161, U+164-165, U+16A-17E, U+1CD-1CE, U+218-21B, U+237, U+2C7, U+2DD, U+300-301, U+303-304, U+308, U+1E80-1E85, U+1E9E, U+1EF2-1EF3, U+2020, U+20B9; }
+@font-face { font-family: Figtree; font-style: normal; font-weight: 600; font-display: swap; src: url('../fonts/figtree-latin-ext-600-normal.woff2') format('woff2'); unicode-range: U+D, U+20, U+A0, U+100-113, U+116-127, U+12A-12B, U+12E-130, U+132-137, U+139-13E, U+141-148, U+14A-14D, U+150-151, U+154-161, U+164-165, U+16A-17E, U+1CD-1CE, U+218-21B, U+237, U+2C7, U+2DD, U+300-301, U+303-304, U+308, U+1E80-1E85, U+1E9E, U+1EF2-1EF3, U+2020, U+20B9; }
+@font-face { font-family: Figtree; font-style: normal; font-weight: 400; font-display: swap; src: url('../fonts/figtree-latin-400-normal.woff2') format('woff2'); unicode-range: U+D, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+@font-face { font-family: Figtree; font-style: normal; font-weight: 500; font-display: swap; src: url('../fonts/figtree-latin-500-normal.woff2') format('woff2'); unicode-range: U+D, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+@font-face { font-family: Figtree; font-style: normal; font-weight: 600; font-display: swap; src: url('../fonts/figtree-latin-600-normal.woff2') format('woff2'); unicode-range: U+D, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
 
 @tailwind base;
 @tailwind components;
@@ -44,6 +50,25 @@
     .asset-list-table :is(th, td).asset-list-main:nth-child(2) { width: 100%; }
 }
 
+/* Text links in a list on a phone: the words stay small, the area to tap is a full finger. */
+@media (max-width: 639px) {
+    .tap-link { display: inline-flex; min-height: 2.75rem; min-width: 2.75rem; align-items: center; justify-content: center; padding-inline: 0.75rem; }
+    .settings-table .cell-text { width: auto; max-width: none; }
+    .settings-table :is(th, td) { padding-inline: 0.75rem !important; }
+    .settings-table td:first-child { white-space: normal; }
+}
+
+/* Before and after on a phone: under each detail instead of beside it. */
+@media (max-width: 639px) {
+    .changes-table, .changes-table :is(tbody, tr, td) { display: block; }
+    .changes-table thead { display: none; }
+    .changes-table tr { padding-block: 0.5rem; }
+    .changes-table td { padding: 0.125rem 0 !important; overflow-wrap: anywhere; }
+    .changes-table td:first-child { font-weight: 600; }
+    .changes-table td[data-label] { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: 0.5rem; }
+    .changes-table td[data-label]::before { content: attr(data-label); font-weight: 400; opacity: 0.75; }
+}
+
 /* Page bar. No glow; without motion it is a still line for as long as the page loads. */
 :root { --page-bar: #4f46e5; }
 :root.dark { --page-bar: #818cf8; }
@@ -58,3 +83,44 @@ html[data-clinic-motion=off] .progress-unknown { width: 100%; opacity: .4; }
 /* A placeholder keeps its space but only shows when the wait is long enough to notice. */
 .placeholder-late { animation: placeholder-late 150ms ease-out 100ms both; }
 @keyframes placeholder-late { from { opacity: 0; } }
+
+
+/* Asset loading. Only opacity and transform move, so it stays smooth while the list is being read in. Without motion: still gray blocks. */
+.loading-block { animation: loading-block 1.4s ease-in-out infinite alternate; }
+@keyframes loading-block { from { opacity: 1; } to { opacity: .45; } }
+.loading-image { background-color: rgb(229 231 235) !important; }
+:root.dark .loading-image { background-color: var(--g-354153, #354153) !important; }
+.loaded-in { animation: loaded-in 220ms ease-out; }
+@keyframes loaded-in { from { opacity: 0; } }
+
+/* A light that runs along the real progress, so the bar does not look stuck between two parts of the list. */
+.progress-moving { position: relative; }
+.progress-moving::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 255 255 / .55), transparent); animation: progress-moving 1.6s ease-in-out infinite; }
+@keyframes progress-moving { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+html[data-clinic-motion=off] .progress-moving::after { display: none; }
+
+/* Small touches on the asset pages: bars fill once, a notice settles in, a changed count pops. */
+.bar-fill { transform-origin: left; animation: bar-fill 500ms cubic-bezier(.22, 1, .36, 1); }
+@keyframes bar-fill { from { transform: scaleX(0); } }
+.settle-in { animation: settle-in 180ms ease-out; }
+@keyframes settle-in { from { opacity: 0; transform: translateY(-4px); } }
+.number-pop { animation: number-pop 320ms ease-out; }
+@keyframes number-pop { 40% { transform: scale(1.25); } }
+
+/* Photo round: the asset's name above the camera or photo, on black in both themes. On a phone held sideways the name goes beside it. */
+.photo-round-view { display: flex; flex-direction: column; background: #000; }
+.photo-round-name { flex-shrink: 0; max-height: 40%; overflow-y: auto; }
+.photo-round-name p { color: #fff !important; }
+@media (orientation: landscape) and (max-height: 500px) {
+    .photo-round-view { flex-direction: row; }
+    .photo-round-name { width: 38%; max-height: none; }
+    .photo-round-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.5rem; padding-block: 0.5rem; }
+    .photo-round-buttons > * { margin: 0 !important; }
+    .photo-round-buttons > p { align-self: center; }
+}
+/* Down to the edge of the screen: sticking counts from inside the page's own bottom padding. */
+.photo-round-bar { position: sticky; bottom: 0; }
+html[data-clinic-appearance=updated] .photo-round-bar { bottom: -36px; }
+
+/* The list just changed by itself: a tap already on its way must not hit another request's button (live.mjs). */
+.live-settling .live-list :is(button, input, a) { pointer-events: none; }

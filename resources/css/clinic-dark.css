@@ -166,10 +166,6 @@
 :root[data-clinic-theme="dark"][data-clinic-appearance] :is([class*="bg-white/"],[class*="bg-gray-50/"],[class*="bg-slate-50/"]) { background-color:var(--g-1d2532f2,#1d2532f2)!important; }
 :root[data-clinic-theme="dark"][data-clinic-appearance] :is(.from-white,.from-gray-50,.from-slate-50) { --tw-gradient-from:var(--g-1d2532,#1d2532) var(--tw-gradient-from-position)!important; --tw-gradient-to:var(--g-rgb-29-37-50-0,rgb(29 37 50 / 0)) var(--tw-gradient-to-position)!important; --tw-gradient-stops:var(--tw-gradient-from),var(--tw-gradient-to)!important; }
 :root[data-clinic-theme="dark"][data-clinic-appearance] :is(.to-white,.to-gray-50,.to-slate-50) { --tw-gradient-to:var(--g-263143,#263143) var(--tw-gradient-to-position)!important; }
-html[data-clinic-theme=dark] [role=dialog] .asset-detail-assignment-panel { background-color:var(--g-252d45,#252d45)!important;border-color:var(--g-414c70,#414c70)!important; }
-html[data-clinic-theme=dark] [role=dialog] .asset-detail-financial-panel { background-color:#153b33!important;border-color:#387769!important; }
-html[data-clinic-theme=dark] [role=dialog] .asset-detail-current-value { background-color:#245348!important; }
-html[data-clinic-theme=dark] [role=dialog] .asset-history-panel { background-color:var(--g-1d2532,#1d2532)!important;border-color:var(--g-46536a,#46536a)!important; }
 html[data-clinic-theme=dark] [role=dialog] .asset-history-row { background-color:var(--g-232c3b,#232c3b)!important;border-color:var(--g-46536a,#46536a)!important;color:var(--g-e2e8f0,#e2e8f0); }
 html[data-clinic-theme=dark] [role=dialog] .asset-history-row-current { background-color:var(--g-252d45,#252d45)!important;border-color:var(--g-414c70,#414c70)!important; }
 html[data-clinic-theme=dark] [role=dialog] .asset-history-row .text-gray-900 { color:var(--g-f1f5f9,#f1f5f9)!important; }
@@ -204,7 +200,7 @@ html[data-clinic-theme=dark] .clinic-primary-button:is(:hover,:focus-visible) { 
 :root[data-clinic-theme="dark"][data-clinic-shade="gray"] :is(body,.clinic-shell,.clinic-content,.tm-main,.tm-app){background:#161616!important;}
 :root[data-clinic-theme="dark"][data-clinic-shade="gray"] :is(.clinic-sidebar,.clinic-topbar){background:#1e1e1e!important;}
 :root[data-clinic-theme="dark"][data-clinic-shade="gray"] :is([role=dialog] .bg-white,[role=dialog].bg-white,.ticket-dialog,.ticket-modal,.tm-modal,.clinic-settings){background-color:#2f2f2f!important;border-color:#5a5a5a!important;}
-:root[data-clinic-theme="dark"][data-clinic-shade="gray"] :is([role=dialog] :is(.bg-gray-50,.bg-gray-100,.bg-slate-50,.bg-slate-100,.asset-detail-assignment-panel,.asset-history-panel),.ticket-dialog .ticket-sla-summary>div:not(.breached,.at-risk,.completed)){background-color:#3a3a3a!important;}
+:root[data-clinic-theme="dark"][data-clinic-shade="gray"] :is([role=dialog] :is(.bg-gray-50,.bg-gray-100,.bg-slate-50,.bg-slate-100),.ticket-dialog .ticket-sla-summary>div:not(.breached,.at-risk,.completed)){background-color:#3a3a3a!important;}
 :root[data-clinic-theme="dark"][data-clinic-shade="gray"] [role=dialog] :is(.asset-history-row,.asset-history-row-current){background-color:#444!important;}
 :root[data-clinic-theme="dark"][data-clinic-shade="gray"] .ticket-dialog .ticket-sla-summary{background:transparent!important;}
 :root[data-clinic-theme="dark"][data-clinic-shade="gray"] :is(.clinic-module-dropdown,.clinic-module-menu,.clinic-notifications,[class*="shadow-[0_18px_38px"]){background-color:#383838!important;border-color:#5a5a5a!important;}

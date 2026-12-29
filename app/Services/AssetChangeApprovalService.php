@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\AssetImportController;
 use App\Http\Controllers\Admin\AssetController;
 use App\Http\Controllers\Admin\AssetImportBatchController;
 use App\Http\Controllers\Admin\AssetMissingDetailsController;
+use App\Http\Controllers\Admin\AssetSetController;
 use App\Http\Controllers\Admin\AssetSettingsController;
 use App\Models\Asset;
 use App\Models\AssetBranchLocation;
@@ -17,6 +18,7 @@ use App\Models\Branch;
 use App\Models\User;
 use App\Notifications\AssetReviewFeedback;
 use App\Support\AssetAccess;
+use App\Support\AssetRules;
 use App\Support\SharedTeam;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,11 +27,14 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Support\ViewErrorBag;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -43,11 +48,14 @@ class AssetChangeApprovalService
         'admin.assets.bulk-archive' => 'Bulk archive assets',
         'admin.assets.unassign' => 'Unassign assets',
         'admin.assets.accountability' => 'Update asset accountability',
+        'admin.assets.set' => 'Make asset set',
+        'admin.assets.set.remove' => 'Remove from asset set',
         'admin.assets.import' => 'Import asset CSV',
         'admin.assets.import-workbook' => 'Import asset workbook',
         'admin.assets.import-batches.reverse' => 'Reverse saved import',
         'admin.assets.archived.restore' => 'Restore archived asset',
         'admin.assets.confirm-return' => 'Confirm asset return',
+        AssetTickets::UPDATE_ACTION => 'Update asset from its ticket',
         AssetMissingDetailsController::FILL_ACTION => 'Fill missing details',
         'admin.assets.settings.options.store' => 'Add dropdown option',
         'admin.assets.settings.options.update' => 'Rename dropdown option',
@@ -59,7 +67,7 @@ class AssetChangeApprovalService
     ];
 
     /** Fields shown side by side on the approval page. */
-    private const COMPARED_FIELDS = [
+    public const COMPARED_FIELDS = [
         'name' => 'Asset name', 'asset_tag' => 'Asset tag', 'category' => 'Category', 'classification' => 'Classification',
         'branch' => 'Branch', 'department' => 'Department', 'area' => 'Area', 'condition' => 'Condition', 'asset_status' => 'Status',
         'serial_no' => 'Serial no.', 'model_no' => 'Model no.', 'color' => 'Color', 'remarks' => 'Remarks', 'supplier_name' => 'Supplier',
@@ -67,7 +75,7 @@ class AssetChangeApprovalService
     ];
 
     /** Requests that change an asset's details or holder. */
-    private const COMPARED_ACTIONS = ['admin.assets.update', 'admin.assets.accountability', 'admin.assets.bulk-transfer', 'admin.assets.unassign'];
+    private const COMPARED_ACTIONS = ['admin.assets.update', 'admin.assets.accountability', 'admin.assets.bulk-transfer', 'admin.assets.unassign', AssetTickets::UPDATE_ACTION];
 
     /** Requests that give assets to people. */
     private const PEOPLE_ACTIONS = ['admin.assets.store', 'admin.assets.accountability', 'admin.assets.bulk-transfer'];
@@ -75,7 +83,7 @@ class AssetChangeApprovalService
     /** Requests that can be the same as another one. Imports, settings and returns are always checked on their own. */
     private const REPEATABLE_ACTIONS = [
         ...self::PEOPLE_ACTIONS, 'admin.assets.update', 'admin.assets.archive', 'admin.assets.bulk-archive', 'admin.assets.unassign', 'admin.assets.archived.restore',
-        AssetMissingDetailsController::FILL_ACTION,
+        AssetMissingDetailsController::FILL_ACTION, 'admin.assets.import-workbook',
     ];
 
     /** Assets listed per request on the approvals page. The request itself always covers all of them. */
@@ -134,6 +142,14 @@ class AssetChangeApprovalService
             }
         }
 
+        if ($change->action === 'admin.assets.update' && !empty($payload['changes_set'])) {
+            $label = fn (?Asset $main) => $main ? "{$main->name} ({$main->asset_tag})" : '';
+            [$now, $then] = [$label($asset->setMain()->first()), $label(empty($payload['set_main_id']) ? null : Asset::find($payload['set_main_id']))];
+            if ($now !== $then) {
+                $rows[] = ['label' => 'Part of set', 'now' => $now, 'then' => $then];
+            }
+        }
+
         return [...$rows, ...self::holderChanges($change->action, $payload, $asset, $usersById)];
     }
 
@@ -144,7 +160,7 @@ class AssetChangeApprovalService
         // A typed name (an import without a matching account) has no user_id, and taking the holder away clears it.
         $person = fn ($id) => (int) $id === (int) $asset->user_id && ($id || blank($asset->assigned_personnel)) ? [] : [['label' => 'Accountable person', 'now' => (string) $asset->assigned_personnel, 'then' => $name($id)]];
 
-        if ($action === 'admin.assets.update') {
+        if ($action === 'admin.assets.update' && empty($payload['changes_accountability'])) {
             $id = array_key_exists('user_id', $payload) ? $payload['user_id'] : $asset->user_id;
             if ($id || $asset->user_id) {
                 return $person($id);
@@ -156,7 +172,12 @@ class AssetChangeApprovalService
         if ($action === 'admin.assets.unassign') {
             return $person(null);
         }
-        if (!in_array($action, self::COMPARED_ACTIONS, true)) {
+        if ($action === AssetTickets::UPDATE_ACTION || !in_array($action, self::COMPARED_ACTIONS, true)) {
+            return [];
+        }
+
+        // A transfer without a person only moves the asset.
+        if ($action === 'admin.assets.bulk-transfer' && ($payload['accountability_type'] ?? 'individual') === 'individual' && empty($payload['user_ids']) && empty($payload['user_id'])) {
             return [];
         }
 
@@ -173,6 +194,10 @@ class AssetChangeApprovalService
         if (!empty($payload['team_leader_id'])) {
             $rows = [...$rows, ...$person($payload['team_leader_id'])];
         }
+        // The edit form leaves out an empty list when it also sends files.
+        if ($action === 'admin.assets.update' && !array_key_exists('excluded_user_ids', $payload)) {
+            $payload['excluded_user_ids'] = [];
+        }
         if (is_array($payload['excluded_user_ids'] ?? null)) {
             $before = $asset->excludedUsers->pluck('id')->all();
             $after = array_map('intval', $payload['excluded_user_ids']);
@@ -188,6 +213,13 @@ class AssetChangeApprovalService
         return $rows;
     }
 
+    /** An edit counts only when the Accountability Type part of the form was changed. */
+    private static function givesPeople(AssetChangeRequest $change): bool
+    {
+        return in_array($change->action, self::PEOPLE_ACTIONS, true)
+            || ($change->action === 'admin.assets.update' && !empty($change->payload['changes_accountability']));
+    }
+
     /**
      * The shared teams a request gives its assets to, as they are now. Empty when it is not for a shared team.
      *
@@ -197,7 +229,7 @@ class AssetChangeApprovalService
     private static function teams(AssetChangeRequest $change, array &$known = []): array
     {
         $payload = $change->payload ?? [];
-        if (!in_array($change->action, self::PEOPLE_ACTIONS, true) || ($payload['type'] ?? $payload['accountability_type'] ?? null) !== 'shared') {
+        if (!self::givesPeople($change) || ($payload['type'] ?? $payload['accountability_type'] ?? null) !== 'shared') {
             return [];
         }
         $places = $change->action === 'admin.assets.store'
@@ -212,7 +244,7 @@ class AssetChangeApprovalService
             $key = "{$branch} / {$department}";
             // A missing branch or department is refused on approval, with its own message.
             $known[$key] ??= rescue(fn () => SharedTeam::members($branch, $department), collect(), false);
-            $members = $known[$key]->whereNotIn('id', (array) ($payload['excluded_user_ids'] ?? []))->values();
+            $members = SharedTeam::staying($known[$key], (array) ($payload['excluded_user_ids'] ?? []));
             $teams[$key] = [
                 'members' => $members->pluck('name', 'id')->all(),
                 'leader' => SharedTeam::leaderId($members, (int) ($payload['team_leader_id'] ?? 0) ?: null),
@@ -246,7 +278,7 @@ class AssetChangeApprovalService
                 $changes[] = ['label' => 'Team leader', 'names' => ($then['members'][$then['leader']] ?? 'None').' → '.($now['members'][$now['leader']] ?? 'None')];
             }
         }
-        if (!$teams && in_array($change->action, self::PEOPLE_ACTIONS, true) && ($id = $payload['user_ids'][0] ?? $payload['user_id'] ?? null)) {
+        if (!$teams && self::givesPeople($change) && ($id = $payload['user_ids'][0] ?? $payload['user_id'] ?? null)) {
             if ($gone = User::whereKey($id)->where('status', 'Disabled')->value('name')) {
                 $changes[] = ['label' => 'No longer has an active account', 'names' => $gone];
             }
@@ -269,6 +301,9 @@ class AssetChangeApprovalService
             }
         } elseif ($change->action === AssetMissingDetailsController::FILL_ACTION) {
             $asks = array_values(array_unique(array_map(fn ($entry) => json_encode(Arr::except($entry, 'ids')), $change->payload['entries'] ?? [])));
+        } elseif ($change->action === 'admin.assets.import-workbook') {
+            // Files uploaded together are approved together.
+            $asks = [];
         } else {
             $asks = array_filter(Arr::except($change->payload ?? [], [
                 'id', 'ids', 'updated_at', 'team_at_request', 'asset_tag', 'serial_no', 'sticker_code', 't_number', 'qr_code',
@@ -289,6 +324,61 @@ class AssetChangeApprovalService
         $payload = $request->input();
         unset($payload['_token'], $payload['_method'], $payload['team_at_request']);
 
+        // One at a time per person, so a second click cannot slip in before the first is saved.
+        return Cache::lock('asset-request-'.$request->user()->id, 60)->block(30, fn () => $this->alreadyWaiting($request, $action, $targetId, $payload)
+            ?? $this->saveNew($request, $action, $targetId, $summary, $payload));
+    }
+
+    private function saveNew(Request $request, string $action, ?int $targetId, ?string $summary, array $payload): AssetChangeRequest
+    {
+        $this->tryOut($request, $action, $targetId, $payload);
+
+        return $this->saveRequest($request, $action, $targetId, $summary, $payload);
+    }
+
+    /** Requests that only change records here, so they can be done and undone before they are sent. */
+    private const TRIED_OUT = [
+        'admin.assets.store', 'admin.assets.update', 'admin.assets.bulk-transfer', 'admin.assets.unassign',
+        'admin.assets.accountability', 'admin.assets.set', 'admin.assets.set.remove',
+    ];
+
+    /**
+     * Does what approving would do, then undoes it, so a request that cannot be approved is refused while the sender
+     * still sees the form. Without its photos, because those need OneDrive.
+     */
+    private function tryOut(Request $request, string $action, ?int $targetId, array $payload): void
+    {
+        if (!in_array($action, self::TRIED_OUT, true)) {
+            return;
+        }
+
+        $change = new AssetChangeRequest(['requested_by' => $request->user()->id, 'action' => $action, 'target_id' => $targetId, 'payload' => $payload]);
+        DB::beginTransaction();
+        try {
+            $this->apply($change, $request->user(), null, $errors);
+        } catch (RuntimeException $exception) {
+            throw $errors ? ValidationException::withMessages($errors) : $exception;
+        } finally {
+            DB::rollBack();
+            app('session')->driver()->forget('success');
+        }
+    }
+
+    /** The same request, still waiting: on slow internet people send again when no answer came back. Files are not compared. */
+    private function alreadyWaiting(Request $request, string $action, ?int $targetId, array $payload): ?AssetChangeRequest
+    {
+        if ($request->allFiles()) {
+            return null;
+        }
+        // Sorted, because MySQL gives saved keys back in its own order.
+        $sorted = fn (array $values) => Arr::sortRecursive(json_decode(json_encode($values), true));
+
+        return AssetChangeRequest::where(['requested_by' => $request->user()->id, 'action' => $action, 'target_id' => $targetId, 'status' => 'pending'])
+            ->get()->first(fn (AssetChangeRequest $change) => $sorted(Arr::except($change->payload ?? [], ['team_at_request'])) === $sorted($payload));
+    }
+
+    private function saveRequest(Request $request, string $action, ?int $targetId, ?string $summary, array $payload): AssetChangeRequest
+    {
         $change = AssetChangeRequest::create([
             'requested_by' => $request->user()->id,
             'action' => $action,
@@ -347,10 +437,33 @@ class AssetChangeApprovalService
     public static function assetIds(AssetChangeRequest $change): array
     {
         return match ($change->action) {
-            'admin.assets.update', 'admin.assets.accountability', 'admin.assets.archive' => array_filter([(int) $change->target_id]),
-            'admin.assets.bulk-transfer', 'admin.assets.bulk-archive', 'admin.assets.unassign' => array_map('intval', (array) ($change->payload['ids'] ?? [])),
+            'admin.assets.update', 'admin.assets.accountability', 'admin.assets.archive', AssetTickets::UPDATE_ACTION => array_filter([(int) $change->target_id]),
+            'admin.assets.bulk-transfer', 'admin.assets.bulk-archive', 'admin.assets.unassign', 'admin.assets.set', 'admin.assets.set.remove' => array_map('intval', (array) ($change->payload['ids'] ?? [])),
             default => [],
         };
+    }
+
+    /** A restored asset has a new number. Requests that still wait for a decision follow it. */
+    public static function assetRestored(int $oldId, int $newId): void
+    {
+        $swap = fn ($id) => (int) $id === $oldId ? $newId : $id;
+        $targets = ['admin.assets.update', 'admin.assets.accountability', 'admin.assets.archive', AssetTickets::UPDATE_ACTION];
+        $fields = array_flip(['ids', 'main_id', 'set_main_id', 'entries']);
+        foreach (AssetChangeRequest::where('status', 'pending')->where('action', 'like', 'admin.assets.%')->get() as $change) {
+            $payload = $change->payload ?? [];
+            foreach (array_intersect_key($payload, $fields) as $field => $value) {
+                $payload[$field] = match ($field) {
+                    'ids' => array_map($swap, (array) $value),
+                    'entries' => array_map(fn ($entry) => isset($entry['ids']) ? [...$entry, 'ids' => array_map($swap, $entry['ids'])] : $entry, (array) $value),
+                    default => $value === null ? null : $swap($value),
+                };
+            }
+            $change->fill(['payload' => $payload, 'target_id' => in_array($change->action, $targets, true) ? $swap($change->target_id) : $change->target_id]);
+            // JSON columns can differ only in how they are written.
+            if ($payload != $change->getOriginal('payload') || $change->isDirty('target_id')) {
+                $change->save();
+            }
+        }
     }
 
     /** Assets saved by someone else after this request's form was opened (or, without that time, after it was sent). */
@@ -366,7 +479,7 @@ class AssetChangeApprovalService
     }
 
     /** Returns the message of the replayed action, e.g. how many assets an import created. */
-    public function apply(AssetChangeRequest $change, User $reviewer, ?callable $progress = null): ?string
+    public function apply(AssetChangeRequest $change, User $reviewer, ?callable $progress = null, ?array &$errors = null): ?string
     {
         $payload = $change->payload ?? [];
         $files = $this->restoreFiles($change->files ?? []);
@@ -391,6 +504,7 @@ class AssetChangeApprovalService
             $application->instance('request', $request);
             $guard->setUser($reviewer);
             $response = $this->dispatch($change, $request);
+            $errors = $response instanceof RedirectResponse ? $response->getSession()->get('errors')?->getBag('default')->getMessages() : null;
             $this->ensureNoRedirectErrors($response);
 
             return $session->get('success');
@@ -448,7 +562,9 @@ class AssetChangeApprovalService
             return $label.': '.$asset->asset_tag.' — '.$asset->name;
         }
         if ($action === 'admin.assets.store') {
-            return $label.': '.($payload['name'] ?? 'Unnamed asset').' · '.($payload['branch'] ?? 'No branch');
+            $main = empty($payload['set_main_id']) ? null : Asset::find($payload['set_main_id']);
+
+            return $label.': '.($payload['name'] ?? 'Unnamed asset').' · '.($payload['branch'] ?? 'No branch').($main ? " · part of {$main->name} ({$main->asset_tag})" : '');
         }
         if ($action === 'admin.assets.archived.restore') {
             $archived = $targetId ? \App\Models\ArchivedAsset::find($targetId) : null;
@@ -458,6 +574,12 @@ class AssetChangeApprovalService
         if ($action === 'admin.assets.import-batches.reverse') {
             $batch = $targetId ? AssetImportBatch::find($targetId) : null;
             return $label.': '.($batch?->original_filename ?? 'Unknown workbook');
+        }
+        if (in_array($action, ['admin.assets.set', 'admin.assets.set.remove'], true)) {
+            $names = Asset::whereIn('id', $payload['ids'])->orderBy('id')->get()->map(fn (Asset $part) => "{$part->name} ({$part->asset_tag})")->implode(', ');
+            $main = isset($payload['main_id']) ? Asset::find($payload['main_id']) : null;
+
+            return $label.': '.Str::limit(($main ? "{$main->name} ({$main->asset_tag}) with " : '').$names, 200);
         }
         if (isset($payload['ids']) && is_array($payload['ids'])) {
             return $label.': '.count($payload['ids']).' asset(s)';
@@ -496,7 +618,7 @@ class AssetChangeApprovalService
         return $stored;
     }
 
-    private function restoreFiles(array $storedFiles): array
+    public function restoreFiles(array $storedFiles): array
     {
         $files = [];
         foreach ($storedFiles as $field => $metadata) {
@@ -524,10 +646,12 @@ class AssetChangeApprovalService
             'admin.assets.update',
             'admin.assets.archive',
             'admin.assets.accountability',
+            AssetTickets::UPDATE_ACTION,
         ];
-        $targetAsset = $change->target_id && in_array($change->action, $assetTargetActions, true)
-            ? Asset::findOrFail($change->target_id)
-            : null;
+        $targetAsset = $change->target_id && in_array($change->action, $assetTargetActions, true) ? Asset::find($change->target_id) : null;
+        if (!$targetAsset && in_array($change->action, $assetTargetActions, true)) {
+            throw ValidationException::withMessages(['asset' => AssetRules::goneMessage([(int) $change->target_id])]);
+        }
 
         $response = match ($change->action) {
             'admin.assets.store' => $assets->store($request),
@@ -536,13 +660,20 @@ class AssetChangeApprovalService
             'admin.assets.bulk-transfer' => $assets->bulkTransfer($request),
             'admin.assets.bulk-archive' => app(AssetArchiveController::class)->bulkArchive($request),
             'admin.assets.unassign' => $assets->unassign($request),
+            'admin.assets.set' => app()->call([app(AssetSetController::class), 'store'], ['request' => $request]),
+            'admin.assets.set.remove' => app()->call([app(AssetSetController::class), 'remove'], ['request' => $request]),
             AssetMissingDetailsController::FILL_ACTION => app(AssetMissingDetailsController::class)->fill($request),
             'admin.assets.accountability' => $assets->syncAccountability($request, $targetAsset),
-            'admin.assets.import' => app(AssetImportController::class)->import($request),
             'admin.assets.import-workbook' => app(AssetImportController::class)->importSpreadsheet($request),
             'admin.assets.confirm-return' => app(\App\Http\Controllers\Admin\AssetStaffRequestController::class)->confirmReturn(
                 $request,
                 \App\Models\AssetStaffRequest::findOrFail($change->target_id)
+            ),
+            AssetTickets::UPDATE_ACTION => app(AssetTickets::class)->updateAsset(
+                \App\Models\AssetStaffRequest::findOrFail($change->payload['staff_request_id']),
+                $targetAsset,
+                Arr::only($change->payload, ['condition', 'asset_status']),
+                $request->file('broken_photo')
             ),
             'admin.assets.import-batches.reverse' => app(AssetImportBatchController::class)->reverse(
                 $request,

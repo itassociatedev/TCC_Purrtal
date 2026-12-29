@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AssetMissingDetailsController;
 use App\Models\Asset;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The asset pages search, filter and total every asset in the browser. Sent all at once, 12,000 assets nearly used up
@@ -63,17 +64,37 @@ final class AssetPageRows
             'list' => AssetListRows::for($query),
             'missing-details' => AssetMissingDetailsController::rows($query),
             'stickers' => $query->toBase()->get(['id', 'name', 'asset_tag', 'branch', 'department'])->all(),
-            'entry' => $query->select(['id', 'name', 'asset_tag', 'image_path', 'branch'])
-                ->withExists([
-                    'photoSubmissions as has_pending_photo' => fn ($photos) => $photos->where('status', 'pending'),
-                    'photoSubmissions as has_approved_photo' => fn ($photos) => $photos->where('status', 'approved')->whereNotNull('onedrive_item_id'),
-                ])
-                ->toBase()->get()
-                ->each(function (object $row) {
-                    $row->has_pending_photo = (bool) $row->has_pending_photo;
-                    $row->has_approved_photo = (bool) $row->has_approved_photo;
-                })->all(),
+            'entry' => self::entryRows($query),
         };
+    }
+
+    private static function entryRows(Builder $query): array
+    {
+        $rows = $query->select(['id', 'name', 'asset_tag', 'image_path', 'branch', 'area', 'user_id', 'assigned_personnel'])
+            ->addSelect(['set_main_id' => DB::table('asset_set_items')->select('main_asset_id')->whereColumn('asset_id', 'assets.id')])
+            ->withExists([
+                'photoSubmissions as has_pending_photo' => fn ($photos) => $photos->where('status', 'pending'),
+                'photoSubmissions as has_approved_photo' => fn ($photos) => $photos->current(),
+            ])
+            ->toBase()->get();
+        $names = User::query()->toBase()->pluck('name', 'id');
+        $holders = DB::table('asset_user')->whereIn('asset_id', $rows->pluck('id'))
+            ->orderByDesc('is_team_leader')->orderBy('id')->get(['asset_id', 'user_id'])->groupBy('asset_id');
+
+        return $rows->each(function (object $row) use ($names, $holders) {
+            $row->has_pending_photo = (bool) $row->has_pending_photo;
+            $row->has_approved_photo = (bool) $row->has_approved_photo;
+            // Everyone on a shared asset; imported assets may only have a typed name.
+            $people = collect([$row->user_id])->merge(($holders->get($row->id) ?? collect())->pluck('user_id'))
+                ->map(fn ($id) => $names->get($id))->filter()->unique()->values();
+            $row->assigned_to = $people->isEmpty() ? array_values(array_filter([$row->assigned_personnel])) : $people->all();
+            unset($row->user_id, $row->assigned_personnel);
+        })->all();
+    }
+
+    public static function count(string $page, User $user): int
+    {
+        return self::query($page, $user)->toBase()->count();
     }
 
     private static function query(string $page, User $user): Builder

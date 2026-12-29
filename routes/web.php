@@ -13,6 +13,7 @@ use App\Http\Controllers\Admin\AssetController;
 use App\Http\Controllers\Admin\AssetSettingsController;
 use App\Http\Middleware\AdminMiddleware;
 use App\Http\Middleware\CheckDutyMealAccess;
+use App\Http\Middleware\PublicPageHeaders;
 use App\Http\Controllers\Admin\DocumentController;
 use App\Http\Controllers\Admin\AnnouncementController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
@@ -45,22 +46,25 @@ Route::get('/', function () {
     return Inertia::render('Auth/Login', []);
 });
 
+// Whether the login still works. A page that stayed open asks this before it sends a save again.
+Route::get('/signed-in', fn () => response()->json(['signed_in' => auth()->check()])->header('Cache-Control', 'no-store'))->name('signed-in');
+
 Route::post('/forgot-password-notify', [AuthenticatedSessionController::class, 'requestPasswordReset'])
     ->name('password.request.admin');
 
 Route::get('/assets/{asset}/public-image', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicImage'])
-    ->middleware('signed')->name('assets.public-image');
+    ->middleware(['signed', 'throttle:60,1'])->name('assets.public-image');
 
 Route::get('/assets/{asset}/public-image-file', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicImageFile'])
-    ->middleware('signed')->name('assets.public-image-file');
+    ->middleware(['signed', 'throttle:1200,1,asset-photo'])->name('assets.public-image-file');
 
 Route::get('/assets/{asset}/public-view', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicAsset'])
-    ->middleware('signed')->name('assets.public-view');
+    ->middleware(['signed', 'throttle:60,1', PublicPageHeaders::class])->name('assets.public-view');
 
 // Permanent sticker QR link (see App\Support\AssetQrCode). Throttled so codes cannot be guessed by brute force.
 Route::get('/a/{code}', [\App\Http\Controllers\AssetPhotoController::class, 'showPublicAssetByQrCode'])
     ->where('code', '[A-Za-z0-9]{6,16}')
-    ->middleware('throttle:60,1')
+    ->middleware(['throttle:60,1', PublicPageHeaders::class])
     ->name('assets.qr');
 
 // The picture alone. Excel loads every photo in a masterlist at once, so it has its own, higher limit.
@@ -71,8 +75,9 @@ Route::get('/a/{code}/photo', [\App\Http\Controllers\AssetPhotoController::class
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/notifications/ticketing-feed', function (Request $request) {
+        $live = \App\Support\LiveChanges::header();
         $query = NotificationController::ticketRecipient($request)->notifications()->where('type', \App\Notifications\TicketNotification::class);
-        return response()->json([
+        $response = response()->json([
             'notifications' => (clone $query)->latest()->limit(30)->get(),
             'unread' => (clone $query)->whereNull('read_at')->count(),
             // The regular bell, in the same check so the page does not have to ask twice.
@@ -84,6 +89,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
                     ->map(fn ($row) => ['unread' => (int) $row->unread, 'total' => (int) $row->total])->first(),
             ],
         ]);
+        // Nothing new: the browser keeps its copy, and mobile data is spared the same list over and over.
+        $response->setEtag(md5($response->getContent()), true)->setPrivate()->headers->addCacheControlDirective('no-cache');
+        $response->isNotModified($request);
+        // Beside the notifications, not in them: a change of an asset does not send the list again.
+        $response->headers->set(\App\Support\LiveChanges::HEADER, $live);
+
+        return $response;
     })->middleware('throttle:30,1')->name('notifications.ticketing-feed');
 
     Route::post('/notifications/ticketing-feed/{id}/read', function (Request $request, $id) {
@@ -179,6 +191,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::delete('/handover/{handover}', [\App\Http\Controllers\TicketController::class, 'revokeHandover'])->whereNumber('handover')->name('handover.revoke');
         Route::patch('/{ticket}/handover-assignment', [\App\Http\Controllers\TicketController::class, 'assignDuringHandover'])->whereNumber('ticket')->name('handover.assign');
         Route::patch('/revisions/{ticket}', [\App\Http\Controllers\TicketController::class, 'resubmitRevision'])->whereNumber('ticket')->name('revisions.update');
+        Route::get('/assets/search', [\App\Http\Controllers\TicketController::class, 'searchAssets'])->name('assets.search');
+        Route::put('/{ticket}/asset', [\App\Http\Controllers\TicketController::class, 'linkAsset'])->whereNumber('ticket')->name('asset');
         Route::post('/locations', [\App\Http\Controllers\TicketController::class, 'storeLocation'])->name('locations.store');
         Route::delete('/locations/{ticketLocation}', [\App\Http\Controllers\TicketController::class, 'destroyLocation'])->whereNumber('ticketLocation')->name('locations.destroy');
         Route::get('/import-template', [\App\Http\Controllers\TicketController::class, 'workbookTemplate'])->name('template');
@@ -365,8 +379,6 @@ Route::middleware('auth')->group(function () {
     Route::post('/notifications/clear', [NotificationController::class, 'clear'])->name('notifications.clear');
     Route::get('/notifications/load-more', [NotificationController::class, 'loadMore'])->name('notifications.load-more');
     Route::get('/admin/asset-masterlist', [\App\Http\Controllers\Admin\AssetController::class, 'masterlist'])->name('admin.asset-masterlist');
-    // No route on purpose: the old CSV export (AssetExportController::export) and its page AssetMasterlist.jsx are retired.
-    // The Excel export on Asset Overview replaced them.
     Route::get('/asset-masterlist/pdf', [\App\Http\Controllers\Admin\AssetExportController::class, 'pdf'])->name('masterlist.pdf');
 });
 
@@ -490,12 +502,16 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-transfer');
     Route::post('/assets/bulk-archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'bulkArchive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-archive');
     Route::post('/assets/unassign', [\App\Http\Controllers\Admin\AssetController::class, 'unassign'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.unassign');
-    Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.accountability');
-    Route::post('/assets/import', [\App\Http\Controllers\Admin\AssetImportController::class, 'import'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import');
+    Route::post('/assets/set', [\App\Http\Controllers\Admin\AssetSetController::class, 'store'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.set');
+    Route::post('/assets/set/remove', [\App\Http\Controllers\Admin\AssetSetController::class, 'remove'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.set.remove');
+    Route::post('/assets/{asset}/accountability', [\App\Http\Controllers\Admin\AssetController::class, 'syncAccountability'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.accountability')
+        ->missing(fn ($request) => \App\Support\AssetRules::refuseArchived([$request->route('asset')]) ?? abort(404));
     Route::post('/assets/export-tasks', [\App\Http\Controllers\Admin\AssetTaskController::class, 'export'])->name('.assets.tasks.export');
+    Route::post('/assets/sticker-tasks', [\App\Http\Controllers\Admin\AssetTaskController::class, 'stickers'])->name('.assets.tasks.stickers');
     Route::get('/assets/tasks/{task}', [\App\Http\Controllers\Admin\AssetTaskController::class, 'show'])->name('.assets.tasks.show');
     Route::get('/assets/tasks/{task}/download', [\App\Http\Controllers\Admin\AssetTaskController::class, 'download'])->name('.assets.tasks.download');
-    Route::post('/assets/import-workbook', [\App\Http\Controllers\Admin\AssetImportController::class, 'importSpreadsheet'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-workbook');
+    Route::post('/assets/import-check', [\App\Http\Controllers\Admin\AssetImportController::class, 'check'])->name('.assets.import-check');
+    Route::post('/assets/import-workbook', [\App\Http\Controllers\Admin\AssetImportController::class, 'importSpreadsheet'])->middleware(\App\Support\CheckedImportFile::class)->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-workbook');
     Route::get('/assets/import-batches', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'index'])->name('.assets.import-batches');
     Route::get('/assets/import-batches/{batch}/download', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'download'])->name('.assets.import-batches.download');
     Route::post('/assets/import-batches/{batch}/reverse', [\App\Http\Controllers\Admin\AssetImportBatchController::class, 'reverse'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.import-batches.reverse');
@@ -515,6 +531,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::put('/assets/settings/branches/{branch}/tag-prefix', [AssetSettingsController::class, 'updateBranchPrefix'])->name('.assets.settings.branch-prefixes.update');
 
     Route::get('/assets/{asset}/sticker', [\App\Http\Controllers\Admin\AssetExportController::class, 'sticker'])->name('.assets.sticker');
+    Route::get('/assets/{asset}/details', [\App\Http\Controllers\Admin\AssetController::class, 'details'])->whereNumber('asset')->name('.assets.details');
     Route::get('/assets/{asset}/accountability-history', [\App\Http\Controllers\Admin\AssetController::class, 'accountabilityHistory'])->name('.assets.accountability-history');
     // Paper acknowledgments record a fact without changing holders, so they are not queued for approval.
     Route::post('/assets/assignments/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paperBulk'])->name('.assets.assignments.acknowledge-paper-bulk');
@@ -524,19 +541,22 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/assignments/{assignment}/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paper'])->name('.assets.assignments.acknowledge-paper');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
     Route::post('/assets/rows/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'rows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.rows');
+    Route::get('/assets/live/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'changedRows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.live');
+    Route::get('/assets/approvals/count', fn (\Illuminate\Http\Request $request) => ['count' => \App\Support\AssetAccess::pendingApprovalCount($request->user())])->name('.assets.approvals.count');
     Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archived'])->name('.assets.archived');
     Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
-    Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive');
+    Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive')
+        ->missing(fn ($request) => \App\Support\AssetRules::refuseArchived([$request->route('asset')]) ?? abort(404));
     Route::get('/assets/archived/{archivedAsset}/proof', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archivedProof'])->name('.assets.archived.proof');
     Route::post('/assets/archived/{archivedAsset}/restore', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'restore'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archived.restore');
     Route::get('/assets/stickers', [\App\Http\Controllers\Admin\AssetExportController::class, 'stickers'])->name('.assets.stickers');
-    Route::get('/assets/stickers/pdf', [\App\Http\Controllers\Admin\AssetExportController::class, 'stickerPdf'])->name('.assets.stickers.pdf');
     Route::get('/asset-entry', [\App\Http\Controllers\Admin\AssetController::class, 'entry'])->name('.assets.entry');
     Route::match(['get', 'post'], '/assets/export-excel', [\App\Http\Controllers\Admin\AssetExportController::class, 'exportExcel'])->name('.assets.export-excel');
     Route::get('/assets/shared-team', [\App\Http\Controllers\Admin\AssetController::class, 'sharedTeam'])->name('.assets.shared-team');
     Route::get('/assets/next-tag', [\App\Http\Controllers\Admin\AssetController::class, 'nextTag'])->name('.assets.next-tag');
     Route::post('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'store'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.store');
-    Route::put('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'update'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.update');
+    Route::put('/assets/{asset}', [\App\Http\Controllers\Admin\AssetController::class, 'update'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.update')
+        ->missing(fn ($request) => \App\Support\AssetRules::refuseArchived([$request->route('asset')]) ?? abort(404));
 });
 
 // ACCESS CONTROL MODULE (Admin only)

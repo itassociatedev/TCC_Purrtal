@@ -42,7 +42,7 @@ try {
         entryPoints: ['resources/js/Pages/Tickets/Index.jsx'], bundle: true, write: false,
         platform: 'node', format: 'esm', jsx: 'automatic', packages: 'external',
         alias: { '@': path.resolve('resources/js') },
-        loader: { '.css': 'empty', '.png': 'dataurl', '.jpg': 'dataurl', '.jpeg': 'dataurl', '.svg': 'dataurl' },
+        loader: { '.css': 'empty', '.png': 'dataurl', '.webp': 'dataurl', '.jpg': 'dataurl', '.jpeg': 'dataurl', '.svg': 'dataurl' },
         plugins: [{ name: 'real-inertia-hook-with-test-input', setup(builder) {
             builder.onResolve({ filter: /^@inertiajs\/react$/ }, () => ({ path: 'adapter', namespace: 'ticket-test' }));
             builder.onLoad({ filter: /.*/, namespace: 'ticket-test' }, () => ({ contents: `
@@ -93,7 +93,8 @@ try {
         form.props.onSubmit({ preventDefault() { prevented = true; } });
         assert.ok(prevented);
         assert.equal(requests.length, 1, `${action}: exactly one request is sent`);
-        assert.equal(requests[0].method, 'patch');
+        // A picture of a broken asset can only be sent with a POST.
+        assert.deepEqual([requests[0].method, requests[0].data._method], ['post', 'patch']);
         assert.equal(requests[0].url, '/tickets/preview/42?preview_user=1');
         for (const [key, value] of Object.entries(expected)) assert.equal(requests[0].data[key], value, `${action}: ${key}`);
         if (role !== 'leader') {

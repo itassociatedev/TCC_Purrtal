@@ -44,6 +44,7 @@ return [
         'site_id' => env('ONEDRIVE_SITE_ID'),
         'folder_path' => env('ONEDRIVE_FOLDER_PATH', 'Asset management'),
         'removed_masterlist_folder' => env('ONEDRIVE_REMOVED_MASTERLIST_FOLDER', 'Removed Masterlists'),
+        'old_images_folder' => env('ONEDRIVE_OLD_IMAGES_FOLDER', 'Old Images'),
         'branch_folders' => [
             'GH' => env('ONEDRIVE_BRANCH_FOLDER_GH', 'Greenhills'),
             'MKT' => env('ONEDRIVE_BRANCH_FOLDER_MKT', 'Makati'),

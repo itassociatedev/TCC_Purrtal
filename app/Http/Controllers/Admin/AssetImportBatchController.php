@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class AssetImportBatchController extends Controller
 {
@@ -48,6 +49,7 @@ class AssetImportBatchController extends Controller
         abort_if($batch->status === 'reversed', 422, 'This import batch has already been reversed.');
 
         $archiveItemId = null;
+        $edited = [];
         try {
             $disk = $this->workbookDisk($batch);
             if (!$disk) {
@@ -63,27 +65,29 @@ class AssetImportBatchController extends Controller
 
             $accountability = app(AssetAccountabilityService::class);
             $ctx = AccountabilityContext::fromRequest($request, 'import_reversal');
-            $checkedItems = function () use ($batch) {
-                $items = $batch->items()->with('asset')->lockForUpdate()->get();
-                foreach ($items as $item) {
-                    $asset = $item->asset;
-                    abort_if(!$asset, 422, "Reversal blocked because asset item {$item->id} no longer exists.");
-
-                    if (hash('sha256', json_encode($asset->getAttributes(), JSON_UNESCAPED_UNICODE)) !== $item->after_hash) {
-                        abort(422, "Reversal blocked because asset {$asset->asset_tag} changed after this import.");
+            // Assets that someone changed or archived after the import stay as they are, so no later work is lost.
+            $untouchedItems = function () use ($batch, &$edited) {
+                $edited = [];
+                $items = $batch->items()->with('asset')->lockForUpdate()->get()->filter(function ($item) use (&$edited) {
+                    if ($item->asset && hash('sha256', json_encode($item->asset->getAttributes(), JSON_UNESCAPED_UNICODE)) === $item->after_hash) {
+                        return true;
                     }
-                }
+                    $edited[] = $item->asset?->asset_tag ?? 'an asset that is already archived';
+
+                    return false;
+                });
+                abort_if($items->isEmpty() && $edited, 422, 'Every asset of this import was changed or archived after it, so there is nothing left to archive. Nothing was changed.');
 
                 return $items;
             };
 
             // Upload before the transaction: a slow upload must not keep the imported assets locked for everyone else.
-            $checkedItems();
+            $untouchedItems();
             $archiveItemId = app(OneDriveAssetPhotoService::class)->archiveMasterlist($workbook, $archiveFilename, $mimeType)['item_id'];
 
-            DB::transaction(function () use ($batch, $checkedItems, $accountability, $ctx) {
+            DB::transaction(function () use ($batch, $untouchedItems, $accountability, $ctx) {
                 abort_if(AssetImportBatch::whereKey($batch->id)->lockForUpdate()->value('status') === 'reversed', 422, 'This import batch has already been reversed.');
-                $items = $checkedItems();
+                $items = $untouchedItems();
                 $archiver = app(AssetArchiver::class);
                 foreach ($items as $item) {
                     $asset = $item->asset;
@@ -113,6 +117,10 @@ class AssetImportBatchController extends Controller
 
                 $batch->update(['status' => 'reversed', 'reversed_at' => now()]);
             });
+        } catch (HttpExceptionInterface $exception) {
+            $this->removeOrphanedArchive($archiveItemId, $batch->id);
+
+            return back()->withErrors(['batch' => $exception->getMessage()]);
         } catch (ConnectionException $exception) {
             Log::warning('OneDrive could not be reached to archive a saved masterlist.', [
                 'batch_id' => $batch->id,
@@ -151,9 +159,10 @@ class AssetImportBatchController extends Controller
             ]);
         }
 
-        AssetAudit::log('Archive import', "Archived import batch #{$batch->id} ({$batch->original_filename}): its new assets were archived and changed assets restored.", 'warning');
+        AssetAudit::log('Archive import', "Archived import batch #{$batch->id} ({$batch->original_filename}): its new assets were archived and changed assets restored.".($edited ? ' Left as they are, because they were changed after the import: '.implode(', ', $edited).'.' : ''), 'warning');
 
-        return back()->with('success', 'Import archived. Assets it created are now in Archived Assets, changed assets are back to their earlier values, and the workbook was archived to OneDrive.');
+        return back()->with('success', 'Import archived. Assets it created are now in Archived Assets, changed assets are back to their earlier values, and the workbook was archived to OneDrive.'
+            .($edited ? ' '.count($edited).' asset(s) were changed after the import, so they were left as they are: '.implode(', ', array_slice($edited, 0, 20)).(count($edited) > 20 ? ' and '.(count($edited) - 20).' more' : '').'.' : ''));
     }
 
     private function archiveFilename(AssetImportBatch $batch): string

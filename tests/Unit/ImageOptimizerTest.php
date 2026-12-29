@@ -42,3 +42,23 @@ it('preserves or applies a JPEG EXIF rotation when compressing asset photos', fu
         @unlink($path);
     }
 });
+
+it('turns the smaller version of a phone photo upright without the exif extension', function (string $order) {
+    $image = imagecreatetruecolor(800, 600);
+    imagefilledrectangle($image, 0, 0, 399, 599, imagecolorallocate($image, 255, 0, 0));
+    ob_start();
+    imagejpeg($image);
+    $plain = ob_get_clean();
+    [$short, $long, $mark] = $order === 'little' ? ['v', 'V', 'II'] : ['n', 'N', 'MM'];
+    // One entry: orientation 6, the phone was held upright.
+    $exif = "Exif\0\0".$mark.pack($short, 42).pack($long, 8).pack($short, 1).pack($short.$short.$long.$short.$short, 0x0112, 3, 1, 6, 0).pack($long, 0);
+    $photo = substr($plain, 0, 2)."\xFF\xE1".pack('n', strlen($exif) + 2).$exif.substr($plain, 2);
+
+    $smaller = imagecreatefromstring(ImageOptimizer::smaller($photo, 320));
+
+    expect([imagesx($smaller), imagesy($smaller)])->toBe([240, 320])
+        // The left half was red, so the top half is now.
+        ->and(imagecolorat($smaller, 120, 40) >> 16)->toBeGreaterThan(200)
+        ->and(imagecolorat($smaller, 120, 280) >> 16)->toBeLessThan(50)
+        ->and(ImageOptimizer::smaller($plain, 800))->toBeNull();
+})->with(['little', 'big']);

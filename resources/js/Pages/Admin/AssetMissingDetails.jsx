@@ -4,8 +4,10 @@ import SidebarLayout from '@/Layouts/SidebarLayout';
 import PaginationControls from '@/Components/PaginationControls';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import ProgressBar from '@/Components/Assets/ProgressBar';
+import { useLiveProps } from '@/Utils/useLive';
 import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
 import { getAssetLinks } from '@/Config/navigation';
+import useConfirm from '@/Utils/useConfirm';
 
 // The import's columns, in the order shown. `none` is the answer for a detail that does not exist or is not known.
 const FIELDS = [
@@ -33,7 +35,7 @@ const ASK_ABOVE = 5; // individual assets one person can hold before the page as
 
 const uniq = values => [...new Set(values)];
 const count = (number, word) => `${number.toLocaleString()} ${word}${number === 1 ? '' : 's'}`;
-const isMissing = (row, key) => (key === 'accountability' ? !row.held : row[key] === null && !row.none.includes(key));
+const isMissing = (row, key) => !row.gone && (key === 'accountability' ? !row.held : row[key] === null && !row.none.includes(key));
 const control = 'w-full rounded-md border-gray-300 text-sm min-h-[44px] sm:min-h-[38px]';
 const button = 'inline-flex min-h-[44px] items-center justify-center rounded-md border border-gray-300 bg-white px-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 sm:min-h-[38px]';
 const mainButton = 'inline-flex min-h-[44px] items-center justify-center rounded-md bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 sm:min-h-[38px]';
@@ -229,12 +231,13 @@ function SharedSuggestion({ person, rows, onShare, onKeep, busy, problem }) {
 /** What is missing, and who holds many assets, is only right with every asset here, so the page starts when they all are. */
 export default function AssetMissingDetails({ assets, assetIds, ...props }) {
     const assetRows = useAssetRows('missing-details', assets, assetIds);
+    useLiveProps(['approvals', 'settings'], ['waiting', 'assetOptions']);
 
     return (
         <SidebarLayout activeModule="Assets" sidebarLinks={getAssetLinks(props.auth)} header={<h2 className="text-xl font-semibold leading-tight text-gray-800">Missing Details</h2>}>
             <Head title="Missing Details" />
             <div className="mx-auto max-w-[100rem] space-y-4 px-3 pb-6 pt-2 sm:px-6 lg:px-8">
-                {!assetRows.loading ? <MissingDetails {...props} assets={assetRows.rows} />
+                {!assetRows.loading ? <div className="loaded-in space-y-4"><MissingDetails {...props} assets={assetRows.rows} /></div>
                     : assetRows.failed ? <AssetRowsNotice rows={assetRows} />
                         : <LoadingDetails rows={assetRows} canAssign={props.canAssign} />}
             </div>
@@ -245,7 +248,7 @@ export default function AssetMissingDetails({ assets, assetIds, ...props }) {
 /** The outline of the page below: same cards, columns and row heights, so it does not jump when the assets are in. */
 function LoadingDetails({ rows, canAssign }) {
     const percent = (rows.received / rows.total) * 100;
-    const block = 'rounded bg-gray-200';
+    const block = 'loading-block rounded bg-gray-200';
     return (
         <>
             <section className="rounded-lg border border-gray-200 bg-white p-4 shadow">
@@ -284,6 +287,11 @@ function LoadingDetails({ rows, canAssign }) {
 
 function MissingDetails({ assets = [], users = [], departments = [], suppliers = [], assetOptions = {}, needsApproval = false, canAssign = false, waiting = [] }) {
     const [byId, setById] = useState(() => new Map(assets.map(row => [row.id, row])));
+    // What others save meanwhile. The rows on screen stay where they are; one that was archived no longer counts as missing.
+    useEffect(() => setById(old => {
+        const now = new Map(assets.map(row => [row.id, row]));
+        return new Map([...now, ...[...old].filter(([id]) => !now.has(id)).map(([id, row]) => [id, { ...row, gone: true }])]);
+    }), [assets]);
     const [current, setCurrent] = useState(canAssign ? 'accountability' : 'unit_value');
     const [groupBy, setGroupBy] = useState(canAssign ? 'area' : 'name');
     const [branch, setBranch] = useState('');
@@ -303,6 +311,8 @@ function MissingDetails({ assets = [], users = [], departments = [], suppliers =
     const mine = useRef(new Map()); // "id:field" => value saved on this page, which may be corrected or undone
     const chain = useRef(Promise.resolve());
     const heading = useRef(null);
+    const leaving = useRef(false);
+    const [confirmDialog, askConfirm] = useConfirm();
 
     const rows = useMemo(() => [...byId.values()], [byId]);
     const fields = canAssign ? FIELDS : FIELDS.filter(field => field.key !== 'accountability');
@@ -344,7 +354,23 @@ function MissingDetails({ assets = [], users = [], departments = [], suppliers =
         if (!drafts.length) return undefined;
         const warn = event => { event.preventDefault(); event.returnValue = ''; };
         window.addEventListener('beforeunload', warn);
-        const stop = router.on('before', event => event.detail.visit.method !== 'get' || window.confirm('Your entries were not sent for approval yet. Leave this page and lose them?'));
+        const stop = router.on('before', ({ detail: { visit } }) => {
+            // Preloading a hovered link and background refreshes do not leave the page.
+            if (leaving.current || visit.method !== 'get' || visit.prefetch || visit.async) return true;
+            askConfirm({
+                title: 'Leave this page?',
+                message: 'Your entries were not sent for approval yet. They will be lost if you leave.',
+                confirmText: 'Leave page',
+                cancelText: 'Stay',
+                danger: true,
+                onConfirm: () => {
+                    leaving.current = true;
+                    router.visit(visit.url, visit);
+                    leaving.current = false; // the check above has already run for this visit
+                },
+            });
+            return false;
+        });
         return () => { window.removeEventListener('beforeunload', warn); stop(); };
     }, [drafts.length]);
 
@@ -506,7 +532,7 @@ function MissingDetails({ assets = [], users = [], departments = [], suppliers =
             <>
                 <div className="min-w-0">
                     {key === 'accountability' ? holderEntry(where, ids, label)
-                        : spec.onePerAsset && ids.length > 1 ? <p className="text-sm text-gray-600">Each asset has its own. Show each asset to enter them.</p>
+                        : spec.onePerAsset && ids.length > 1 ? <p className="text-sm text-gray-600">Show each asset to enter them one by one.</p>
                             : <DetailInput field={spec} value={sharedValue(ids, key)} options={options[key] || []} label={`${spec.label} for ${label}`} disabled={ids.every(id => waitingSet.has(`${id}:${key}`))} onSave={value => (value === null && needsApproval ? dropDraft(ids, key) : saveDetail(where, ids, key, value))} />}
                     {problems[where] && <p role="alert" className="mt-1 text-sm font-semibold text-red-700">{problems[where]}</p>}
                 </div>
@@ -693,6 +719,7 @@ function MissingDetails({ assets = [], users = [], departments = [], suppliers =
                     {(problems.send || problems.undo) && <p role="alert" className="w-full font-semibold text-red-300">{problems.send || problems.undo}</p>}
                 </div>
             )}
+            {confirmDialog}
             {/* Last, so the page spacing does not count them. */}
             {Object.entries(options).map(([key, list]) => FIELD[key].type === 'text' && <datalist key={key} id={`options-${key}`}>{list.map(option => <option key={option} value={option} />)}</datalist>)}
         </>

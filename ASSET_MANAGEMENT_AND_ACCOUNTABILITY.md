@@ -51,7 +51,7 @@ Assets can be assigned through the accountability editor or bulk transfer action
 - **Personal accountability** assigns one employee.
 - **Shared accountability** assigns multiple employees and requires one selected team leader.
 - In Add Asset, shared accountability preselects employees matching the selected branch/department. The employee list can be adjusted across departments before saving.
-- **Bulk transfer** applies the selected accountability, leader, branch, and department to all selected assets.
+- **Bulk transfer** applies the selected accountability, leader, branch, and department to all selected assets. Without a chosen person the current holder stays, and a shared asset goes to the same department in its new branch.
 - **Unassign** removes all accountability-pivot rows, clears the linked employee fields, and changes the asset status to `In Storage`.
 
 The legacy `assets.user_id` and `assigned_personnel` fields remain in use for compatibility. The authoritative multi-person accountability relationship is the `asset_user` pivot table.
@@ -136,7 +136,7 @@ Depreciation values shown in exports and the overview use a 60-month straight-li
 
 Asset photos accept JPG/JPEG, PNG, and WebP. The photo-capture workflow accepts files up to 10 MB; the asset create/edit form accepts up to 5 MB.
 
-New assets created with a photo become pending drafts. Their asset record is created only after IT approves the submission. Existing-asset photo updates and edits with a photo also remain pending until approval.
+New assets created with a photo become pending drafts. Their asset record is created only after IT approves the submission. When IT staff add one, approving their request only moves it to Photo Submissions; the approval message says so and the approvers are notified. Existing-asset photo updates and edits with a photo also remain pending until approval.
 
 Pending images are private Laravel files under `storage/app/private/asset-photos/pending`.
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Concerns\AuthorizesAssetChanges;
+use App\Http\Controllers\AssetPhotoController;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
@@ -13,15 +14,19 @@ use App\Models\Department;
 use App\Models\Supplier;
 use App\Models\SystemLog;
 use App\Models\User;
+use App\Services\AssetChangeApprovalService;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetBranchLocationService;
 use App\Services\AssetDropdownOptionService;
+use App\Services\BrokenAssetPhotos;
 use App\Services\AssetTagGenerator;
 use App\Services\ImageOptimizer;
 use App\Services\TicketAccess;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
+use App\Support\AssetListRows;
 use App\Support\AssetPageRows;
+use App\Support\AssetRules;
 use App\Support\SharedTeam;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -48,6 +53,17 @@ class AssetController extends Controller
         $codes = AssetAccess::branchCodes($user);
 
         return array_values(array_filter($branches, fn ($branch) => in_array(strtoupper((string) ($branch['code'] ?? '')), $codes, true)));
+    }
+
+    /** Where a new asset most likely is: the user's own branch, else Makati. */
+    private function homeBranch($user): ?string
+    {
+        $options = collect($this->branchOptions($user));
+        $own = AssetAccess::branchCodes($user);
+
+        return ($options->first(fn ($branch) => in_array(strtoupper((string) ($branch['code'] ?? '')), $own, true))
+            ?? $options->first(fn ($branch) => strcasecmp((string) $branch['name'], 'Makati') === 0)
+            ?? $options->first())['name'] ?? null;
     }
 
     /** Employee pickers never offer disabled accounts, and need only these fields. */
@@ -86,6 +102,7 @@ class AssetController extends Controller
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'users' => $users,
             'branches' => $this->branchOptions($user),
+            'homeBranch' => $this->homeBranch($user),
             'departments' => Department::cachedAll(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'canArchiveAssets' => AssetAccess::allows($user, AssetAccess::ARCHIVE),
@@ -97,9 +114,20 @@ class AssetController extends Controller
     public function rows(Request $request, string $page)
     {
         abort_unless(AssetPageRows::allows($page, $request->user()), 403);
-        $ids = $request->validate(['ids' => 'required|array|max:'.AssetPageRows::PART, 'ids.*' => 'integer'])['ids'];
+        $data = $request->validate(['ids' => 'required|array|max:'.AssetPageRows::PART, 'ids.*' => 'integer', 'have' => 'nullable|string|max:32']);
+        $response = response()->json(AssetPageRows::rows($page, $request->user(), $data['ids']));
+        $version = md5($response->getContent());
 
-        return response()->json(AssetPageRows::rows($page, $request->user(), $ids));
+        // The page already holds exactly these rows, so they are not sent again.
+        return $version === ($data['have'] ?? null) ? response()->noContent() : $response->header('X-Rows-Version', $version);
+    }
+
+    /** What changed on an asset page since the mark it has, for a page that stays open. */
+    public function changedRows(Request $request, string $page)
+    {
+        abort_unless(AssetPageRows::allows($page, $request->user()), 403);
+
+        return \App\Support\LiveChanges::rows($page, $request->user(), (string) $request->query('since'));
     }
 
     public function entry()
@@ -125,6 +153,7 @@ class AssetController extends Controller
             ...AssetPageRows::props('entry', $user),
             'suppliers' => Supplier::where('status', 'Active')->orderBy('name')->get(['id', 'name']),
             'branches' => $this->branchOptions($user),
+            'homeBranch' => $this->homeBranch($user),
             'departments' => Department::cachedAll(),
             'assetOptions' => app(AssetDropdownOptionService::class)->forForms(),
             'users' => $users,
@@ -157,7 +186,7 @@ class AssetController extends Controller
 
     public function store(Request $request)
     {
-        $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::ADD));
+        $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::ADD) || AssetAccess::sendsOwnPhoto($request));
         $this->authorizeAsset(
             $request,
             AssetAccess::canUseBranch($request->user(), $request->input('branch')),
@@ -165,21 +194,8 @@ class AssetController extends Controller
         );
 
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            ...AssetRules::fields(),
             'asset_tag' => 'nullable|string|max:255|unique:assets',
-            'category' => 'nullable|string|max:255',
-            'classification' => 'nullable|string|max:255',
-            'department' => 'nullable|string|max:255',
-            'branch' => 'nullable|string|max:255',
-            'assigned_personnel' => 'nullable|string|max:255',
-            'area' => 'nullable|string|max:255',
-            'purchase_date' => 'nullable|date',
-            'supplier_id' => 'nullable|exists:suppliers,id',
-            'supplier_name' => 'nullable|string|max:255',
-            'warranty_expiration' => 'nullable|date',
-            'deviation' => 'nullable|string|max:255',
-            'condition' => 'required|string|max:255',
-            'unit_value' => 'nullable|numeric|min:0',
             'qty' => 'nullable|integer|min:1|max:50',
             'units' => 'nullable|array|max:50',
             'units.*.serial_no' => 'nullable|string|max:255',
@@ -188,20 +204,26 @@ class AssetController extends Controller
             'units.*.remarks' => 'nullable|string|max:1000',
             'units.*.condition' => 'nullable|string|max:255',
             'units.*.image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
-            'asset_status' => 'required|string|max:255',
-            'model_no' => 'nullable|string|max:255',
-            'serial_no' => 'nullable|string|max:255',
-            'color' => 'nullable|string|max:255',
-            'remarks' => 'nullable|string|max:1000',
-            'user_id' => 'nullable|exists:users,id',
             'user_ids' => 'nullable|array',
             'user_ids.*' => 'integer|distinct|exists:users,id',
-            'accountability_type' => 'nullable|in:individual,shared',
-            'team_leader_id' => 'nullable|integer|exists:users,id',
-            'excluded_user_ids' => 'nullable|array',
-            'excluded_user_ids.*' => 'integer',
-            'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120', //泙 Validates image
-        ], ['qty.max' => 'You can add at most 50 assets at a time.']);
+        ], AssetRules::messages());
+
+        // Added straight into a set: the main item decides the holder, department and area.
+        $setMain = null;
+        if (! empty($validated['set_main_id'])) {
+            if (! $this->isApprovalReplay($request)) {
+                AssetAccess::assertVisibleIds($request->user(), [$validated['set_main_id']]);
+            }
+            $setMain = Asset::active()->find($validated['set_main_id']);
+            if (! $setMain || $setMain->branch !== ($validated['branch'] ?? null) || $setMain->setMain()->exists()) {
+                throw ValidationException::withMessages(['set_main_id' => 'This asset cannot be the main item: it must be in the same branch and not part of another set.']);
+            }
+            $validated = [
+                ...collect($validated)->except(['user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'assigned_personnel'])->all(),
+                ...$setMain->only(['department', 'area']),
+                'accountability_type' => 'individual',
+            ];
+        }
 
         // Quantity 1 creates one asset. Quantity 2 or more creates that many separate assets (qty 1 each) with
         // consecutive tags (GH-00456, GH-00457). Name and the other shared details are copied; serial, model, color,
@@ -230,7 +252,7 @@ class AssetController extends Controller
             'team_leader_id' => $type === 'shared' ? $leaderId : null,
             'excluded_user_ids' => $validated['excluded_user_ids'] ?? [],
         ];
-        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'user_id', 'accountability_type'])->all();
+        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'user_id', 'accountability_type', 'set_main_id'])->all();
         if ($leaderId) {
             // The holder columns are written by AssetAccountabilityService after the asset is saved.
             unset($shared['assigned_personnel']);
@@ -241,12 +263,16 @@ class AssetController extends Controller
         if ($leaderId) {
             $stagedHolder['assigned_personnel'] = User::find($leaderId)?->name;
             $stagedHolder['asset_status'] = 'Assigned';
+        } elseif ($setMain) {
+            // Shown to the reviewer; the set gives the real holder when the photo is approved.
+            $stagedHolder['assigned_personnel'] = $setMain->assigned_personnel;
         }
         $typedTag = trim((string) ($validated['asset_tag'] ?? ''));
+        AssetRules::check($validated, null, $leaderId || filled($setMain ? $setMain->assigned_personnel : ($validated['assigned_personnel'] ?? null)));
 
         $branchCode = null;
         if ($count === 1 && $typedTag !== '') {
-            $this->refuseWaitingTag($typedTag);
+            AssetRules::refuseTakenTag($typedTag);
             $tags = [$typedTag];
         } else {
             $branchCode = AssetTagGenerator::codeForBranch($validated['branch'] ?? null);
@@ -264,7 +290,8 @@ class AssetController extends Controller
         $saved = [];
         $staged = [];
         $photoPaths = [];
-        $save = function () use ($request, $count, $units, $shared, &$tags, $deviation, $accountability, $stagedHolder, &$saved, &$staged, &$photoPaths) {
+        $save = function () use ($request, $count, $units, $shared, &$tags, $deviation, $accountability, $stagedHolder, $setMain, &$saved, &$staged, &$photoPaths) {
+            $parts = [];
             foreach ($tags as $i => $tag) {
                 $asset = new Asset();
                 $asset->fill($shared);
@@ -286,13 +313,18 @@ class AssetController extends Controller
                 if ($file) {
                     $assetData = array_merge($asset->getAttributes(), $stagedHolder);
                     $assetData['_accountability'] = $accountability;
+                    $assetData['_set_main_id'] = $setMain?->id;
                     $photoPaths[] = $this->stageAssetPhoto($request, null, 'new_asset', $assetData, $file);
                     $staged[] = $tag;
                 } else {
                     $asset->save();
                     $this->syncCreatedAssetAccountability($asset, $accountability);
                     $saved[] = $tag;
+                    $parts[] = $asset->id;
                 }
+            }
+            if ($setMain && $parts) {
+                app(AssetAccountabilityService::class)->addToSet($setMain, $parts, AccountabilityContext::fromRequest($request, 'set'));
             }
         };
 
@@ -314,18 +346,16 @@ class AssetController extends Controller
         $message = count($saved) === 1 && ! $staged
             ? 'Asset created successfully with tag '.$saved[0].'.'
             : ($saved ? count($saved).' asset(s) created: '.implode(', ', $saved).'. ' : '');
-        if ($staged) {
-            $message .= 'Submitted for IT review with photo: '.implode(', ', $staged).'. They will appear after approval.';
+        if ($staged && $this->approvesOwnPhotos($request)) {
+            [$added, $error] = $this->approveOwnPhotos($request, $photoPaths);
+            $message .= $added ? 'Added with photo: '.implode(', ', $added).'. ' : '';
+            $message .= $error ? 'Waiting in Photo Submissions: '.implode(', ', array_diff($staged, $added)).'. '.$error : '';
+        } elseif ($staged) {
+            $message .= 'Submitted '.self::PHOTO_WAITS.' with photo: '.implode(', ', $staged).'. They will appear after the photo is approved in Photo Submissions.';
+            $this->askForPhotoReview($request, implode(', ', $staged));
         }
 
         return back()->with('success', trim($message));
-    }
-
-    private function refuseWaitingTag(string $tag): void
-    {
-        if (AssetTagGenerator::isWaiting($tag)) {
-            throw ValidationException::withMessages(['asset_tag' => "Asset tag {$tag} is already waiting for IT approval."]);
-        }
     }
 
     private function syncCreatedAssetAccountability(Asset $asset, array $accountability): void
@@ -355,38 +385,30 @@ class AssetController extends Controller
     public function update(Request $request, Asset $asset)
     {
         $user = $request->user();
-        $this->authorizeAsset($request, AssetAccess::canDirectly($user, AssetAccess::EDIT) && AssetAccess::canSeeAsset($user, $asset));
+        $this->authorizeAsset($request, (AssetAccess::canDirectly($user, AssetAccess::EDIT) || AssetAccess::sendsOwnPhoto($request)) && AssetAccess::canSeeAsset($user, $asset));
         if ($request->filled('branch')) {
             $this->authorizeAsset($request, AssetAccess::canUseBranch($user, $request->input('branch')), 'You can only move assets within your own branch.');
         }
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'asset_tag' => 'required|string|max:255|unique:assets,asset_tag,' . $asset->id,
-            'category' => 'nullable|string|max:255',
-            'classification' => 'nullable|string|max:255',
-            'department' => 'nullable|string|max:255',
-            'branch' => 'nullable|string|max:255',
-            'assigned_personnel' => 'nullable|string|max:255',
-            'area' => 'nullable|string|max:255',
-            'purchase_date' => 'nullable|date',
-            'user_id' => 'nullable|exists:users,id',
-            'supplier_id' => 'nullable|exists:suppliers,id',
-            'supplier_name' => 'nullable|string|max:255',
-            'warranty_expiration' => 'nullable|date',
-            'deviation' => 'nullable|string|max:255',
-            'condition' => 'required|string|max:255',
-            'unit_value' => 'nullable|numeric|min:0',
-            'qty' => 'nullable|integer|min:1',
-            'asset_status' => 'required|string|max:255',
-            'model_no' => 'nullable|string|max:255',
-            'serial_no' => 'nullable|string|max:255',
-            'color' => 'nullable|string|max:255',
-            'remarks' => 'nullable|string|max:1000',
-            'image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
-        ]);
+            ...AssetRules::fields(),
+            'asset_tag' => 'required|string|max:255|unique:assets,asset_tag,'.$asset->id,
+            'qty' => 'nullable|integer|min:1|max:100000',
+            'changes_set' => 'nullable|boolean',
+            'changes_accountability' => 'nullable|boolean',
+            'accountability_type' => 'nullable|required_if_accepted:changes_accountability|in:individual,shared',
+        ], ['qty.max' => 'The quantity is too large.'] + AssetRules::messages());
+        // An emptied price is 0 and an emptied quantity is 1; the asset list cannot hold a blank one.
+        foreach (['unit_value' => 0, 'qty' => 1] as $field => $blank) {
+            if (array_key_exists($field, $validated)) {
+                $validated[$field] ??= $blank;
+            }
+        }
 
+        if (!$this->isApprovalReplay($request)) {
+            BrokenAssetPhotos::check($request, 'image', $asset, $validated['condition']);
+        }
         if (strcasecmp($validated['asset_tag'], (string) $asset->asset_tag) !== 0) {
-            $this->refuseWaitingTag($validated['asset_tag']);
+            AssetRules::refuseTakenTag($validated['asset_tag']);
         }
 
         // The edit form sends the asset's current user_id (for a shared asset, the leader). Only a
@@ -397,16 +419,59 @@ class AssetController extends Controller
             $newHolderId = $request->filled('user_id') ? (int) $request->input('user_id') : null;
             $changesHolder = $newHolderId !== ($asset->user_id ? (int) $asset->user_id : null);
         }
-        if ($changesHolder && $asset->accountability_type === 'shared') {
+
+        // The form always sends set_main_id, so it only counts when the user changed it. Null: not in a set.
+        $toSet = null;
+        if ($request->boolean('changes_set')) {
+            $mainId = isset($validated['set_main_id']) ? (int) $validated['set_main_id'] : null;
+            if ($mainId !== $asset->setMain()->first()?->id) {
+                if ($mainId) {
+                    if (!$this->isApprovalReplay($request)) {
+                        AssetAccess::assertVisibleIds($user, [$mainId]);
+                    }
+                    $setMain = Asset::active()->find($mainId);
+                    if (!$setMain || $mainId === $asset->id || $setMain->branch !== ($validated['branch'] ?? null) || $setMain->setMain()->exists() || $asset->setParts()->exists()) {
+                        return back()->withErrors(['set_main_id' => 'This asset cannot be the main item: it must be in the same branch and not part of another set.']);
+                    }
+                    // The main item decides the holder.
+                    $changesHolder = false;
+                    $request->merge(['changes_accountability' => false]);
+                }
+                $toSet = ['main_id' => $mainId];
+            }
+        }
+
+        // The form always sends accountability_type, so it only counts when the user changed it (or the shared team).
+        $toTeam = null;
+        if ($request->boolean('changes_accountability')) {
+            $switchesType = $validated['accountability_type'] !== ($asset->accountability_type ?: 'individual');
+            if ($validated['accountability_type'] === 'shared') {
+                $toTeam = [
+                    'type' => 'shared',
+                    'team_leader_id' => isset($validated['team_leader_id']) ? (int) $validated['team_leader_id'] : null,
+                    // Empty: the list was not loaded, so the people left out before stay out. A form with files leaves out an empty list.
+                    'excluded_user_ids' => $request->has('excluded_user_ids') ? $request->input('excluded_user_ids') : [],
+                ];
+                $changesHolder = $switchesType;
+            } elseif ($switchesType && !$newHolderId) {
+                return back()->withErrors(['user_id' => 'Choose the employee who is accountable for this asset.']);
+            } else {
+                $changesHolder = $changesHolder || $switchesType;
+            }
+        } elseif ($changesHolder && $asset->accountability_type === 'shared') {
             return back()->withErrors(['user_id' => 'This asset has shared accountability. Use the Accountability editor to change holders.']);
         }
+
+        $personnel = $toSet && $toSet['main_id'] ? $setMain->assigned_personnel : ($asset->user_id ? null : ($validated['assigned_personnel'] ?? $asset->assigned_personnel));
+        AssetRules::check($validated, $asset, $toTeam || $newHolderId || $asset->user_id || filled($personnel));
 
         // Only unassigning puts a held asset in storage; a status on its own would leave it stored and still assigned.
         if ($asset->user_id && !$changesHolder && $validated['asset_status'] === 'In Storage' && $asset->asset_status !== 'In Storage') {
             return back()->withErrors(['asset_status' => 'Someone is still accountable for this asset. Unassign it first, and it moves to In Storage by itself.']);
         }
 
-        if ($request->hasFile('image')) {
+        // The picture of a broken asset is saved with the change, so the asset does not stay Good while a photo waits.
+        if ($request->hasFile('image') && !BrokenAssetPhotos::becomesBroken($asset, $validated['condition'])) {
             if (AssetPhotoSubmission::where('asset_id', $asset->id)->where('status', 'pending')->exists()) {
                 return back()->withErrors(['image' => 'This asset already has a photo or asset update waiting for IT review.']);
             }
@@ -419,15 +484,36 @@ class AssetController extends Controller
             }
             $pendingAsset->total_value = ($pendingAsset->unit_value * $pendingAsset->qty);
             // Only what changed: approving must not put back values that others changed while the photo waited.
-            $this->stageAssetPhoto($request, $asset->id, 'asset_update', $pendingAsset->getDirty());
+            $changes = $pendingAsset->getDirty();
+            if ($toTeam || $request->boolean('changes_accountability')) {
+                unset($changes['user_id'], $changes['accountability_type']);
+                if ($toTeam || $changesHolder) {
+                    $changes['_accountability'] = $toTeam ?? ['type' => 'individual', 'user_ids' => array_filter([$newHolderId])];
+                }
+            }
+            if ($toSet) {
+                $changes['_set'] = $toSet;
+                if ($toSet['main_id']) {
+                    unset($changes['user_id'], $changes['accountability_type']);
+                }
+            }
+            $path = $this->stageAssetPhoto($request, $asset->id, 'asset_update', $changes);
+            if ($this->approvesOwnPhotos($request)) {
+                [, $error] = $this->approveOwnPhotos($request, [$path]);
 
-            return back()->with('success', 'Asset changes and photo were submitted for IT review. Current asset details remain unchanged until approval.');
+                return back()->with('success', $error
+                    ? 'Your changes and photo were kept in Photo Submissions but are not on the asset yet. '.$error
+                    : 'Asset and photo updated successfully.');
+            }
+            $this->askForPhotoReview($request, (string) $asset->asset_tag);
+
+            return back()->with('success', 'Asset changes and photo were submitted '.self::PHOTO_WAITS.'. Current asset details remain unchanged until the photo is approved in Photo Submissions.');
         }
 
         // Holder columns are written only by AssetAccountabilityService. Free-text personnel (imported
         // names with no linked user) can still be edited while the asset has no linked holder.
-        $except = ['image', 'user_id', 'accountability_type'];
-        if ($asset->user_id || $changesHolder) {
+        $except = ['image', 'user_id', 'changes_accountability', 'accountability_type', 'team_leader_id', 'excluded_user_ids', 'changes_set', 'set_main_id'];
+        if ($asset->user_id || $changesHolder || $toTeam) {
             $except[] = 'assigned_personnel';
         }
         $asset->fill(collect($validated)->except($except)->all());
@@ -443,11 +529,20 @@ class AssetController extends Controller
         $asset->total_value = ($asset->unit_value * $asset->qty);
         $movesTeam = $asset->accountability_type === 'shared' && $asset->user_id && $asset->isDirty(['branch', 'department']);
 
-        DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam) {
+        DB::transaction(function () use ($request, $asset, $changesHolder, $newHolderId, $movesTeam, $toTeam, $toSet) {
             $this->refuseIfChangedSinceOpened($request, $asset);
+            if ($toSet) {
+                // First, because an asset in a set cannot get another place or holder.
+                app(AssetAccountabilityService::class)->removeFromSet([$asset->id]);
+            }
+            app(BrokenAssetPhotos::class)->keep($asset, $asset->condition, $request->file('image'));
             $asset->save();
             $ctx = AccountabilityContext::fromRequest($request, 'edit');
-            if ($changesHolder) {
+            if ($toSet && $toSet['main_id']) {
+                app(AssetAccountabilityService::class)->addToSet(Asset::findOrFail($toSet['main_id']), [$asset->id], $ctx);
+            } elseif ($toTeam) {
+                app(AssetAccountabilityService::class)->assignTeam($asset, $toTeam['team_leader_id'], $ctx, $toTeam['excluded_user_ids']);
+            } elseif ($changesHolder) {
                 app(AssetAccountabilityService::class)->assign($asset, 'individual', $newHolderId ? [$newHolderId] : [], $newHolderId, $ctx);
             } elseif ($movesTeam) {
                 app(AssetAccountabilityService::class)->assignTeam($asset, $asset->user_id, $ctx);
@@ -470,9 +565,23 @@ class AssetController extends Controller
 
         return response()->json([
             'members' => $members->map(fn (User $member) => ['id' => $member->id, 'name' => $member->name, 'position' => $member->position?->name]),
-            'leader_ids' => SharedTeam::leaders($members->whereNotIn('id', $excluded)->values())->pluck('id'),
-            'excluded_ids' => $members->pluck('id')->intersect($excluded)->values(),
+            'leader_ids' => SharedTeam::leaders(SharedTeam::staying($members, $excluded))->pluck('id'),
+            'fixed_ids' => $fixed = SharedTeam::fixedIds($members),
+            'excluded_ids' => $members->pluck('id')->intersect($excluded)->diff($fixed)->values(),
         ]);
+    }
+
+    /** One asset as the asset list has it, with the assets of its set, for pages whose own rows hold less. */
+    public function details(Asset $asset)
+    {
+        $user = Auth::user();
+        abort_unless(AssetAccess::allows($user, AssetAccess::VIEW_LIST) && AssetAccess::canSeeAsset($user, $asset), 403);
+
+        $main = DB::table('asset_set_items')->where('asset_id', $asset->id)->value('main_asset_id') ?? $asset->id;
+        $set = DB::table('asset_set_items')->where('main_asset_id', $main)->pluck('asset_id')->push($main);
+
+        return response()->json(AssetListRows::for(Asset::query()->visibleTo($user)
+            ->where(fn ($query) => $query->whereKey($asset->id)->orWhere(fn ($others) => $others->active()->whereIn('assets.id', $set)))));
     }
 
     /** Accountability history of one asset, newest first. Same visibility as the asset overview. */
@@ -481,6 +590,7 @@ class AssetController extends Controller
         $user = Auth::user();
         abort_unless(AssetAccess::allows($user, AssetAccess::VIEW_LIST) && AssetAccess::canSeeAsset($user, $asset), 403);
 
+        $prints = AssetAccess::allows($user, AssetAccess::ASSIGN);
         $rows = AssetAssignment::with(['assignedBy:id,name', 'requestedBy:id,name', 'releasedBy:id,name', 'acknowledgedBy:id,name'])
             ->where('asset_id', $asset->id)
             ->orderByDesc('assigned_at')
@@ -489,6 +599,7 @@ class AssetController extends Controller
             ->map(fn (AssetAssignment $row) => [
                 'id' => $row->id,
                 'user_name' => $row->user_name,
+                'form_url' => $prints && !$row->released_at && $row->user_id ? route('masterlist.pdf', ['employee' => $row->user_id], false) : null,
                 'accountability_type' => $row->accountability_type,
                 'is_team_leader' => $row->is_team_leader,
                 'assigned_at' => $row->assigned_at?->toIso8601String(),
@@ -525,9 +636,10 @@ class AssetController extends Controller
         if (!$this->isApprovalReplay($request)) {
             AssetAccess::assertVisibleIds($user, (array) $request->input('ids', []));
         }
+        $request->validate(['ids' => 'required|array|min:1', 'ids.*' => 'integer']);
+        AssetRules::refuseArchived($request->input('ids'));
         $data = $request->validate([
             'ids' => 'required|array',
-            'ids.*' => 'exists:assets,id',
             'user_id' => 'nullable|exists:users,id',
             'accountability_type' => 'nullable|in:individual,shared',
             'user_ids' => 'nullable|array',
@@ -551,17 +663,27 @@ class AssetController extends Controller
             'branch' => $data['branch'] ?? null,
             'department' => $data['department'] ?? null,
         ], fn ($value) => filled($value));
+        if ($type === 'individual' && !$ids && !$location) {
+            throw ValidationException::withMessages(['user_id' => 'Choose a person, a branch or a department.']);
+        }
         $service = app(AssetAccountabilityService::class);
         $ctx = AccountabilityContext::fromRequest($request, 'bulk_transfer');
 
         DB::transaction(function () use ($data, $location, $service, $ctx, $type, $ids, $leader) {
-            foreach (Asset::whereIn('id', $data['ids'])->get() as $asset) {
+            // Main items first: the rest of their set then already has the new place and holder.
+            foreach (Asset::whereIn('id', $data['ids'])->withExists('setMain')->get()->sortBy('set_main_exists') as $asset) {
+                unset($asset->set_main_exists);
                 if ($location) {
                     $asset->update($location);
                 }
-                $type === 'shared'
-                    ? $service->assignTeam($asset, $leader, $ctx, $data['excluded_user_ids'] ?? null)
-                    : $service->assign($asset, $type, $ids, $leader, $ctx);
+                if ($type === 'shared') {
+                    $service->assignTeam($asset, $leader, $ctx, $data['excluded_user_ids'] ?? null);
+                } elseif ($ids) {
+                    $service->assign($asset, $type, $ids, $leader, $ctx);
+                } elseif ($asset->accountability_type === 'shared' && $asset->user_id && $asset->wasChanged(['branch', 'department'])) {
+                    // No person chosen keeps the holder. A shared asset follows its department, as in an edit.
+                    $service->assignTeam($asset, $asset->user_id, $ctx);
+                }
             }
         });
 
@@ -586,14 +708,16 @@ class AssetController extends Controller
     public function unassign(Request $request)
     {
         $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::ASSIGN));
-        $data = $request->validate(['ids' => ['required', 'array', 'min:1'], 'ids.*' => ['integer', 'exists:assets,id']]);
+        $data = $request->validate(['ids' => ['required', 'array', 'min:1'], 'ids.*' => ['integer']]);
+        AssetRules::refuseArchived($data['ids']);
         if (!$this->isApprovalReplay($request)) {
             AssetAccess::assertVisibleIds($request->user(), $data['ids']);
         }
         $service = app(AssetAccountabilityService::class);
         $ctx = AccountabilityContext::fromRequest($request, 'unassign');
         DB::transaction(function () use ($data, $service, $ctx) {
-            foreach (Asset::whereIn('id', $data['ids'])->get() as $asset) {
+            foreach (Asset::whereIn('id', $data['ids'])->withExists('setMain')->get()->sortBy('set_main_exists') as $asset) {
+                unset($asset->set_main_exists);
                 $service->release($asset, 'unassigned', $ctx);
             }
         });
@@ -635,6 +759,35 @@ class AssetController extends Controller
         return back()->with('success', 'Asset accountability updated.');
     }
 
+    /** In the message of every save that still waits for its photo to be approved. */
+    public const PHOTO_WAITS = 'for IT review';
+
+    private function askForPhotoReview(Request $request, string $tags): void
+    {
+        $sender = User::find($request->attributes->get('asset_change_requested_by')) ?? $request->user();
+        AssetChangeApprovalService::notifyApprovers($sender, 'sent an asset photo for review.', $tags, 'photos');
+    }
+
+    /** Not while approving someone else's request: that photo is not their own. */
+    private function approvesOwnPhotos(Request $request): bool
+    {
+        return ! $this->isApprovalReplay($request) && AssetAccess::savesOwnPhotos($request->user());
+    }
+
+    /** @return array{0: string[], 1: ?string} The tags saved with their photo, and why the rest still waits. */
+    private function approveOwnPhotos(Request $request, array $paths): array
+    {
+        $saved = [];
+        foreach (AssetPhotoSubmission::whereIn('temporary_path', $paths)->orderBy('id')->get() as $submission) {
+            if ($error = app(AssetPhotoController::class)->approveOwn($submission, $request->user())) {
+                return [$saved, $error]; // The rest would most likely fail the same way; they stay pending.
+            }
+            $saved[] = (string) $submission->fresh()->asset?->asset_tag;
+        }
+
+        return [$saved, null];
+    }
+
     private function stageAssetPhoto(Request $request, ?int $assetId, string $type, array $assetData, ?\Illuminate\Http\UploadedFile $file = null): string
     {
         $file ??= $request->file('image');
@@ -652,7 +805,7 @@ class AssetController extends Controller
                 'asset_id' => $assetId,
                 'submission_type' => $type,
                 'asset_data' => $assetData,
-                'submitted_by' => $request->user()->id,
+                'submitted_by' => $request->attributes->get('asset_change_requested_by') ?? $request->user()->id,
                 'temporary_path' => $path,
             ]);
         } catch (\Throwable $exception) {

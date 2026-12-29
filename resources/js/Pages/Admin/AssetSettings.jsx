@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useLiveProps } from '@/Utils/useLive';
 import { Head, router, usePage } from '@inertiajs/react';
 import InputError from '@/Components/InputError';
 import PaginationControls from '@/Components/PaginationControls';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
+import useConfirm from '@/Utils/useConfirm';
 
 const sections = [
     { key: 'branchPrefix', label: 'Branch Tag Prefixes' },
@@ -22,13 +24,13 @@ const singularLabels = {
     condition: 'Condition',
 };
 
-const protectedOption = option =>
-    (option.type === 'status' && ['new', 'assigned', 'in storage'].includes(option.value?.toLowerCase()))
-    || (option.type === 'condition' && option.value?.toLowerCase() === 'good');
+/** The server knows which values Purrtal has rules for. */
+const protectedOption = option => Boolean(option.built_in);
 
 export default function AssetSettings({ auth, branches = [], branchPrefixes = [], parentBranches = [], locations = [], options = [] }) {
     const assetLinks = getAssetLinks(auth);
     const { flash = {}, errors = {} } = usePage().props;
+    useLiveProps(['settings'], ['branches', 'branchPrefixes', 'parentBranches', 'locations', 'options']);
     const [activeSection, setActiveSection] = useState('category');
     const [newName, setNewName] = useState('');
     const [newBranch, setNewBranch] = useState('');
@@ -36,6 +38,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
     const [newCode, setNewCode] = useState('');
     const [editing, setEditing] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
+    const [confirmDialog, askConfirm] = useConfirm();
 
     const currentSection = sections.find(section => section.key === activeSection) || sections[0];
     const items = useMemo(() => {
@@ -131,9 +134,13 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
 
     const removeItem = item => {
         const label = item.name || item.value;
-        if (!window.confirm(`Remove "${label}" from ${currentSection.label}?`)) return;
-
-        router.delete(route(activeSection === 'location' ? 'admin.assets.settings.locations.destroy' : 'admin.assets.settings.options.destroy', item.id), { preserveScroll: true });
+        askConfirm({
+            title: `Remove ${singularLabels[activeSection].toLowerCase()}?`,
+            message: `"${label}" will be removed from ${currentSection.label}${auth?.user?.asset_access?.canApprove ? '' : ' once the IT Supervisor or EVP approves it'}. ${activeSection === 'location' ? 'Its areas are removed too.' : 'Existing assets keep it.'}`,
+            confirmText: 'Remove',
+            danger: true,
+            onConfirm: () => router.delete(route(activeSection === 'location' ? 'admin.assets.settings.locations.destroy' : 'admin.assets.settings.options.destroy', item.id), { preserveScroll: true }),
+        });
     };
 
     const changePage = page => setCurrentPage(Math.max(1, Math.min(totalPages, page)));
@@ -143,32 +150,29 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
             activeModule="Assets"
             sidebarLinks={assetLinks}
             activeSidebarLinkLabel="Settings"
-            header={
-                <div className="flex w-full flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                    <h2 className="shrink-0 text-xl font-semibold leading-tight text-gray-800">Asset Settings</h2>
-                    <nav aria-label="Asset settings sections" className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 lg:max-w-[64rem]">
+            header={<h2 className="text-xl font-semibold leading-tight text-gray-800">Asset Settings</h2>}
+        >
+            <Head title="Asset Settings" />
+            <div className="min-h-[calc(100dvh-14rem)] pb-6">
+                <div className="mx-auto max-w-[100rem] sm:px-6 lg:px-8">
+                    <nav aria-label="Asset settings sections" role="tablist" className="mb-4 flex flex-wrap gap-2 border-b border-gray-200">
                         {sections.map(section => (
                             <button
                                 key={section.key}
                                 type="button"
-                                aria-current={activeSection === section.key ? 'page' : undefined}
+                                role="tab"
+                                aria-selected={activeSection === section.key}
                                 onClick={() => { setActiveSection(section.key); setCurrentPage(1); resetForm(); }}
-                                className={`rounded-md border px-3 py-2.5 text-xs font-black uppercase tracking-wide transition ${
+                                className={`border-b-2 px-4 py-3 text-sm font-bold transition ${
                                     activeSection === section.key
-                                        ? 'border-indigo-300 bg-white text-gray-900 shadow-sm ring-1 ring-indigo-100'
-                                        : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                                        ? 'border-indigo-600 text-indigo-700'
+                                        : 'border-transparent text-gray-500 hover:text-gray-700'
                                 }`}
                             >
                                 {section.label}
                             </button>
                         ))}
                     </nav>
-                </div>
-            }
-        >
-            <Head title="Asset Settings" />
-            <div className="min-h-[calc(100dvh-14rem)] pb-6">
-                <div className="mx-auto max-w-[100rem] sm:px-6 lg:px-8">
                     <section className="flex min-h-[calc(100dvh-14rem)] flex-col rounded-xl border border-gray-200 bg-white shadow-sm">
                         <div className="flex flex-1 flex-col p-4 sm:p-5 lg:p-6">
                             {flash.success && <div role="status" className="mb-3 shrink-0 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">{flash.success}</div>}
@@ -209,8 +213,8 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                                                 <p className="mt-2 text-xs leading-5 text-gray-500">Use a unique 2–6 letter prefix for tags generated at this location.</p>
                                             </div>
                                         )}
-                                        {activeSection === 'status' && <p className="mt-2 text-xs leading-5 text-gray-500">New, Assigned, and In Storage are reserved for automatic asset workflows.</p>}
-                                        {activeSection === 'condition' && <p className="mt-2 text-xs leading-5 text-gray-500">Good is the default condition and cannot be renamed or removed.</p>}
+                                        {activeSection === 'status' && <p className="mt-2 text-xs leading-5 text-gray-500">Statuses that Purrtal has rules for, such as Assigned and Disposed, cannot be renamed or removed.</p>}
+                                        {activeSection === 'condition' && <p className="mt-2 text-xs leading-5 text-gray-500">Conditions that Purrtal has rules for, such as Good and Broken, cannot be renamed or removed.</p>}
                                     </div>
                                     <button type="submit" className="inline-flex w-full items-center justify-center rounded-md bg-emerald-600 px-4 py-2.5 text-xs font-black uppercase tracking-wide text-white shadow-sm hover:bg-emerald-700">
                                         Add {singularLabels[activeSection]}
@@ -227,7 +231,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                             {activeSection === 'branchPrefix' && <p className="mb-3 shrink-0 text-sm text-gray-600">Set a unique 2–6 letter prefix for each branch. New asset tags will use the updated prefix; existing tags will stay unchanged.</p>}
 
                             <div className="h-[32rem] shrink-0 overflow-auto rounded-lg border border-gray-200">
-                                <table className="relative min-w-full table-auto divide-y divide-gray-200">
+                                <table className="settings-table relative min-w-full table-auto divide-y divide-gray-200">
                                     <thead className="sticky top-0 z-20 border-b border-gray-200 bg-gray-100 shadow-sm">
                                         <tr>
                                             <th scope="col" className="whitespace-nowrap px-4 py-3 text-left text-xs font-black uppercase tracking-tighter text-gray-500">{activeSection === 'location' ? 'Location' : activeSection === 'branchPrefix' ? 'Branch' : 'Option'}</th>
@@ -310,9 +314,9 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                                                         <td className="whitespace-nowrap px-4 py-2 font-mono font-bold text-gray-700">{item.code}</td>
                                                     </>}
                                                     <td className="whitespace-nowrap px-4 py-2 text-right">
-                                                        <div className="flex justify-end gap-3">
-                                                            <button type="button" onClick={() => startEditing(item)} disabled={protectedOption(item)} className="text-xs font-bold text-indigo-700 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Edit</button>
-                                                            {activeSection !== 'branchPrefix' && <button type="button" onClick={() => removeItem(item)} disabled={protectedOption(item)} className="text-xs font-bold text-red-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Remove</button>}
+                                                        <div className="-mr-3 flex justify-end sm:mr-0 sm:gap-3">
+                                                            <button type="button" onClick={() => startEditing(item)} disabled={protectedOption(item)} className="tap-link text-xs font-bold text-indigo-700 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Edit</button>
+                                                            {activeSection !== 'branchPrefix' && <button type="button" onClick={() => removeItem(item)} disabled={protectedOption(item)} className="tap-link text-xs font-bold text-red-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-400">Remove</button>}
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -332,6 +336,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
                     </section>
                 </div>
             </div>
+            {confirmDialog}
         </SidebarLayout>
     );
 }

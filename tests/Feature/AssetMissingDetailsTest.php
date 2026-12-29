@@ -64,6 +64,24 @@ class AssetMissingDetailsTest extends TestCase
         $this->assertEquals([0, 0], [$asset->fresh()->unit_value, $asset->fresh()->total_value]);
     }
 
+    public function test_sending_the_same_request_again_does_not_add_a_second_one_to_approvals(): void
+    {
+        $this->actingAs($this->user('IT Associate'));
+        $asset = $this->asset('MKT-1');
+        $send = fn (string $price) => $this->post(route(self::URL), ['entries' => [['ids' => [$asset->id], 'field' => 'unit_value', 'value' => $price]]])->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        $send('95');
+        $send('95');
+        $this->assertSame(1, AssetChangeRequest::count());
+
+        $send('96');
+        $this->assertSame(2, AssetChangeRequest::count(), 'a different request is still saved');
+
+        AssetChangeRequest::query()->update(['status' => 'rejected']);
+        $send('95');
+        $this->assertSame(3, AssetChangeRequest::count(), 'it can be sent again after a decision');
+    }
+
     public function test_none_counts_as_answered_until_a_value_is_entered(): void
     {
         $this->actingAs($this->user());
@@ -78,7 +96,7 @@ class AssetMissingDetailsTest extends TestCase
     {
         $this->actingAs($this->user());
         AssetDropdownOption::firstOrCreate(['type' => 'status', 'value' => 'In Storage']);
-        $this->asset('MKT-9', ['serial_no' => 'SN-9']);
+        $this->asset('MKT-9', ['sticker_code' => 'ST-9', 'branch' => 'Makati']);
         [$one, $two] = [$this->asset('MKT-1', ['purchase_date' => '2026-01-10']), $this->asset('MKT-2')];
         $one->forceFill(['asset_status' => ''])->save();
 
@@ -91,18 +109,28 @@ class AssetMissingDetailsTest extends TestCase
             ['field' => 'category', 'value' => 'Not a category'],
             ['field' => 'department', 'value' => 'Not a department'],
             ['field' => 'asset_status', 'value' => 'In Storage'],
-            ['field' => 'serial_no', 'value' => 'sn-9'],
+            ['field' => 'sticker_code', 'value' => 'st-9'],
             ['field' => 'name', 'value' => 'Other'],
             ['field' => 'accountability', 'type' => 'individual', 'user_id' => 999],
             ['field' => 'accountability', 'type' => 'shared', 'department' => ''],
         ] as $entry) {
             $this->fill(['ids' => [$one->id], ...$entry])->assertUnprocessable();
         }
-        $this->fill(['ids' => [$one->id, $two->id], 'field' => 'serial_no', 'value' => 'SN-1'])->assertUnprocessable();
-        $this->fill(['ids' => [$one->id], 'field' => 'serial_no', 'value' => 'SN-1'], ['ids' => [$two->id], 'field' => 'serial_no', 'value' => 'SN-1'])->assertUnprocessable();
+        $this->fill(['ids' => [$one->id, $two->id], 'field' => 'sticker_code', 'value' => 'ST-1'])->assertUnprocessable();
+        $this->fill(['ids' => [$one->id], 'field' => 'sticker_code', 'value' => 'ST-1'], ['ids' => [$two->id], 'field' => 'sticker_code', 'value' => 'ST-1'])->assertUnprocessable();
 
-        $this->assertNull($one->fresh()->serial_no);
+        $this->assertNull($one->fresh()->sticker_code);
         $this->assertSame(0, DB::table('asset_detail_marks')->count());
+    }
+
+    public function test_different_assets_can_have_the_same_serial_number(): void
+    {
+        $this->actingAs($this->user());
+        $this->asset('MKT-9', ['serial_no' => 'SN-9']);
+        [$one, $two] = [$this->asset('MKT-1'), $this->asset('MKT-2')];
+        $this->fill(['ids' => [$one->id], 'field' => 'serial_no', 'value' => 'SN-9'], ['ids' => [$two->id], 'field' => 'serial_no', 'value' => 'SN-9'])->assertOk();
+
+        $this->assertSame(['SN-9', 'SN-9'], [$one->fresh()->serial_no, $two->fresh()->serial_no]);
     }
 
     public function test_a_shared_asset_goes_to_the_whole_department_without_a_notice_per_asset(): void

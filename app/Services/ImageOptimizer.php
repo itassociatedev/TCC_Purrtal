@@ -177,6 +177,116 @@ class ImageOptimizer
         }
     }
 
+    /** A JPEG with its longest side at most $side pixels, or null when it would not be smaller or cannot be made safely. */
+    public static function smaller(string $bytes, int $side): ?string
+    {
+        $size = @getimagesizefromstring($bytes);
+        if (!$size || max($size[0], $size[1]) <= $side || !function_exists('imagejpeg')) {
+            return null;
+        }
+        $limit = self::memoryLimitBytes(ini_get('memory_limit'));
+        if ($limit > 0 && memory_get_usage(true) + $size[0] * $size[1] * 6 > $limit * 0.72) {
+            return null;
+        }
+        $image = @imagecreatefromstring($bytes);
+        if (!$image) {
+            return null;
+        }
+
+        $scale = $side / max($size[0], $size[1]);
+        $width = max(1, (int) round($size[0] * $scale));
+        $height = max(1, (int) round($size[1] * $scale));
+        $resized = imagecreatetruecolor($width, $height);
+        imagefill($resized, 0, 0, imagecolorallocate($resized, 255, 255, 255));
+        imagecopyresampled($resized, $image, 0, 0, 0, 0, $width, $height, $size[0], $size[1]);
+        unset($image);
+        $angle = [3 => 180, 6 => -90, 8 => 90][self::jpegOrientation($bytes)] ?? 0;
+        if ($angle !== 0) {
+            $resized = imagerotate($resized, $angle, 0);
+        }
+
+        ob_start();
+        imagejpeg($resized, null, 78);
+        $smaller = ob_get_clean();
+
+        return $smaller && strlen($smaller) < strlen($bytes) ? $smaller : null;
+    }
+
+    /**
+     * A JPEG without what a phone writes into it beside the picture, such as where and when it was taken. The picture itself
+     * is not touched, and which way up it goes is kept. Other files, and a JPEG that cannot be read, come back as they are.
+     */
+    public static function withoutPhotoDetails(string $bytes): string
+    {
+        if (!str_starts_with($bytes, "\xFF\xD8")) {
+            return $bytes;
+        }
+        $clean = "\xFF\xD8";
+        $orientation = self::jpegOrientation($bytes);
+        if ($orientation !== 1) {
+            $clean .= "\xFF\xE1".pack('n', 34)."Exif\0\0MM\0*".pack('NnnnNnnN', 8, 1, 0x0112, 3, 1, $orientation, 0, 0);
+        }
+
+        $at = 2;
+        while ($at + 4 <= strlen($bytes) && $bytes[$at] === "\xFF") {
+            $marker = $bytes[$at + 1];
+            if ($marker === "\xD9") {
+                break;
+            }
+            $end = $at + 2 + unpack('n', $bytes, $at + 2)[1];
+            if ($marker === "\xDA") {
+                // The picture data runs to the next marker that is not part of it.
+                if (!preg_match('/\xFF[^\x00\xD0-\xD7\xFF]/', $bytes, $next, PREG_OFFSET_CAPTURE, $end)) {
+                    return $bytes;
+                }
+                $end = $next[0][1];
+            }
+            // Details sit in APP1 (Exif, XMP), APP2 to APP15 and comments. Only the color profile and Adobe's color note belong to the picture.
+            $isDetail = ($marker >= "\xE1" && $marker <= "\xEF" || $marker === "\xFE")
+                && $marker !== "\xEE" && substr($bytes, $at + 4, 11) !== 'ICC_PROFILE';
+            if (!$isDetail) {
+                $clean .= substr($bytes, $at, $end - $at);
+            }
+            $at = $end;
+        }
+
+        // Stops at the end of the picture: some phones add a second one, with its own details, after it.
+        return substr($bytes, $at, 2) === "\xFF\xD9" ? $clean."\xFF\xD9" : $bytes;
+    }
+
+    /** Which way up a phone held the photo (1 = upright), read from the file itself because PHP's exif extension is not on every server. */
+    private static function jpegOrientation(string $bytes): int
+    {
+        if (!str_starts_with($bytes, "\xFF\xD8")) {
+            return 1;
+        }
+        for ($at = 2; $at + 4 <= strlen($bytes) && $bytes[$at] === "\xFF" && $bytes[$at + 1] !== "\xDA"; $at += 2 + $length) {
+            $length = unpack('n', $bytes, $at + 2)[1];
+            if ($length < 2) {
+                return 1;
+            }
+            if ($bytes[$at + 1] !== "\xE1" || substr($bytes, $at + 4, 6) !== "Exif\0\0") {
+                continue;
+            }
+            $exif = substr($bytes, $at + 10, $length - 8);
+            if (strlen($exif) < 8) {
+                return 1;
+            }
+            [$short, $long] = str_starts_with($exif, 'II') ? ['v', 'V'] : ['n', 'N'];
+            $list = unpack($long, $exif, 4)[1];
+            $count = $list + 2 <= strlen($exif) ? unpack($short, $exif, $list)[1] : 0;
+            for ($entry = $list + 2; $count-- > 0 && $entry + 12 <= strlen($exif); $entry += 12) {
+                if (unpack($short, $exif, $entry)[1] === 0x0112) {
+                    return unpack($short, $exif, $entry + 8)[1];
+                }
+            }
+
+            return 1;
+        }
+
+        return 1;
+    }
+
     private static function applyExifOrientation($image, string $filePath)
     {
         if (!function_exists('exif_read_data') || !function_exists('imagerotate')) {

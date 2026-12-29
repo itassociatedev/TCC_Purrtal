@@ -398,13 +398,6 @@ class AssetAccountabilityCreationTest extends TestCase
         $supervisorRole = $this->positionNamed('IT Team Leader');
         $associate = User::factory()->create(['department_id' => $it->id, 'position_id' => $associateRole->id]);
         $supervisor = User::factory()->create(['department_id' => $it->id, 'position_id' => $supervisorRole->id]);
-        AssetApprovalDelegation::create([
-            'supervisor_id' => $supervisor->id,
-            'associate_id' => $associate->id,
-            'starts_at' => now()->subMinute(),
-            'ends_at' => now()->addHour(),
-        ]);
-
         $upload = \Mockery::mock(OneDriveAssetPhotoService::class);
         $upload->shouldReceive('upload')->once()->andReturn([
             'item_id' => 'delegated-onedrive-item',
@@ -412,11 +405,19 @@ class AssetAccountabilityCreationTest extends TestCase
         ]);
         $this->app->instance(OneDriveAssetPhotoService::class, $upload);
 
+        // Sent before the delegation starts, so it waits.
         $this->actingAs($associate)->post(route('asset-photo-review.submit'), [
             'asset_id' => $asset->id,
             'photo' => UploadedFile::fake()->image('asset.jpg', 10, 10),
         ])->assertSessionHasNoErrors();
         $submission = AssetPhotoSubmission::where('asset_id', $asset->id)->firstOrFail();
+
+        AssetApprovalDelegation::create([
+            'supervisor_id' => $supervisor->id,
+            'associate_id' => $associate->id,
+            'starts_at' => now()->subMinute(),
+            'ends_at' => now()->addHour(),
+        ]);
 
         // Without internet the photo stays pending and is not lost.
         $offline = \Mockery::mock(OneDriveAssetPhotoService::class);

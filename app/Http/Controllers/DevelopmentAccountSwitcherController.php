@@ -22,7 +22,6 @@ class DevelopmentAccountSwitcherController extends Controller
     public function users(Request $request)
     {
         $this->authorizeSwitcher($request);
-        $search = trim((string) $request->query('search', ''));
 
         $directoryMembers = OrgChartMember::query()->get(['name', 'position', 'branch']);
         $normalize = static fn ($value) => trim((string) preg_replace('/[^a-z0-9]+/i', ' ', strtolower((string) $value)));
@@ -45,16 +44,6 @@ class DevelopmentAccountSwitcherController extends Controller
         };
 
         $users = User::with(['role:id,name', 'department:id,name', 'position:id,name', 'branch:id,name'])
-            ->when($search !== '', function ($query) use ($search) {
-                $term = '%' . $search . '%';
-                $query->where(function ($nested) use ($term) {
-                    $nested->where('name', 'like', $term)
-                        ->orWhere('email', 'like', $term)
-                        ->orWhereHas('department', fn ($q) => $q->where('name', 'like', $term))
-                        ->orWhereHas('position', fn ($q) => $q->where('name', 'like', $term))
-                        ->orWhereHas('branch', fn ($q) => $q->where('name', 'like', $term));
-                });
-            })
             ->orderBy('name')
             ->get(['id', 'name', 'email', 'role_id', 'department_id', 'position_id', 'branch_id'])
             ->map(function (User $user) use ($directoryForUser) {

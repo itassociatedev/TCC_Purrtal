@@ -14,7 +14,7 @@ use Illuminate\Validation\ValidationException;
  * Who holds a shared asset: the whole department, in the asset's branch only. Departments that move between
  * branches (config asset-accountability.roving_departments) count in full for every branch.
  *
- * IT can leave people out of a single asset (asset_team_exclusions).
+ * IT can leave people out of a single asset (asset_team_exclusions), but never a team leader.
  *
  * This is the only place the rule is written. The forms ask for it through admin.assets.shared-team.
  */
@@ -59,7 +59,7 @@ final class SharedTeam
     /** The team without the people IT left out of one asset. Somebody must stay accountable. */
     public static function without(Collection $members, array $excludedIds): Collection
     {
-        $left = $members->whereNotIn('id', $excludedIds)->values();
+        $left = self::staying($members, $excludedIds);
         if ($members->isNotEmpty() && $left->isEmpty()) {
             throw ValidationException::withMessages(['user_ids' => 'Keep at least one person accountable for this asset.']);
         }
@@ -67,9 +67,25 @@ final class SharedTeam
         return $left;
     }
 
+    /** The people who are left. A team leader stays, also when an older choice left them out. */
+    public static function staying(Collection $members, array $excludedIds): Collection
+    {
+        return $excludedIds === [] ? $members : $members->whereNotIn('id', array_diff($excludedIds, self::fixedIds($members)))->values();
+    }
+
     /**
-     * Who may lead the team: team leaders, then supervisors, then managers and heads. With none of those,
-     * only the first person in the Organizational Directory.
+     * Who cannot be left out: the team leaders. In a team without one, anyone can be left out.
+     *
+     * @return list<int>
+     */
+    public static function fixedIds(Collection $members): array
+    {
+        return $members->filter(fn (User $user) => self::leaderRank($user) === 0)->pluck('id')->values()->all();
+    }
+
+    /**
+     * Who may be shown as accountable, the default first: team leaders, then supervisors, then managers and heads.
+     * In a team without a team leader, everyone else may be chosen too, in the order of the Organizational Directory.
      *
      * @param  Collection<int, User>  $members  from members()
      * @return Collection<int, User>
@@ -80,7 +96,7 @@ final class SharedTeam
             ->sortBy(fn (User $user) => self::leaderRank($user))
             ->values();
 
-        return $leaders->isNotEmpty() ? $leaders : $members->take(1)->values();
+        return self::fixedIds($members) ? $leaders : $leaders->concat($members->whereNotIn('id', $leaders->pluck('id')))->values();
     }
 
     /** The chosen leader if they may lead this team, otherwise the first one who may. */

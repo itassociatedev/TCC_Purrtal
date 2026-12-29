@@ -46,6 +46,11 @@ php artisan migrate --force
 php artisan optimize:clear
 php artisan optimize
 
+# The background workers keep the old code in memory, so each one stops after its current job.
+# Whatever keeps them running (Supervisor, a service) starts them again; without one, start the assets worker by hand.
+# Until it runs, imports and stickers are made while the page waits.
+php artisan queue:restart
+
 # 10. Bring the site back online
 php artisan up
 

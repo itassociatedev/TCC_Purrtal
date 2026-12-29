@@ -41,7 +41,6 @@ class AssetMissingDetailsController extends Controller
     /** Details that may honestly not exist or not be known. */
     private const CAN_BE_NONE = ['unit_value', 'purchase_date', 'supplier_name', 'model_no', 'serial_no', 'sticker_code', 'warranty_expiration', 'color'];
 
-    private const ONE_PER_ASSET = ['serial_no', 'sticker_code'];
 
     private const MAX_ASSETS = 500;
 
@@ -216,10 +215,10 @@ class AssetMissingDetailsController extends Controller
             return; // clears what the sender filled (Undo)
         }
 
-        if (in_array($field, self::ONE_PER_ASSET, true)) {
-            count($entry['ids']) === 1 || self::refuse('Each asset has its own '.strtolower(self::FIELDS[$field]).'. Enter them one by one.');
-            $field !== 'sticker_code' || mb_strlen($value) <= 50 || self::refuse('A sticker code has at most 50 characters.');
-            self::refuseDuplicate($field, $value, $entry['ids'][0]);
+        if ($field === 'sticker_code') {
+            count($entry['ids']) === 1 || self::refuse('Each asset has its own sticker code. Enter them one by one.');
+            mb_strlen($value) <= 50 || self::refuse('A sticker code has at most 50 characters.');
+            self::refuseUsedSticker($value, $entry['ids'][0]);
         }
 
         $problem = match ($field) {
@@ -241,14 +240,12 @@ class AssetMissingDetailsController extends Controller
         return (bool) preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $part) && $part[1] >= 1900 && checkdate((int) $part[2], (int) $part[3], (int) $part[1]);
     }
 
-    /** A serial number belongs to one asset; a sticker code to one asset per branch. */
-    private static function refuseDuplicate(string $field, string $value, int $assetId): void
+    /** A sticker code belongs to one asset per branch. A serial number does not: different assets can have the same one. */
+    private static function refuseUsedSticker(string $value, int $assetId): void
     {
-        $query = Asset::active()->whereKeyNot($assetId)->whereRaw("LOWER({$field}) = ?", [mb_strtolower($value)]);
-        if ($field === 'sticker_code') {
-            $query->where('branch', Asset::whereKey($assetId)->value('branch'));
-        }
-        if ($other = $query->first(['name', 'asset_tag'])) {
+        $other = Asset::active()->whereKeyNot($assetId)->whereRaw('LOWER(sticker_code) = ?', [mb_strtolower($value)])
+            ->where('branch', Asset::whereKey($assetId)->value('branch'))->first(['name', 'asset_tag']);
+        if ($other) {
             self::refuse("{$value} is already used by {$other->name} {$other->asset_tag}. Check the label again.");
         }
     }
@@ -271,8 +268,8 @@ class AssetMissingDetailsController extends Controller
 
         $none = (bool) ($entry['none'] ?? false);
         $value = $none ? null : ($entry['value'] ?? null);
-        if ($value !== null && in_array($field, self::ONE_PER_ASSET, true)) {
-            self::refuseDuplicate($field, $value, $asset->id); // two entries of one request can carry the same number
+        if ($value !== null && $field === 'sticker_code') {
+            self::refuseUsedSticker($value, $asset->id); // two entries of one request can carry the same code
         }
 
         $asset->{$field} = $value ?? match ($field) {
@@ -362,7 +359,9 @@ class AssetMissingDetailsController extends Controller
             ->whereIn('asset_id', $assets->pluck('id'))
             ->get(['asset_id', 'field', 'holder_id'])->groupBy('asset_id');
 
-        return $assets->map(function (object $asset) use ($marks) {
+        $inSet = DB::table('asset_set_items')->whereIn('asset_id', $assets->pluck('id'))->pluck('main_asset_id', 'asset_id');
+
+        return $assets->map(function (object $asset) use ($marks, $inSet) {
             $row = ['id' => $asset->id, 'name' => $asset->name, 'tag' => $asset->asset_tag, 'branch' => $asset->branch, 'holder' => $asset->user_id, 'person' => $asset->assigned_personnel,
                 'held' => $asset->user_id || $asset->has_people ? ($asset->accountability_type ?: 'individual') : null];
             foreach (array_slice(array_keys(self::FIELDS), 1) as $field) {
@@ -370,6 +369,9 @@ class AssetMissingDetailsController extends Controller
             }
             $mine = $marks->get($asset->id) ?? collect();
             $row['none'] = $mine->where('field', '!=', 'keep_individual')->pluck('field')->values()->all();
+            if ($inSet->has($asset->id)) {
+                $row['none'][] = 'unit_value'; // bought with its set: the price is on the main item
+            }
             $row['kept'] = $asset->user_id && $mine->contains(fn ($mark) => $mark->field === 'keep_individual' && (int) $mark->holder_id === (int) $asset->user_id);
 
             return $row;

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from '@inertiajs/react';
+import { LoadingRows } from '@/Components/Assets/Loading';
 import Modal from '@/Components/Modal';
 import PaginationControls from '@/Components/PaginationControls';
 
@@ -50,10 +51,10 @@ function AssetList({ changeId, entry, onClose }) {
             {failed && <p role="alert" className="mt-3 text-sm text-red-700">The list did not load. <button type="button" onClick={() => setAttempt(number => number + 1)} className="font-semibold underline">Load again</button></p>}
             {/* A fixed height, so the window does not jump between pages. */}
             <div className="mt-3 h-[50dvh] overflow-y-auto rounded-lg border border-gray-200" aria-busy={!list}>
-                {!list ? !failed && <p role="status" className="p-6 text-center text-sm text-gray-600">Loading assets…</p>
+                {!list ? !failed && <LoadingRows rows={8} />
                     : list.assets.length === 0 ? <p className="p-6 text-center text-sm text-gray-600">{query.search ? 'No assets match your search.' : 'These assets are no longer in the asset list.'}</p>
                         : (
-                            <ul className="divide-y divide-gray-100">
+                            <ul className="loaded-in divide-y divide-gray-100">
                                 {list.assets.map(asset => (
                                     <li key={asset.id} className="grid gap-x-4 gap-y-0.5 px-4 py-2.5 text-sm sm:grid-cols-[7.5rem_minmax(0,1fr)_minmax(0,1fr)]">
                                         <Link href={route('admin.assets.index', { view_asset: asset.id })} className="font-mono font-semibold text-indigo-700 hover:underline">{asset.asset_tag}</Link>
