@@ -91,7 +91,10 @@ export default function PhotoReview({
         if (failed.length) say('error', `${processed} photo(s) processed. The remaining photo(s) stayed pending: ${[...new Set(failed)].join(' | ')}`);
         else say('success', `${processed} photo(s) ${decision} successfully.`);
         if (!open.current) return;
-        router.reload({ onSuccess: () => setSelected([]), onFinish: () => { setSending(null); setDone(null); } });
+        // Everything is decided, so the browser must not ask before a refresh. After an update of the site the reload below is one.
+        setDone(null);
+        setSelected([]);
+        router.reload({ onFinish: () => setSending(null) });
     };
 
     // Once one card is ticked, a click below the photo of any card ticks it too.

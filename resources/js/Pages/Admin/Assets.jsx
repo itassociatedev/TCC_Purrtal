@@ -700,7 +700,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     // How much of the form is sent, 0 to 100. Null when nothing is being saved.
     const [sent, setSent] = useState(null);
     const saving = sent !== null;
-    useLeaveWarning(saving);
+    useLeaveWarning(saving, true);
     const closeModal = () => {
         setIsModalOpen(false);
         setImagePreview(null);
