@@ -58,7 +58,6 @@ class AssetExportController extends Controller
     {
         abort_unless(AssetAccess::canPrintAssetStickers($request->user()), 403);
         abort_unless(AssetAccess::canSeeAsset($request->user(), $asset), 403);
-        abort_if(blank($asset->image_path), 404, 'This asset does not have an image linked yet.');
 
         $asset->public_image_url = \App\Support\AssetQrCode::url($asset);
         $pdf = $pdfService->render([$asset]);

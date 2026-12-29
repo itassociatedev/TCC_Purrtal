@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\AssetApprovalHandoff;
+use App\Models\AssetDropdownOption;
 use App\Models\AssetPhotoSubmission;
 use App\Support\AssetAudit;
 use App\Models\User;
@@ -500,8 +501,13 @@ class AssetPhotoController extends Controller
         return $this->approvedImageResponse($request, $submission, 'private, max-age='.($days * 86400 ?: 300));
     }
 
-    public function showPublicAssetByQrCode(string $code)
+    public function showPublicAssetByQrCode(Request $request, string $code)
     {
+        // "Sign in to upload a photo": the login brings them back to this asset.
+        if ($request->has('upload') && ! $request->user()) {
+            return redirect()->guest(route('login'));
+        }
+
         $asset = Asset::query()
             ->where('qr_code', \App\Support\AssetQrCode::normalize($code))
             ->firstOrFail();
@@ -517,7 +523,7 @@ class AssetPhotoController extends Controller
 
     public function showPublicAsset(Asset $asset)
     {
-        abort_if(blank($asset->image_path), 404);
+        $hasPhoto = filled($asset->image_path);
         $photo = parse_url(\App\Support\AssetQrCode::url($asset, 'assets.qr.photo'), PHP_URL_PATH);
 
         return Inertia::render('PublicAssetImage', [
@@ -528,10 +534,27 @@ class AssetPhotoController extends Controller
                 'location' => $asset->area,
                 'assignedPersonnel' => $asset->assigned_personnel,
                 // By sticker code, so the page never tells an outsider the asset's number. The full photo is only asked for when someone opens it.
-                'imageUrl' => $photo.'?size=medium',
-                'fullImageUrl' => $photo,
+                'imageUrl' => $hasPhoto ? $photo.'?size=medium' : null,
+                'fullImageUrl' => $hasPhoto ? $photo : null,
             ],
+            'upload' => $this->qrUpload($asset),
         ]);
+    }
+
+    /** What this visitor can do about the photo on the QR page. Someone without a login only learns where to sign in. */
+    private function qrUpload(Asset $asset): array
+    {
+        $user = request()->user();
+        $on = AssetDropdownOption::qrUploadOn();
+        if (! $user) {
+            return ['signInUrl' => $on ? route('assets.qr', ['code' => $asset->qr_code, 'upload' => 1], false) : null];
+        }
+
+        return [
+            'assetId' => $on && AssetAccess::allows($user, AssetAccess::SUBMIT_PHOTOS) && AssetAccess::canSeeAsset($user, $asset) ? $asset->id : null,
+            'waiting' => $asset->photoSubmissions()->where('status', 'pending')->exists(),
+            'on' => $on,
+        ];
     }
 
     public function showPublicImage(Asset $asset)

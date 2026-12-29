@@ -190,7 +190,9 @@ it('makes a sticker for every chosen asset, counts them, and lets only the maker
     expect(AssetTask::get($admin->id, 'task000000005'))->toMatchArray(['state' => 'done', 'type' => 'stickers', 'done' => 1150, 'total' => 1150])
         ->and(AssetTask::get($admin->id, 'task000000005')['message'])->toContain('1,149 stickers are ready')->toContain('1 of the chosen assets was archived');
     $file = $this->get(route('admin.assets.tasks.download', 'task000000005'))->assertOk()->assertDownload('asset-stickers-'.now()->format('Y-m-d').'.pdf')->streamedContent();
-    expect(substr_count(preg_replace_callback('/FlateDecode >>\nstream\n(.*?)\nendstream/s', fn ($part) => gzuncompress($part[1]), $file), '(ASSET NAME:)'))->toBe(1149);
+    expect(substr_count(preg_replace_callback('/FlateDecode >>\nstream\n(.*?)\nendstream/s', fn ($part) => gzuncompress($part[1]), $file), '(ASSET NAME:)'))->toBe(1149)
+        // None of them has a photo; each still gets a QR code, hundreds of small bars.
+        ->and(substr_count(preg_replace_callback('/FlateDecode >>\nstream\n(.*?)\nendstream/s', fn ($part) => gzuncompress($part[1]), $file), ' re'))->toBeGreaterThan(1149 * 100);
     $this->actingAs(assetAdmin())->get(route('admin.assets.tasks.download', 'task000000005'))->assertNotFound();
 });
 

@@ -3,11 +3,12 @@
 use App\Http\Controllers\AssetPhotoController;
 use App\Models\Asset;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
-uses(TestCase::class);
+uses(TestCase::class, RefreshDatabase::class);
 
 it('serves a linked local image as image bytes without asset-page details', function () {
     Storage::fake('public');

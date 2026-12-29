@@ -162,14 +162,12 @@ export default function AssetDetails({ asset, assets, onOpen, onClose, setButton
             <AssetAccountabilityHistory assetId={asset.id} version={asset} canMarkPaper={canMarkPaper} />
 
             <div className="mt-8 flex flex-wrap justify-end gap-3">
-                {asset.image_path && (
-                    <a
-                        href={route('admin.assets.sticker', asset.id)}
-                        className="inline-flex items-center rounded-md border border-indigo-600 bg-indigo-600 px-4 py-2 text-xs font-black uppercase tracking-widest text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-                    >
-                        Download Sticker PDF
-                    </a>
-                )}
+                <a
+                    href={route('admin.assets.sticker', asset.id)}
+                    className="inline-flex items-center rounded-md border border-indigo-600 bg-indigo-600 px-4 py-2 text-xs font-black uppercase tracking-widest text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+                >
+                    Download Sticker PDF
+                </a>
                 <PrimaryButton type="button" onClick={onClose} className="font-black tracking-widest uppercase text-xs">Close</PrimaryButton>
             </div>
         </div>

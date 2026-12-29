@@ -35,9 +35,9 @@ class RunAssetStickers implements ShouldQueue
         $progress(0);
 
         $assets = collect($this->ids)->chunk(1000)
-            ->flatMap(fn ($ids) => Asset::select(['id', 'name', 'asset_tag', 'image_path', 'qr_code'])->whereIn('id', $ids)->get())
+            ->flatMap(fn ($ids) => Asset::select(['id', 'name', 'asset_tag', 'qr_code'])->whereIn('id', $ids)->get())
             ->sort(fn ($a, $b) => strnatcasecmp((string) $a->asset_tag, (string) $b->asset_tag))->values()
-            ->each(fn (Asset $asset) => $asset->public_image_url = filled($asset->image_path) ? AssetQrCode::url($asset) : null);
+            ->each(fn (Asset $asset) => $asset->public_image_url = AssetQrCode::url($asset));
         if ($assets->isEmpty()) {
             throw new RuntimeException('None of the chosen assets are in the asset list any more.');
         }

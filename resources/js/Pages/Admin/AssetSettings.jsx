@@ -5,6 +5,7 @@ import InputError from '@/Components/InputError';
 import PaginationControls from '@/Components/PaginationControls';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
+import QrUploadSwitch from '@/Components/Assets/QrUploadSwitch';
 import useConfirm from '@/Utils/useConfirm';
 
 const sections = [
@@ -27,10 +28,10 @@ const singularLabels = {
 /** The server knows which values Purrtal has rules for. */
 const protectedOption = option => Boolean(option.built_in);
 
-export default function AssetSettings({ auth, branches = [], branchPrefixes = [], parentBranches = [], locations = [], options = [] }) {
+export default function AssetSettings({ auth, branches = [], branchPrefixes = [], parentBranches = [], locations = [], options = [], qrUploadOn }) {
     const assetLinks = getAssetLinks(auth);
     const { flash = {}, errors = {} } = usePage().props;
-    useLiveProps(['settings'], ['branches', 'branchPrefixes', 'parentBranches', 'locations', 'options']);
+    useLiveProps(['settings'], ['branches', 'branchPrefixes', 'parentBranches', 'locations', 'options', 'qrUploadOn']);
     const [activeSection, setActiveSection] = useState('category');
     const [newName, setNewName] = useState('');
     const [newBranch, setNewBranch] = useState('');
@@ -155,6 +156,7 @@ export default function AssetSettings({ auth, branches = [], branchPrefixes = []
             <Head title="Asset Settings" />
             <div className="min-h-[calc(100dvh-14rem)] pb-6">
                 <div className="mx-auto max-w-[100rem] sm:px-6 lg:px-8">
+                    <QrUploadSwitch on={qrUploadOn} className="mb-4 max-w-xl rounded-lg border border-gray-200 bg-white px-4 py-2" />
                     <nav aria-label="Asset settings sections" role="tablist" className="mb-4 flex flex-wrap gap-2 border-b border-gray-200">
                         {sections.map(section => (
                             <button
