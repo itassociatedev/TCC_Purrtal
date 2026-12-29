@@ -3,13 +3,14 @@ import axios from 'axios';
 import { router } from '@inertiajs/react';
 import ProgressBar from '@/Components/Assets/ProgressBar';
 import LineIcon from '@/Components/LineIcon';
-import { forgetTask, trackedTasks } from '@/Utils/assetTasks';
+import { claimDownload, forgetTask, trackedTasks } from '@/Utils/assetTasks';
 import useLeaveWarning from '@/Utils/useLeaveWarning';
 
 const titles = { import: 'Importing', approval: 'Approving', export: 'Downloading', stickers: 'Making stickers' };
 // These end in a file to download. The server finishes them whatever happens to the page.
 const makesFile = task => task.type === 'export' || task.type === 'stickers';
 const CLOSE_AFTER = 10000;
+const download = id => Object.assign(document.createElement('a'), { href: route('admin.assets.tasks.download', id), download: '' }).click();
 const finished = task => task.state === 'done' || task.state === 'failed';
 
 /** Lower-right box for background imports and downloads. It lives outside the page, so it stays while the user moves around. */
@@ -37,6 +38,7 @@ export default function TaskProgress() {
                     const { data } = await axios.get(route('admin.assets.tasks.show', id), { timeout: 15000 });
                     if (stopped) return;
                     setTasks(old => ({ ...old, [id]: { ...data, since: old[id]?.since || Date.now() } }));
+                    if (data.state === 'done' && makesFile(data) && claimDownload(id)) download(id);
                 } catch (error) {
                     // Gone or not ours (expired, or the request went to approval instead): drop it. Anything else: retry.
                     if ([403, 404].includes(error.response?.status)) forgetTask(id);
@@ -73,7 +75,7 @@ export default function TaskProgress() {
                 </button>
                 {!busy && <button type="button" aria-label="Close" onClick={() => shown.forEach(forgetTask)} className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700"><LineIcon name="close" /></button>}
             </div>
-            {open && busy > 0 && <p className="border-b border-gray-100 px-4 py-2 text-xs text-gray-600">{mustStay ? 'You can open other pages. Please do not refresh until this is finished.' : 'You can open other pages or refresh. This goes on, and the file will be here.'}</p>}
+            {open && busy > 0 && <p className="border-b border-gray-100 px-4 py-2 text-xs text-gray-600">{mustStay ? 'You can open other pages. Please do not refresh until this is finished.' : 'You can open other pages or refresh. This goes on, and the file downloads by itself when ready.'}</p>}
             {open && <ul className="max-h-72 divide-y divide-gray-100 overflow-auto">
                 {shown.map(id => {
                     const task = tasks[id];
@@ -92,7 +94,7 @@ export default function TaskProgress() {
                                 </p>
                             </>}
                             {finished(task) && <p role="status" className={`max-h-48 overflow-y-auto whitespace-pre-line text-xs ${task.state === 'failed' ? 'text-red-600' : 'text-gray-600'}`}>{task.message}</p>}
-                            {task.state === 'done' && makesFile(task) && <a href={route('admin.assets.tasks.download', id)} download className="inline-block font-bold text-indigo-700 hover:underline">Download file</a>}
+                            {task.state === 'done' && makesFile(task) && <a href={route('admin.assets.tasks.download', id)} download className="inline-block font-bold text-indigo-700 hover:underline">Download again</a>}
                             {task.state === 'done' && task.type === 'import' && <button type="button" onClick={() => router.reload()} className="font-bold text-indigo-700 hover:underline">Refresh list</button>}
                         </li>
                     );
