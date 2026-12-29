@@ -110,17 +110,19 @@ class AssetAccessControlTest extends TestCase
             });
         $this->assertCount(101, $props['assets']); // the first 100, and what was just changed
         $this->assertContains('Just renamed', array_column($props['assets'], 'name'));
-        $this->assertCount(1200, $props['assetIds']);
-        $this->assertNotContains($hidden, $props['assetIds']);
+        $ids = $this->idsFrom($props['assetIds']);
+        $this->assertCount(1200, $ids);
+        $this->assertNotContains($hidden, $ids);
 
-        $rest = array_values(array_diff($props['assetIds'], array_column($props['assets'], 'id')));
-        $this->assertSame($rest, array_column($this->postJson(route('admin.assets.rows', 'list'), ['ids' => [...$rest, $hidden]])->assertOk()->json(), 'id'));
-        $this->postJson(route('admin.assets.rows', 'list'), ['ids' => range(1, 2001)])->assertUnprocessable();
-        $this->postJson(route('admin.assets.rows', 'missing-details'), ['ids' => $rest])->assertForbidden();
+        $parts = array_unique(array_map(fn ($id) => intdiv($id, 2000), $ids));
+        $sent = array_merge(...array_map(fn ($part) => $this->idsFrom($this->postJson(route('admin.assets.rows', 'list'), ['part' => $part])->assertOk()->json('ids')), $parts));
+        $this->assertEqualsCanonicalizing($ids, $sent); // everything, and nothing of another branch
+        $this->postJson(route('admin.assets.rows', 'list'), ['part' => -1])->assertUnprocessable();
+        $this->postJson(route('admin.assets.rows', 'missing-details'), ['part' => 0])->assertForbidden();
 
         $this->actingAs($this->userWithPosition('Cashier Assistant'));
         foreach (['list', 'entry', 'missing-details', 'stickers'] as $page) {
-            $this->postJson(route('admin.assets.rows', $page), ['ids' => $rest])->assertForbidden();
+            $this->postJson(route('admin.assets.rows', $page), ['part' => 0])->assertForbidden();
         }
     }
 
@@ -140,8 +142,10 @@ class AssetAccessControlTest extends TestCase
             $this->assertEqualsCanonicalizing([$main->id, $part->id], array_column($rows, 'id')); // not the one in another branch
         }
         // The same row the asset list gets.
-        $list = $this->postJson(route('admin.assets.rows', 'list'), ['ids' => [$main->id]])->assertOk()->json();
-        $this->assertSame($list[0], collect($rows)->firstWhere('id', $main->id));
+        $list = $this->postJson(route('admin.assets.rows', 'list'), ['part' => intdiv($main->id, 2000)])->assertOk()->json();
+        $row = ['id' => $main->id] + $list['same'];
+        foreach ($list['fields'] as $field => $values) $row[$field] = $values[array_search($main->id, $this->idsFrom($list['ids']), true)];
+        $this->assertEquals($row, collect($rows)->firstWhere('id', $main->id));
         $this->assertSame([$other->id], array_column($this->getJson(route('admin.assets.details', $other))->json(), 'id'));
         $this->getJson(route('admin.assets.details', $moved))->assertForbidden();
 
@@ -548,5 +552,13 @@ class AssetAccessControlTest extends TestCase
         $this->actingAs($supervisor)->post(route('admin.assets.approvals.approve', $change))
             ->assertSessionHasErrors('approval');
         $this->assertSame('pending', $change->fresh()->status);
+    }
+
+    /** As the browser reads them: the first id, then the difference to the one before. */
+    private function idsFrom(array $steps): array
+    {
+        return array_map(function ($step) use (&$id) {
+            return $id += $step;
+        }, $steps);
     }
 }

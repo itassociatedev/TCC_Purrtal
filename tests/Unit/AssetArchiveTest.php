@@ -24,6 +24,7 @@ uses(TestCase::class);
 
 beforeEach(function () {
     Schema::dropIfExists('system_logs');
+    Schema::dropIfExists('asset_set_items');
     Schema::dropIfExists('archived_assets');
     Schema::dropIfExists('asset_import_items');
     Schema::dropIfExists('asset_user');
@@ -142,6 +143,10 @@ beforeEach(function () {
         $table->unsignedBigInteger('target_id')->nullable();
         $table->timestamps();
     });
+    Schema::create('asset_set_items', function (Blueprint $table) {
+        $table->unsignedBigInteger('asset_id')->primary();
+        $table->unsignedBigInteger('main_asset_id');
+    });
     Schema::create('asset_import_items', function (Blueprint $table) {
         $table->id();
         $table->unsignedBigInteger('asset_id')->nullable();
@@ -160,6 +165,7 @@ beforeEach(function () {
     $migration->up();
     $migration = require base_path('database/migrations/2026_12_16_000002_add_onedrive_references_to_archived_assets.php');
     $migration->up();
+    (require base_path('database/migrations/2026_12_29_000001_add_set_snapshot_to_archived_assets.php'))->up();
     Schema::dropIfExists('held_archive_proofs');
     $migration = require base_path('database/migrations/2026_12_19_000001_create_held_archive_proofs_table.php');
     $migration->up();

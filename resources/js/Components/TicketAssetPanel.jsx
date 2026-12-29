@@ -4,7 +4,7 @@ import BrokenPhotoField from '@/Components/Assets/BrokenPhotoField';
 import { becomesBroken, statusFor } from '@/Utils/assetFindings.mjs';
 import { PhotoButton } from '@/Components/Assets/PhotoViewer';
 
-const STEPS = ['Get the asset and check it', 'Confirm return', 'Approval in Asset Approvals', 'Resolve this ticket'];
+const STEPS = ['Get the asset and check it', 'Confirm return', 'Approval in Asset Approvals', 'Ticket is resolved'];
 
 /** Where a return is, and what to do next. */
 function ReturnSteps({ asset }) {
@@ -26,8 +26,8 @@ function ReturnSteps({ asset }) {
 export function AssetFindings({ asset, resolving = false, condition, status, photo, onPhoto, error, onChange }) {
     const { assetConditions = [], assetStatuses = [] } = usePage().props;
     const choices = (options, current) => [...new Set([current, ...options])].filter(Boolean);
-    // Assigned and In Storage follow the holder.
-    const statuses = assetStatuses.filter(option => option !== (asset.held ? 'In Storage' : 'Assigned'));
+    // Assigned and In Storage follow the holder, and only an asset nobody holds can be Disposed.
+    const statuses = assetStatuses.filter(option => !(asset.held ? ['In Storage', 'Disposed'] : ['Assigned']).includes(option));
     return <>
         <div className="ticket-field-row">
             <label>Condition of {asset.asset_tag}<select required value={condition} onChange={event => onChange(event.target.value, statusFor(event.target.value, asset, assetStatuses))}>
@@ -99,9 +99,10 @@ export default function TicketAssetPanel({ asset, staff = false, ticketDone = fa
                 </select></label>
                 {becomesBroken(condition, asset.condition) && <BrokenPhotoField tag={asset.asset_tag} file={photo} onChange={setPhoto} error={errors.broken_photo} reported={asset.has_photo} />}
                 <p className="ticket-form-note">{asset.confirms_directly
-                    ? 'The asset is released from its holder and moved to In Storage.'
-                    : 'This goes to Asset Approvals first. The asset is released after the IT Supervisor or EVP approves it.'}</p>
+                    ? 'The asset is released from its holder and moved to In Storage, and this ticket is resolved.'
+                    : 'This goes to Asset Approvals first. The asset is released and this ticket is resolved after the IT Supervisor or EVP approves it.'}</p>
             </>}
+            {mode === 'decline' && <p className="ticket-form-note">The employee keeps the asset, and this ticket is resolved.</p>}
             <label>{mode === 'confirm' ? 'Note (optional)' : 'Reason (shown to the employee)'}<textarea required={mode === 'decline'} rows={2} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
             {Object.entries(errors).filter(([key]) => key !== 'broken_photo').map(([key, error]) => <p className="ticket-error" role="alert" key={key}>{error}</p>)}
             <div className="ticket-dialog-actions">

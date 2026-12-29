@@ -33,6 +33,7 @@ import { useKeepPlace, usePlaceLeft } from '@/Utils/keepPlace';
 import { includedInSet, setSize, setSizes } from '@/Utils/assetSets.mjs';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
+import NewSetItems, { setItemsToSend } from '@/Components/Assets/NewSetItems';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import isRowTap from '@/Utils/tapToTick';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
@@ -198,8 +199,10 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const classifications = ['Capex', 'Non-Capex', 'Consumable'];
     const conditions = useMemo(() => [...new Set([...configuredConditions, ...rawAssets.map(asset => asset?.condition).filter(Boolean)])].sort(), [assetOptions, rawAssets]);
 
+    const statusChoices = useMemo(() => [...new Map([...rawAssets.map(asset => asset?.asset_status).filter(Boolean), ...configuredStatuses].map(status => [getSafeStr(status), status])).values()].sort(), [assetOptions, rawAssets]);
+
     const createFilterState = () => ({
-        search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
+        search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '', filterStatus: '',
         filterWarranty: '', filterPersonnel: '', dateRangeType: 'All Time', customStartDate: '', customEndDate: '',
         filterAcknowledgment: '', filterClearance: '', filterPhoto: '', filterSet: '',
     });
@@ -213,7 +216,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         setFilters(previous => ({ ...previous, [key]: value }));
     };
     const {
-        search, filterCategory, filterDept, filterBranch, filterCondition, filterWarranty,
+        search, filterCategory, filterDept, filterBranch, filterCondition, filterStatus, filterWarranty,
         filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance, filterPhoto, filterSet,
     } = activeFilters;
     
@@ -348,6 +351,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             || getSafeStr(asset?.department) === getSafeStr(filters.filterDept);
         const matchesCondition = !filters.filterCondition
             || getSafeStr(asset?.condition) === getSafeStr(filters.filterCondition);
+        const matchesStatus = !filters.filterStatus
+            || getSafeStr(asset?.asset_status) === getSafeStr(filters.filterStatus);
         const matchesPersonnel = !filters.filterPersonnel
             || (filters.filterPersonnel === '__unassigned__'
                 ? holderNames(asset).length === 0
@@ -380,7 +385,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         const matchesSet = !filters.filterSet || (filters.filterSet === 'in') === (setSize(asset, sizesOfSets) > 0);
 
         return matchesSearch && matchesBranch && matchesCategory && matchesDept && matchesPhoto && matchesSet
-            && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
+            && matchesCondition && matchesStatus && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
     };
 
     // Filtered by one employee: their accountability form can be printed.
@@ -450,7 +455,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
     // 10 rows per page normally. While searching or filtering, the user picks the number of rows (10 at first), or shows every
     // match at once. Showing thousands of rows freezes the page, so that is not the default. The Old version always shows every match.
-    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterSet || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
+    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterSet || filterCondition || filterStatus || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
     const pageSize = !isFiltering ? 10 : (searchVersion === 'old' || showAllMatches) ? Math.max(10, displayedAssets.length) : searchRows;
     const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
     const [sortedAssets, sorting] = useSort(displayedAssets, {
@@ -589,7 +594,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         </div>
     );
 
-    const filterCount = [filterCategory, filterDept, filterBranch, filterCondition, filterWarranty, filterPersonnel, filterAcknowledgment, filterClearance, filterPhoto, filterSet, dateRangeType !== 'All Time']
+    const filterCount = [filterCategory, filterDept, filterBranch, filterCondition, filterStatus, filterWarranty, filterPersonnel, filterAcknowledgment, filterClearance, filterPhoto, filterSet, dateRangeType !== 'All Time']
         .filter(Boolean).length;
     // Below lg both rows melt into one two-column grid: search first, then the Filters button, then the filters it opens.
     const foldedOnPhone = filtersOpen ? '' : 'max-lg:hidden';
@@ -622,6 +627,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                 </select>
             </div>
             <div className="w-full"><InputLabel value="Condition" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCondition} onChange={e => { updateActiveFilter('filterCondition', e.target.value); setCurrentPage(1); }}><option value="">All</option>{conditions.map(condition => <option key={condition} value={condition}>{condition}</option>)}</select></div>
+            <div className="w-full"><InputLabel htmlFor="filter-status" value="Status" className="font-black tracking-tighter text-xs" /><select id="filter-status" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterStatus} onChange={e => { updateActiveFilter('filterStatus', e.target.value); setCurrentPage(1); }}><option value="">All</option>{statusChoices.map(status => <option key={status} value={status}>{status}</option>)}</select></div>
             <div className="w-full"><InputLabel value="Branch" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterBranch} onChange={e => { updateActiveFilter('filterBranch', e.target.value); setCurrentPage(1); }}><option value="">All Branches</option>{branchOptions.map((branch, idx) => { const location = safeBranches.find(item => branchName(item) === branch); return <option key={idx} value={branch}>{branchLabel(location) || branch}</option>; })}</select></div>
             <div className="w-full"><InputLabel value="Photo" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterPhoto} onChange={e => { updateActiveFilter('filterPhoto', e.target.value); setCurrentPage(1); }}><option value="">All</option><option value="with">With photo</option><option value="without">Without photo</option></select></div>
             <div className="w-full"><InputLabel htmlFor="filter-set" value="Set" className="font-black tracking-tighter text-xs" /><select id="filter-set" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterSet} onChange={e => { updateActiveFilter('filterSet', e.target.value); setCurrentPage(1); }}><option value="">All</option><option value="in">Part of a set</option><option value="out">Not in a set</option></select></div>
@@ -762,13 +768,15 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         const current = data.units || [];
         if (current.length === qtyNumber) return;
         const first = current[0] || { serial_no: data.serial_no || '', model_no: data.model_no || '', color: data.color || '', remarks: data.remarks || '', condition: data.condition || 'Good', image: data.image || null };
-        setData('units', Array.from({ length: qtyNumber }, (_, i) => current[i] || (i === 0 ? first : { ...first, serial_no: '', image: null })));
+        setData('units', Array.from({ length: qtyNumber }, (_, i) => current[i] || (i === 0 ? first : { ...first, serial_no: '', image: null, ...('user_id' in first ? { user_id: '' } : {}) })));
         if (!current.length && imagePreview) setUnitPreviews(previews => ({ ...previews, 0: imagePreview }));
         setUnitIndex(index => Math.min(index, qtyNumber - 1));
     }, [qtyNumber, isModalOpen, isEditMode]);
 
     const unitValue = (field, fallback = '') => (isMulti ? (data.units?.[unitIndex]?.[field] ?? fallback) : (data[field] ?? fallback));
-    const hasNewPhoto = Boolean(data.image || data.units?.some(unit => unit.image));
+    const hasNewPhoto = Boolean(data.image || data.units?.some(unit => unit.image) || data.parts?.some(item => item.image));
+    const brokenNow = becomesBroken(unitValue('condition', 'Good'), isEditMode ? data.saved_condition : '');
+    const setItems = data.parts || [];
     const setUnitValue = (field, value) => {
         if (isMulti) setData(now => ({ ...now, units: (now.units || []).map((unit, i) => (i === unitIndex ? { ...unit, [field]: value } : unit)) }));
         else setData(field, value);
@@ -832,7 +840,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         if (isEditMode) {
             router.post(route('admin.assets.update', data.id), { _method: 'put', ...data }, { ...options, preserveScroll: true, onError: failed => setError(failed) });
         } else {
-            transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [] }));
+            transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [], parts: isMulti || payload.set_main_id ? [] : setItemsToSend(payload.parts || []) }));
             post(route('admin.assets.store'), options);
         }
     };
@@ -1482,7 +1490,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={unitValue('condition', 'Good') || 'Good'} onChange={e => setUnitValue('condition', e.target.value)}>
                                     {conditionOptionsFor(unitValue('condition', 'Good')).map(condition => <option key={condition} value={condition}>{condition}</option>)}
                                 </select>
-                                {isEditMode && becomesBroken(data.condition, data.saved_condition) && !data.image && <p role="status" className="mt-1 text-xs font-bold text-amber-700">Add a new photo below that shows it is broken. The old photo is kept in the Old Images folder.</p>}
+                                {brokenNow && !unitValue('image', null) && <p role="status" className="mt-1 text-xs font-bold text-amber-700">{isEditMode ? 'Add a new photo below that shows it is broken. The old photo is kept in the Old Images folder.' : 'Add a photo below that shows it is broken.'}</p>}
                             </div>
                         </div>
 
@@ -1501,14 +1509,14 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 {errors.asset_status && <InputError message={errors.asset_status} className="mt-1" />}
                             </div>
                             <div className="grid grid-cols-2 gap-4">
-                                <div><InputLabel value="Quantity" /><TextInput type="number" min="1" max={isEditMode ? undefined : 50} className="w-full mt-1 text-sm text-center font-bold" value={data.qty || ''} onChange={e => setData('qty', isEditMode || e.target.value === '' ? e.target.value : Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))} /></div>
+                                <div><InputLabel value="Quantity" /><TextInput type="number" min="1" max={isEditMode ? undefined : 50} disabled={setItems.length > 0} className="w-full mt-1 text-sm text-center font-bold" value={data.qty || ''} onChange={e => setData('qty', isEditMode || e.target.value === '' ? e.target.value : Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))} /></div>
                                 <div><InputLabel value="Unit Value (₱)" /><TextInput type="number" step="0.01" className="w-full mt-1 text-sm text-right font-bold text-emerald-600" value={data.unit_value || ''} onChange={e => setData('unit_value', e.target.value)} /></div>
                             </div>
                         </div>
 
                         <div className="space-y-4">
                             <h3 className="text-xs font-black text-amber-500 uppercase tracking-widest border-b border-amber-100 pb-2">Location & Records</h3>
-                            {!isEditMode && <AssetSetPicker assets={safeAssets} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
+                            {!isEditMode && setItems.length === 0 && <AssetSetPicker assets={safeAssets} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
 
                             {isEditMode && (
                                 <AssetEditSetFields
@@ -1545,6 +1553,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                     userId={data.user_id}
                                     teamLeaderId={data.team_leader_id}
                                     excludedIds={data.excluded_user_ids}
+                                    units={isMulti ? data.units : []}
+                                    tags={previewTags}
                                     errors={errors}
                                     onChange={changes => setData(current => ({ ...current, ...changes }))}
                                 />
@@ -1615,7 +1625,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
                     
                     <div className="mt-6 pt-6 border-t border-gray-100">
-                        <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + ' (Optional)' : isEditMode && becomesBroken(data.condition, data.saved_condition) ? 'New photo of the broken asset *' : 'Asset Image (Optional)'} className="mb-2" />
+                        <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + (brokenNow ? ' (broken, required)' : ' (Optional)') : brokenNow ? `${isEditMode ? 'New photo' : 'Photo'} of the broken asset *` : 'Asset Image (Optional)'} className="mb-2" />
                         <div className="flex flex-col sm:flex-row gap-6 items-start">
                             <div className="w-full sm:w-1/3">
                                 <AssetImageSourceButtons onSelect={file => {
@@ -1630,6 +1640,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                     }} />
                                 <p className="mt-1 text-xs text-gray-500">Choose an existing image or take a picture. For multiple assets, each photo is saved with the selected tag.</p>
                                 {errors.image && <InputError message={errors.image} className="mt-2" />}
+                                {isMulti && data.units.map((_, i) => errors[`units.${i}.image`] && <InputError key={i} message={`${previewTags[i] || `Asset ${i + 1}`}: ${errors[`units.${i}.image`]}`} className="mt-2" />)}
                             </div>
                             <div className="w-full sm:w-2/3">
                                 <div className="w-full h-48 bg-gray-50 rounded-lg border-2 border-dashed border-gray-300 overflow-hidden flex items-center justify-center">
@@ -1646,6 +1657,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                         </div>
                     </div>
                     
+                    {!isEditMode && !isMulti && !data.set_main_id && <NewSetItems items={setItems} categories={categoryOptionsFor('')} conditions={configuredConditions} errors={errors} onChange={parts => { clearErrors(); setData(current => ({ ...current, parts })); }} />}
+
                     {errors.asset && <p role="alert" className="mt-6 text-sm text-red-600">{errors.asset}</p>}
                     <div className="mt-8 flex flex-wrap items-center justify-end gap-3 border-t border-gray-100 pt-6">
                         {saving && (

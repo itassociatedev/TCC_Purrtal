@@ -7,6 +7,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import AssetsAddAccountabilityFields from '@/Pages/Admin/AssetsAddAccountabilityFields';
 import AssetSetPicker from '@/Components/Assets/AssetSetPicker';
+import { becomesBroken } from '@/Utils/assetFindings.mjs';
+import NewSetItems, { setItemsToSend } from '@/Components/Assets/NewSetItems';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 
 // The "Register New Asset" form from Asset Overview (Ivan's layout), shown inline on
@@ -34,7 +36,7 @@ const blankAsset = branch => ({
     branch, user_id: '', assigned_personnel: '', area: '', purchase_date: '', supplier_id: '', supplier_name: '',
     warranty_expiration: '', condition: 'Good', unit_value: 0, qty: 1, asset_status: 'New',
     accountability_type: 'individual', user_ids: [], team_leader_id: '', set_main_id: '',
-    model_no: '', serial_no: '', color: '', remarks: '', image: null, units: [],
+    model_no: '', serial_no: '', color: '', remarks: '', image: null, units: [], parts: [],
 });
 
 export default function AssetRegisterForm({ assets = [], departments = [], branches = [], assetOptions = {}, users = [], homeBranch = null }) {
@@ -121,7 +123,7 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
         const current = data.units || [];
         if (current.length === qtyNumber) return;
         const first = current[0] || { serial_no: data.serial_no || '', model_no: data.model_no || '', color: data.color || '', remarks: data.remarks || '', condition: data.condition || 'Good', image: data.image || null };
-        setData('units', Array.from({ length: qtyNumber }, (_, i) => current[i] || (i === 0 ? first : { ...first, serial_no: '', image: null })));
+        setData('units', Array.from({ length: qtyNumber }, (_, i) => current[i] || (i === 0 ? first : { ...first, serial_no: '', image: null, ...('user_id' in first ? { user_id: '' } : {}) })));
         if (!current.length && imagePreview) setUnitPreviews(previews => ({ ...previews, 0: imagePreview }));
         setUnitIndex(index => Math.min(index, qtyNumber - 1));
     }, [qtyNumber]);
@@ -131,6 +133,9 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
         if (isMulti) setData(now => ({ ...now, units: (now.units || []).map((unit, i) => (i === unitIndex ? { ...unit, [field]: value } : unit)) }));
         else setData(field, value);
     };
+
+    const brokenNow = becomesBroken(unitValue('condition', 'Good'), '');
+    const setItems = data.parts || [];
 
     const clearForm = () => {
         setData(blankAsset(defaultBranch));
@@ -148,7 +153,7 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
             return;
         }
         clearErrors('warranty_expiration');
-        transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [] }));
+        transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [], parts: isMulti || payload.set_main_id ? [] : setItemsToSend(payload.parts || []) }));
         post(route('admin.assets.store'), {
             forceFormData: true,
             preserveScroll: true,
@@ -197,6 +202,7 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                             <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={unitValue('condition', 'Good') || 'Good'} onChange={e => setUnitValue('condition', e.target.value)}>
                                 {conditionOptionsFor(unitValue('condition', 'Good')).map(condition => <option key={condition} value={condition}>{condition}</option>)}
                             </select>
+                            {brokenNow && !unitValue('image', null) && <p role="status" className="mt-1 text-xs font-bold text-amber-700">Add a photo below that shows it is broken.</p>}
                         </div>
                     </div>
 
@@ -214,14 +220,14 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                             </select>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
-                            <div><InputLabel value="Quantity" /><TextInput type="number" min="1" max={50} className="w-full mt-1 text-sm text-center font-bold" value={data.qty || ''} onChange={e => setData('qty', e.target.value === '' ? e.target.value : Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))} /></div>
+                            <div><InputLabel value="Quantity" /><TextInput type="number" min="1" max={50} disabled={setItems.length > 0} className="w-full mt-1 text-sm text-center font-bold" value={data.qty || ''} onChange={e => setData('qty', e.target.value === '' ? e.target.value : Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))} /></div>
                             <div><InputLabel value="Unit Value (₱)" /><TextInput type="number" step="0.01" className="w-full mt-1 text-sm text-right font-bold text-emerald-600" value={data.unit_value || ''} onChange={e => setData('unit_value', e.target.value)} /></div>
                         </div>
                     </div>
 
                     <div className="space-y-4">
                         <h3 className="text-xs font-black text-amber-500 uppercase tracking-widest border-b border-amber-100 pb-2">Location & Records</h3>
-                        <AssetSetPicker assets={getArray(assets)} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />
+                        {setItems.length === 0 && <AssetSetPicker assets={getArray(assets)} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
                         <div>
                             <InputLabel value="Branch *" />
                             <select required disabled={!!data.set_main_id} className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={data.branch || ''} onChange={e => changeAssetBranch(e.target.value)}>
@@ -244,6 +250,8 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                             userId={data.user_id}
                             teamLeaderId={data.team_leader_id}
                             excludedIds={data.excluded_user_ids}
+                            units={isMulti ? data.units : []}
+                            tags={previewTags}
                             errors={errors}
                             onChange={changes => setData(current => ({ ...current, ...changes }))}
                         />
@@ -268,7 +276,7 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                 </div>
 
                 <div className="mt-6 pt-6 border-t border-gray-100">
-                    <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + ' (Optional)' : 'Asset Image (Optional)'} className="mb-2" />
+                    <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + (brokenNow ? ' (broken, required)' : ' (Optional)') : brokenNow ? 'Photo of the broken asset *' : 'Asset Image (Optional)'} className="mb-2" />
                     <div className="flex flex-col sm:flex-row gap-6 items-start">
                         <div className="w-full sm:w-1/3">
                             <AssetImageSourceButtons onSelect={file => {
@@ -283,6 +291,7 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                             }} />
                             <p className="mt-1 text-xs text-gray-500">Choose an existing image or take a picture. For multiple assets, each photo is saved with the selected tag.</p>
                             {errors.image && <InputError message={errors.image} className="mt-2" />}
+                                {isMulti && data.units.map((_, i) => errors[`units.${i}.image`] && <InputError key={i} message={`${previewTags[i] || `Asset ${i + 1}`}: ${errors[`units.${i}.image`]}`} className="mt-2" />)}
                         </div>
                         <div className="w-full sm:w-2/3">
                             <div className="w-full h-48 bg-gray-50 rounded-lg border-2 border-dashed border-gray-300 overflow-hidden flex items-center justify-center">
@@ -298,6 +307,8 @@ export default function AssetRegisterForm({ assets = [], departments = [], branc
                         </div>
                     </div>
                 </div>
+
+                {!isMulti && !data.set_main_id && <NewSetItems items={setItems} categories={categoryOptionsFor('')} conditions={configuredConditions} errors={errors} onChange={parts => { clearErrors(); setData(current => ({ ...current, parts })); }} />}
 
                 <div className="mt-8 flex justify-end gap-3 border-t border-gray-100 pt-6">
                     <SecondaryButton type="button" onClick={clearForm} className="font-black uppercase tracking-wider text-xs">Clear</SecondaryButton>

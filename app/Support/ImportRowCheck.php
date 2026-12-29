@@ -58,11 +58,20 @@ final class ImportRowCheck
         return max(1, (int) str_replace(',', '', $match[1]));
     }
 
-    /** Null: not a price. An empty cell, or a word such as "TBA", is 0. */
+    /** Words people write for "nothing here yet". "Included" is the price of a part of a set. */
+    public static function saysNothing(string $value): bool
+    {
+        return (bool) preg_match('/^(?:|[-–—.]+|n\s*\/?\s*a|not applicable|none|nil|tba|tbd|unknown|included|no (?:date|price))\.?$/iu', trim($value));
+    }
+
+    /** Null: not a price. An empty cell, or "TBA", is 0. */
     public static function price(string $value): ?float
     {
-        if (! preg_match('/\d/', $value)) {
+        if (self::saysNothing($value)) {
             return 0.0;
+        }
+        if (! preg_match('/\d/', $value)) {
+            return null;
         }
         if (is_numeric($value)) {
             return (float) $value;
@@ -84,6 +93,11 @@ final class ImportRowCheck
     public static function option(Collection $options, string $value): ?string
     {
         return $options->isEmpty() ? $value : $options->first(fn ($option) => mb_strtolower(trim($option)) === mb_strtolower($value));
+    }
+
+    public static function statuses(): Collection
+    {
+        return AssetDropdownOption::where('type', 'status')->pluck('value');
     }
 
     public static function conditions(): Collection

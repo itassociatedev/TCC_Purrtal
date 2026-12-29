@@ -119,7 +119,9 @@ class QueueAssetChangesForApproval
         }
 
         // The picture of a broken asset waits for approval together with the request.
-        if ($routeName === 'admin.assets.update') {
+        if ($routeName === 'admin.assets.store') {
+            BrokenAssetPhotos::checkNew($request);
+        } elseif ($routeName === 'admin.assets.update') {
             BrokenAssetPhotos::check($request, 'image', $request->route('asset'), $request->input('condition'));
         } elseif ($routeName === 'admin.assets.confirm-return' && $asset = $request->route('staffRequest')->asset) {
             BrokenAssetPhotos::check($request, 'broken_photo', $asset, $request->input('condition_on_return'), $request->route('staffRequest'));

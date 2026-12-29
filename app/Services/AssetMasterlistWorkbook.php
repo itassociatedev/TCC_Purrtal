@@ -257,10 +257,29 @@ class AssetMasterlistWorkbook
             $sheet->getStyle($this->col($date).self::FIRST_DATA_ROW.':'.$this->col($date).$last)->getNumberFormat()->setFormatCode('m/d/yyyy');
         }
         $sheet->getStyle($this->col('total').self::FIRST_DATA_ROW.':'.$this->col('total').$last)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F4F4F4');
-        for ($r = self::FIRST_DATA_ROW; $r < $row; $r += 2) {
-            // Light banding on every other row keeps long lists readable (Total Value keeps its own grey).
-            $sheet->getStyle($this->col('num').$r.':'.$this->col('qty').$r)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F7F9FC');
-            $sheet->getStyle($this->col('classification').$r.':'.$this->col('photo').$r)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F7F9FC');
+        $this->banding($sheet, $row);
+    }
+
+    /**
+     * Light banding on every other row keeps long lists readable (Total Value keeps its own grey). Cells with the same
+     * look share one style, so each look is coloured once: styling row by row took 10 seconds for 8,900 assets.
+     */
+    private function banding($sheet, int $end): void
+    {
+        $banded = [];
+        for ($r = self::FIRST_DATA_ROW; $r < $end; $r += 2) {
+            foreach (self::COLUMNS as $key => [$letter]) {
+                if ($key === 'total') {
+                    continue;
+                }
+                $cell = $sheet->getCell($letter.$r);
+                $look = $cell->getXfIndex();
+                if (! isset($banded[$look])) {
+                    $sheet->getStyle($letter.$r)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F7F9FC');
+                    $banded[$look] = $sheet->getCell($letter.$r)->getXfIndex();
+                }
+                $sheet->getCell($letter.$r)->setXfIndex($banded[$look]);
+            }
         }
     }
 

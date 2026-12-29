@@ -42,6 +42,30 @@ class BrokenAssetPhotos
         }
     }
 
+    /** The Add form: a new asset that is broken needs its picture too, each one of a quantity or a set its own. */
+    public static function checkNew(Request $request): void
+    {
+        $missing = [];
+        $look = function (string $field, mixed $condition, string $name) use ($request, &$missing) {
+            if (is_string($condition) && in_array(mb_strtolower(trim($condition)), self::CONDITIONS, true) && !$request->hasFile($field)) {
+                $missing[$field] = "Add a picture of {$name} that shows it is broken.";
+            }
+        };
+        $units = max(1, (int) $request->input('qty')) > 1 ? (array) $request->input('units', []) : [];
+        if (!$units) {
+            $look('image', $request->input('condition'), 'this asset');
+        }
+        foreach ($units as $i => $unit) {
+            $look("units.{$i}.image", $unit['condition'] ?? $request->input('condition'), 'asset '.($i + 1));
+        }
+        foreach ((array) $request->input('parts', []) as $i => $part) {
+            $look("parts.{$i}.image", $part['condition'] ?? null, $part['name'] ?? 'item '.($i + 1));
+        }
+        if ($missing) {
+            throw ValidationException::withMessages($missing);
+        }
+    }
+
     /** Call inside the transaction, before the new condition is saved: it also sets the asset's photo. */
     public function keep(Asset $asset, string $condition, ?UploadedFile $photo, ?AssetStaffRequest $report = null): void
     {

@@ -73,11 +73,11 @@ it('sends asset rows again only when they changed', function () {
     $asset = Asset::create(newAsset(['unit_value' => 1, 'total_value' => 1]));
     $this->actingAs(itSupervisor());
 
-    $version = $this->postJson('/admin/assets/rows/list', ['ids' => [$asset->id]])->assertOk()->assertJsonPath('0.name', 'Laptop')->headers->get('X-Rows-Version');
-    $this->postJson('/admin/assets/rows/list', ['ids' => [$asset->id], 'have' => $version])->assertNoContent();
+    $version = $this->postJson('/admin/assets/rows/list', ['part' => 0])->assertOk()->assertJsonPath('same.name', 'Laptop')->headers->get('X-Rows-Version');
+    $this->postJson('/admin/assets/rows/list', ['part' => 0, 'have' => $version])->assertNoContent();
 
     $asset->update(['name' => 'Laptop 2']);
-    $this->postJson('/admin/assets/rows/list', ['ids' => [$asset->id], 'have' => $version])->assertOk()->assertJsonPath('0.name', 'Laptop 2');
+    $this->postJson('/admin/assets/rows/list', ['part' => 0, 'have' => $version])->assertOk()->assertJsonPath('same.name', 'Laptop 2');
 });
 
 it('answers the notification check with nothing when nothing is new', function () {

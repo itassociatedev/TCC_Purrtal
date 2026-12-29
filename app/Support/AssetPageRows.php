@@ -11,13 +11,13 @@ use Illuminate\Support\Facades\DB;
 /**
  * The asset pages search, filter and total every asset in the browser. Sent all at once, 12,000 assets nearly used up
  * PHP's default memory and the page stayed blank until the last one arrived. So a page opens with its first assets and
- * the order of all of them, then asks for the rest in parts (useAssetRows.jsx).
+ * the order of all of them, then asks for the rest in parts (useAssetRows.jsx, Utils/assetRows.mjs).
  */
 final class AssetPageRows
 {
     public const PAGES = ['list', 'entry', 'missing-details', 'stickers'];
 
-    /** Assets per request. */
+    /** A part holds the assets with these ids: part 0 is 0 to 1999, part 1 is 2000 to 3999. */
     public const PART = 2000;
 
     private const ALL_AT_ONCE = 1000;
@@ -43,7 +43,7 @@ final class AssetPageRows
         };
 
         return [
-            'assetIds' => $ids,
+            'assetIds' => fn () => self::steps($ids()->all()),
             'assets' => function () use ($ids, $page, $user) {
                 $all = $ids();
 
@@ -53,6 +53,38 @@ final class AssetPageRows
                     ->unique())->all());
             },
         ];
+    }
+
+    /**
+     * One part, a list per field instead of the field names with every asset, which makes the download less than half as big.
+     * A field that is the same for the whole part is sent once.
+     *
+     * @return array{ids: list<int>, same: object, fields: object}
+     */
+    public static function part(string $page, User $user, int $part): array
+    {
+        $ids = self::query($page, $user)->whereBetween('assets.id', [$part * self::PART, ($part + 1) * self::PART - 1])->toBase()->pluck('assets.id')->all();
+        $rows = array_map(fn ($row) => $row instanceof \JsonSerializable ? $row->jsonSerialize() : (array) $row, self::rows($page, $user, $ids));
+        $same = $fields = [];
+        foreach (array_diff(array_keys($rows[0] ?? []), ['id']) as $field) {
+            $values = array_column($rows, $field);
+            $first = $values[0];
+            is_array($first) || array_filter($values, fn ($value) => $value !== $first) ? $fields[$field] = $values : $same[$field] = $first;
+        }
+
+        return ['ids' => self::steps(array_column($rows, 'id')), 'same' => (object) $same, 'fields' => (object) $fields];
+    }
+
+    /** The first id, then the difference to the one before: mostly small repeating numbers, which compress to almost nothing. */
+    private static function steps(array $ids): array
+    {
+        $before = 0;
+
+        return array_map(function ($id) use (&$before) {
+            [$step, $before] = [$id - $before, $id];
+
+            return $step;
+        }, $ids);
     }
 
     /** The given assets, in the page's order, without any the user may not see. */

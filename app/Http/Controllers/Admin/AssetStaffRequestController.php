@@ -158,6 +158,7 @@ class AssetStaffRequestController extends Controller
             }
             if ($row->ticket_id) {
                 app(AssetTickets::class)->record($row, 'asset_return_declined', "Return declined: {$data['resolution_note']}");
+                app(AssetTickets::class)->finishReturn($row, "Return declined: {$data['resolution_note']}");
             }
 
             $this->log($request, $row, match ($data['status']) {
@@ -223,6 +224,7 @@ class AssetStaffRequestController extends Controller
 
             $this->closeHandoffs($row);
             app(AssetTickets::class)->record($row, 'asset_return_confirmed', "Return confirmed. The asset was received and is now In Storage. Condition: {$data['condition_on_return']}.");
+            app(AssetTickets::class)->finishReturn($row, "The asset was received and is now In Storage. Condition: {$data['condition_on_return']}.", $ctx->requestedBy);
             $this->log($request, $row, "confirmed as returned (condition: {$data['condition_on_return']})");
         });
 

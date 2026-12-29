@@ -173,4 +173,37 @@ class AssetDirectPhotoTest extends TestCase
         Storage::disk('local')->assertExists($photo->temporary_path);
         $this->assertSame('Chair', $this->asset->fresh()->name);
     }
+
+    public function test_photo_submissions_learns_which_photos_of_a_group_were_saved(): void
+    {
+        $this->oneDrive(1);
+        $sender = $this->signInAs('IT Associate');
+        $photo = function (string $tag) use ($sender) {
+            $asset = Asset::firstOrCreate(['asset_tag' => $tag], ['name' => 'Desk', 'branch' => 'Makati', 'condition' => 'Good', 'asset_status' => 'New', 'qty' => 1, 'unit_value' => 0]);
+
+            return AssetPhotoSubmission::create(['asset_id' => $asset->id, 'submission_type' => 'photo_update', 'submitted_by' => $sender->id, 'temporary_path' => $this->photo()->store('pending', 'local')]);
+        };
+        $good = $photo('MKT-00001');
+        $gone = $photo('MKT-00002');
+        $gone->asset->delete();
+
+        $this->signInAs('IT Supervisor');
+        $answer = $this->postJson(route('asset-photo-review.bulk-decide'), ['ids' => AssetPhotoSubmission::pluck('id')->all(), 'decision' => 'approved'])->assertOk()->json();
+        $this->assertSame(1, $answer['processed']);
+        $this->assertFalse($answer['unreachable']);
+        $this->assertSame('approved', $good->fresh()->status);
+    }
+
+    public function test_photo_submissions_is_told_to_stop_when_onedrive_does_not_answer(): void
+    {
+        $drive = \Mockery::mock(OneDriveAssetPhotoService::class);
+        $drive->shouldReceive('upload')->once()->andThrow(new \Illuminate\Http\Client\ConnectionException('no answer'));
+        $this->app->instance(OneDriveAssetPhotoService::class, $drive);
+        $sender = $this->signInAs('IT Associate');
+        $photo = AssetPhotoSubmission::create(['asset_id' => $this->asset->id, 'submission_type' => 'photo_update', 'submitted_by' => $sender->id, 'temporary_path' => $this->photo()->store('pending', 'local')]);
+
+        $this->signInAs('IT Supervisor');
+        $this->postJson(route('asset-photo-review.bulk-decide'), ['ids' => [$photo->id], 'decision' => 'approved'])->assertOk()->assertJson(['processed' => 0, 'unreachable' => true]);
+        $this->assertSame('pending', $photo->fresh()->status);
+    }
 }

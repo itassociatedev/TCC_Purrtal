@@ -131,6 +131,8 @@ export default function FlashMessage() {
                     </div>
 
                     <button
+                        type="button"
+                        aria-label="Close message"
                         onClick={() => setVisible(false)}
                         className="absolute top-4 right-3 text-gray-400 hover:text-gray-600 focus:outline-none"
                     >

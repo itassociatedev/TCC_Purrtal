@@ -11,6 +11,7 @@ use App\Models\AssetAssignment;
 use App\Models\AssetStaffRequest;
 use App\Models\SystemLog;
 use App\Models\User;
+use App\Services\ArchivedAssetSets;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetArchiver;
 use App\Services\AssetChangeApprovalService;
@@ -186,7 +187,8 @@ class AssetArchiveController extends Controller
         );
 
         $leftOut = 0;
-        DB::transaction(function () use ($archivedAsset, &$leftOut) {
+        $setNote = '';
+        DB::transaction(function () use ($archivedAsset, &$leftOut, &$setNote) {
             $archivedAsset = ArchivedAsset::query()->lockForUpdate()->findOrFail($archivedAsset->id);
             abort_if(
                 Asset::where('asset_tag', $archivedAsset->asset_tag)->exists(),
@@ -203,6 +205,7 @@ class AssetArchiveController extends Controller
                 $attributes['accountability_snapshot'],
                 $attributes['photo_submissions_snapshot'],
                 $attributes['import_item_ids_snapshot'],
+                $attributes['set_snapshot'],
                 $attributes['archived_by'],
                 $attributes['archive_requested_by'],
                 $attributes['archive_reason'],
@@ -233,6 +236,7 @@ class AssetArchiveController extends Controller
                 $leftOut = count($holders['ids']) - app(AssetAccountabilityService::class)
                     ->giveBack($asset, $holders, AccountabilityContext::fromRequest(request(), 'restore'));
             }
+            $setNote = app(ArchivedAssetSets::class)->restore($archivedAsset, $asset->refresh(), AccountabilityContext::fromRequest(request(), 'restore'));
             $this->moveStaffRequests($archivedAsset, $asset);
             AssetChangeApprovalService::assetRestored((int) $archivedAsset->source_asset_id, $asset->id);
             $archivedAsset->delete();
@@ -249,7 +253,7 @@ class AssetArchiveController extends Controller
             Storage::disk('local')->delete($archivedAsset->archive_proof_path);
         }
 
-        return back()->with('success', 'Asset restored to the overview.'.($leftOut
+        return back()->with('success', 'Asset restored to the overview.'.$setNote.($leftOut
             ? " {$leftOut} earlier holder(s) no longer have an account and were left out. Check who is accountable for it now."
             : ''));
     }

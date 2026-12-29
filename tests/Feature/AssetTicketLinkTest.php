@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Asset;
 use App\Models\AssetChangeRequest;
+use App\Models\AssetDropdownOption;
 use App\Models\AssetPhotoSubmission;
 use App\Models\AssetStaffRequest;
 use App\Models\Branch;
@@ -259,8 +260,10 @@ class AssetTicketLinkTest extends TestCase
         $this->assertSame([null, 'In Storage', 'Fair'], [$asset->user_id, $asset->asset_status, $asset->condition]);
         $this->assertTrue($ticket->activities()->where('type', 'asset_return_confirmed')->exists());
 
-        $this->work($ticket, $this->associate, 'resolve')->assertSessionHasNoErrors();
+        // The ticket is finished together with the return, for the person who worked on it.
         $this->assertSame(['resolved', 'resolved'], [$ticket->fresh()->status, $row->fresh()->status]);
+        $this->assertSame($this->associate->id, $ticket->fresh()->sla_state['resolved_by']);
+        $this->assertSame('The asset was received and is now In Storage. Condition: Fair.', $ticket->fresh()->sla_state['resolution_documentation']['resolution_details']);
     }
 
     public function test_a_return_the_approver_rejects_goes_back_to_the_ticket_with_the_reason(): void
@@ -297,10 +300,9 @@ class AssetTicketLinkTest extends TestCase
         $this->assertTrue($ticket->activities()->where('type', 'asset_return_declined')->where('message', 'Return declined: Still needed.')->exists());
         $this->assertTrue($this->employee->notifications()->get()->contains(fn ($n) => str_contains($n->data['message'] ?? '', 'Return declined: Still needed.')));
 
-        // Finishing the ticket afterwards does not change the decision.
-        $this->work($ticket, $this->leader, 'acknowledge')->assertSessionHasNoErrors();
-        $this->work($ticket, $this->leader, 'resolve')->assertSessionHasNoErrors();
-        $this->assertSame('rejected', $row->fresh()->status);
+        // Nobody opened the ticket yet. It is finished with the decision, which stays as it was.
+        $this->assertSame(['resolved', $this->leader->id], [$ticket->fresh()->status, $ticket->fresh()->assigned_to]);
+        $this->assertSame(['rejected', 'Still needed.'], [$row->fresh()->status, $row->fresh()->resolution_note]);
     }
 
     public function test_the_evp_who_cannot_open_tickets_still_handles_returns_in_asset_approvals(): void
@@ -320,6 +322,35 @@ class AssetTicketLinkTest extends TestCase
         $this->post(route('admin.assets.confirm-return', $row), ['condition_on_return' => 'Good'])->assertSessionHasNoErrors();
         $this->assertSame('resolved', $row->fresh()->status);
         $this->assertTrue($this->employee->notifications()->get()->contains(fn ($n) => str_contains($n->data['message'] ?? '', 'Return confirmed.')));
+        // Nobody from IT worked on it, so its ticket waits for IT.
+        $this->assertSame(['not_started', null], [$row->ticket->fresh()->status, $row->ticket->fresh()->assigned_to]);
+    }
+
+    public function test_an_asset_someone_holds_cannot_become_disposed_from_its_ticket(): void
+    {
+        [, $ticket] = $this->report('issue');
+        AssetDropdownOption::firstOrCreate(['type' => 'status', 'value' => 'Disposed']);
+        $this->work($ticket, $this->leader, 'assign')->assertSessionHasNoErrors();
+        $this->work($ticket, $this->associate, 'acknowledge')->assertSessionHasNoErrors();
+        $this->work($ticket, $this->associate, 'resolve', ['asset_condition' => 'Good', 'asset_status' => 'Disposed'])
+            ->assertSessionHasErrors(['asset_status' => 'Someone still holds this asset, so it cannot be Disposed. Return or unassign it first.']);
+        $this->assertSame([0, 'in_progress'], [AssetChangeRequest::count(), $ticket->fresh()->status]);
+    }
+
+    public function test_looking_at_pages_does_not_use_up_the_limit_for_reports(): void
+    {
+        $this->actingAs($this->employee);
+        for ($i = 0; $i < 25; $i++) {
+            $this->getJson(route('notifications.ticketing-feed'));
+        }
+        $this->report('issue');
+        $this->report('return');
+
+        for ($i = 0; $i < 20; $i++) {
+            $last = $this->from(route('staff.assets.index'))->withHeader('X-Inertia', 'true')->post(route('staff.assets.issues.store', $this->asset), []);
+        }
+        $last->assertRedirect(route('staff.assets.index'))->assertSessionHasErrors('request');
+        $this->assertStringContainsString('Too many tries', session('errors')->first('request'));
     }
 
     public function test_a_return_ticket_can_be_resolved_once_the_asset_left_the_employee_another_way(): void

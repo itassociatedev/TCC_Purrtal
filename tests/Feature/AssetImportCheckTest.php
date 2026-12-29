@@ -224,4 +224,43 @@ class AssetImportCheckTest extends TestCase
             ->assertSessionHasErrors(['batch' => 'Every asset of this import was changed or archived after it, so there is nothing left to archive. Nothing was changed.']);
         $this->assertSame('completed', AssetImportBatch::sole()->status);
     }
+
+    public function test_only_our_own_branch_codes_have_tag_ranges(): void
+    {
+        $check = $this->check('IT-2024-050,Laptop,Makati,Good,,,1,100,,,', 'MKT-00004-00006,Chair,Makati,Good,,,1,100,,,')->assertJson(['created' => 4, 'problem_count' => 0]);
+        $this->assertStringContainsString('Row 3 has the tag MKT-00004-00006, a range, so it makes 3 assets: MKT-00004 to MKT-00006.', implode(' ', $check->json('notes')));
+
+        $this->import(['file' => $this->file('IT-2024-050,Laptop,Makati,Good,,,1,100,,,', 'MKT-00004-00006,Chair,Makati,Good,,,1,100,,,')])->assertSessionHasNoErrors();
+        $this->assertSame(['IT-2024-050', 'MKT-00004', 'MKT-00005', 'MKT-00006'], Asset::orderBy('asset_tag')->pluck('asset_tag')->all());
+    }
+
+    public function test_a_word_is_not_a_price_and_never_replaces_one(): void
+    {
+        Asset::create(['name' => 'Laptop', 'asset_tag' => 'MKT-00001', 'branch' => 'Makati', 'condition' => 'Good', 'qty' => 1, 'unit_value' => 556]);
+        $this->assertStringContainsString('Unit value "abc" is not a price.', $this->check('MKT-00001,Laptop,Makati,Good,,,1,abc,,,')->assertJson(['problem_count' => 1, 'updated' => 0])->json('problems.0.problems.0'));
+
+        $this->check('MKT-00001,Laptop,Makati,Good,,,1,TBA,,,', 'MKT-00002,Mouse,Makati,Good,,,1,Included,,,')->assertJson(['problem_count' => 0, 'updated' => 0, 'same' => 1, 'created' => 1]);
+        $this->import(['file' => $this->file('MKT-00001,Laptop,Makati,Good,,,1,TBA,,,')])->assertSessionHasNoErrors();
+        $this->assertEquals(556, Asset::sole()->unit_value);
+    }
+
+    public function test_the_check_names_the_rows_that_are_saved_differently_and_statuses_are_written_as_in_the_settings(): void
+    {
+        foreach (['In Storage', 'Disposed', 'Assigned'] as $status) {
+            AssetDropdownOption::firstOrCreate(['type' => 'status', 'value' => $status]);
+        }
+        $csv = UploadedFile::fake()->createWithContent('list.csv', "Asset Tag,Asset Name,Branch,Purchased Date,Status,Assigned Personnel\n"
+            ."MKT-00001,,Makati,,in storage,\nMKT-00002,Chair,Makati,hello,,\nMKT-00003,Desk,Makati,N/A,disposed,Nobody Known\n");
+        $warnings = $this->postJson(route('admin.assets.import-check'), ['file' => $csv, 'fallback_branch' => 'Makati'])->assertOk()->assertJson(['created' => 3, 'problem_count' => 0])->json('warnings');
+        $this->assertSame([
+            'No name, so the asset is saved as "Unnamed Asset", in 1 row(s): row 2.',
+            'The date is not a full date, so it is not saved, in 1 row(s): row 3 ("hello").',
+            'The person is not found among the employees, so the name is saved as text only, in 1 row(s): row 4 ("Nobody Known").',
+            'The row names a person, so its status becomes Assigned, in 1 row(s): row 4 ("Disposed").',
+        ], $warnings);
+        $this->assertSame(0, Asset::count());
+
+        $this->import(['file' => $csv])->assertSessionHasNoErrors();
+        $this->assertSame(['In Storage', 'New', 'Assigned'], Asset::orderBy('asset_tag')->pluck('asset_status')->all());
+    }
 }

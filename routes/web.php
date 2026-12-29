@@ -96,7 +96,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         $response->headers->set(\App\Support\LiveChanges::HEADER, $live);
 
         return $response;
-    })->middleware('throttle:30,1')->name('notifications.ticketing-feed');
+    })->middleware('throttle:30,1,ticketing-feed')->name('notifications.ticketing-feed');
 
     Route::post('/notifications/ticketing-feed/{id}/read', function (Request $request, $id) {
         NotificationController::ticketRecipient($request)->notifications()
@@ -217,8 +217,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/my-assets/accountability-pdf', [\App\Http\Controllers\Staff\MyAssetController::class, 'accountabilityPdf'])->name('staff.assets.accountability-pdf');
     Route::get('/my-assets/export-excel', [\App\Http\Controllers\Staff\MyAssetController::class, 'exportExcel'])->name('staff.assets.export-excel');
     // Staff self-service: the employee's own record, never queued for approval.
-    Route::post('/my-assets/{asset}/issues', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeIssue'])->middleware('throttle:20,1')->name('staff.assets.issues.store');
-    Route::post('/my-assets/{asset}/return-requests', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeReturn'])->middleware('throttle:20,1')->name('staff.assets.return-requests.store');
+    Route::post('/my-assets/{asset}/issues', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeIssue'])->middleware('throttle:20,1,asset-issue')->name('staff.assets.issues.store');
+    Route::post('/my-assets/{asset}/return-requests', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeReturn'])->middleware('throttle:20,1,asset-return')->name('staff.assets.return-requests.store');
     Route::post('/my-assets/assignments/{assignment}/acknowledge', [\App\Http\Controllers\Staff\AssetAcknowledgmentController::class, 'store'])->name('staff.assets.acknowledge');
     // Asset Photo Routes - both unprefixed and admin-prefixed for compatibility
     Route::post('/asset-photos', [\App\Http\Controllers\AssetPhotoController::class, 'submit'])->name('asset-photos.submit');

@@ -130,6 +130,7 @@ class AssetPhotoController extends Controller
 
         $processed = 0;
         $failed = [];
+        $unreachable = false;
         $submissions = AssetPhotoSubmission::whereIn('id', $data['ids'])->where('status', 'pending')->get();
         foreach ($submissions as $submission) {
             $label = $submission->asset?->asset_tag ?? $submission->asset_data['asset_tag'] ?? 'Submission '.$submission->id;
@@ -140,13 +141,18 @@ class AssetPhotoController extends Controller
             $error = $this->applyDecision($submission, $data['decision'], $data['reason'] ?? null, $user->id, AssetAccess::decidingOnBehalfOf($user, $submission));
             if ($error) {
                 $failed[] = $label.': '.$error;
-                if ($error === self::ONEDRIVE_UNREACHABLE) {
+                if ($unreachable = $error === self::ONEDRIVE_UNREACHABLE) {
                     break; // The rest would each wait for the same timeout.
                 }
             } else {
                 $this->closeHandoffs($submission, $data['decision']);
                 $processed++;
             }
+        }
+
+        // Photo submissions sends its ticked photos a few at a time, to show how far it is.
+        if ($request->wantsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['processed' => $processed, 'failed' => $failed, 'unreachable' => $unreachable]);
         }
 
         if ($failed) {

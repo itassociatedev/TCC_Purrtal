@@ -65,8 +65,9 @@ it('sends the same row as the asset list itself', function () {
     LiveChanges::announce();
 
     foreach (App\Support\AssetPageRows::PAGES as $page) {
-        $row = $this->postJson(route('admin.assets.rows', $page), ['ids' => [$asset->id]])->assertOk()->json();
-        expect($this->getJson(route('admin.assets.live', ['page' => $page, 'since' => $mark]))->json('rows'))->toBe($row);
+        $part = $this->postJson(route('admin.assets.rows', $page), ['part' => 0])->assertOk()->json();
+        $row = ['id' => $asset->id] + $part['same'] + array_map(fn ($values) => $values[0], $part['fields']);
+        expect($this->getJson(route('admin.assets.live', ['page' => $page, 'since' => $mark]))->json('rows'))->toEqual([$row]);
     }
 });
 
