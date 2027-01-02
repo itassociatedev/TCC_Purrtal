@@ -23,25 +23,6 @@ export const setPrices = (main, parts) => {
     return { set: price(main), separate, total: price(main) + separate };
 };
 
-/** The assets that can still go under this main item: same branch, and not in a set yet. */
-export const canJoin = (main, assets) => {
-    const taken = new Set(assets.map(asset => asset.set_main_id).filter(Boolean));
-    return assets.filter(asset => asset.id !== main.id && asset.branch === main.branch && !asset.set_main_id && !taken.has(asset.id));
-};
-
-/** How many assets each set has, by the id of its main item. Counted once for the whole list, so rows need no search of their own. */
-export const setSizes = assets => {
-    const ids = new Set(assets.map(asset => asset.id));
-    const sizes = new Map();
-    assets.forEach(({ set_main_id: main }) => {
-        if (main) sizes.set(main, (sizes.get(main) ?? (ids.has(main) ? 1 : 0)) + 1);
-    });
-    return sizes;
-};
-
-/** The number of assets in this asset's set, or 0 when it is not in one. */
-export const setSize = (asset, sizes) => sizes.get(asset?.set_main_id || asset?.id) || 0;
-
 /** All assets of the set this asset is in, main item first. */
 export const setMembers = (asset, assets) => {
     const mainId = asset.set_main_id || asset.id;

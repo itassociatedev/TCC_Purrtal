@@ -87,7 +87,7 @@ export default function useAssetRows(page, first, steps) {
 
     useLive(['assets'], async marks => {
         const { data } = await window.axios.get(route('admin.assets.live', page), { params: { since: marks.assets }, background: true, timeout: 30000 });
-        const next = data.full ? null : applyChanges(page, order.current, rowsById, data);
+        const next = data.full ? null : applyChanges(order.current, rowsById, data);
         if (!next) return reloadProps(['assets', 'assetIds']); // too much changed, or something slipped through: read the list again
         if (data.rows.length || next.length !== order.current.length) {
             order.current = next;

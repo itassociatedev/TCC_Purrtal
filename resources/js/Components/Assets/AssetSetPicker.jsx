@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import AssetPicker from '@/Components/Assets/AssetPicker';
 import InputError from '@/Components/InputError';
 
-/** Add Asset forms: put the new asset under a main item, which then decides its holder and place. */
+/** Add Asset forms: put the new asset under a main item, which then decides its holder and place. Without `assets` the server is searched. */
 export default function AssetSetPicker({ assets, mainId, errors = {}, onChange }) {
-    const main = assets.find(asset => asset.id === mainId);
+    const [picked, setPicked] = useState(null);
+    const main = [picked, ...(assets || [])].find(asset => asset && asset.id === mainId);
 
     return (
         <div className="rounded-lg border border-indigo-100 bg-indigo-50/40 p-4">
@@ -19,12 +21,16 @@ export default function AssetSetPicker({ assets, mainId, errors = {}, onChange }
             ) : (
                 <AssetPicker
                     label="Part of a set? (Optional)"
-                    assets={assets.filter(asset => !asset.set_main_id)}
+                    assets={assets?.filter(asset => !asset.set_main_id)}
+                    find={assets ? null : { as: 'main' }}
                     picked={[]}
-                    onPick={asset => onChange({
-                        set_main_id: asset.id, branch: asset.branch, department: '', area: '',
-                        accountability_type: 'individual', user_id: '', user_ids: [], team_leader_id: '', excluded_user_ids: null,
-                    })}
+                    onPick={asset => {
+                        setPicked(asset);
+                        onChange({
+                            set_main_id: asset.id, branch: asset.branch, department: '', area: '',
+                            accountability_type: 'individual', user_id: '', user_ids: [], team_leader_id: '', excluded_user_ids: null,
+                        });
+                    }}
                 />
             )}
             <InputError message={errors.set_main_id || errors.asset} className="mt-2" />

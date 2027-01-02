@@ -68,10 +68,10 @@ test('waits in a hidden tab, and while the page is in use or blocked', async () 
 test('puts changed, new and removed assets in place', () => {
     const row = (id, created_at, asset_tag) => ({ id, created_at, asset_tag });
     const rows = new Map([row(3, '2026-03', 'C'), row(2, '2026-02', 'A'), row(1, '2026-01', 'B')].map(one => [one.id, one]));
-    const order = applyChanges('list', [3, 2, 1], rows, { rows: [{ ...row(2, '2026-02', 'A'), name: 'New name' }, row(4, '2026-04', 'D')], gone: [1], total: 3 });
-    assert.deepEqual(order, [4, 3, 2]);
+    const order = applyChanges([2, 1, 3], rows, { rows: [{ ...row(2, '2026-02', 'A'), name: 'New name' }, row(4, '2026-04', 'D')], gone: [1], total: 3 });
+    assert.deepEqual(order, [2, 3, 4]);
     assert.equal(rows.get(2).name, 'New name');
     assert.ok(!rows.has(1));
-    assert.deepEqual(applyChanges('stickers', [2, 3], rows, { rows: [row(5, null, 'B')], gone: [], total: 3 }), [2, 5, 3]);
-    assert.equal(applyChanges('list', [4, 3, 2], rows, { rows: [], gone: [], total: 9 }), null);
+    assert.deepEqual(applyChanges([2, 3], rows, { rows: [row(5, null, 'B')], gone: [], total: 3 }), [2, 5, 3]);
+    assert.equal(applyChanges([2, 3, 4], rows, { rows: [], gone: [], total: 9 }), null);
 });

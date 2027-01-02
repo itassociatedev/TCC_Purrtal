@@ -78,8 +78,9 @@ class AssetAccessControlTest extends TestCase
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->component('Admin/Assets')
-                ->has('assets', 1)
-                ->where('assets.0.id', $mine->id)
+                ->where('found.total', 1)
+                ->has('found.rows', 1)
+                ->where('found.rows.0.id', $mine->id)
                 ->where('access.readOnly', true));
 
         $this->post(route('admin.assets.store'), $this->newAssetPayload())->assertForbidden();
@@ -98,11 +99,11 @@ class AssetAccessControlTest extends TestCase
         }
         Asset::insert($row(1, 'Alabang', 'ALB'));
         $hidden = Asset::where('asset_tag', 'ALB-00001')->value('id');
-        $changed = Asset::where('asset_tag', 'MKT-00007')->first();
+        $changed = Asset::where('asset_tag', 'MKT-00700')->first();
         $changed->update(['name' => 'Just renamed']);
 
         $props = null;
-        $this->actingAs($this->userWithPosition('Clinic Operations Manager - Makati'))->get(route('admin.assets.index'))->assertOk()
+        $this->actingAs($this->userWithPosition('Inventory Assistant - Makati', 'Inventory'))->get(route('admin.assets.entry'))->assertOk()
             ->assertInertia(function ($page) use (&$props) {
                 $props = $page->toArray()['props'];
 
@@ -115,13 +116,14 @@ class AssetAccessControlTest extends TestCase
         $this->assertNotContains($hidden, $ids);
 
         $parts = array_unique(array_map(fn ($id) => intdiv($id, 2000), $ids));
-        $sent = array_merge(...array_map(fn ($part) => $this->idsFrom($this->postJson(route('admin.assets.rows', 'list'), ['part' => $part])->assertOk()->json('ids')), $parts));
+        $sent = array_merge(...array_map(fn ($part) => $this->idsFrom($this->postJson(route('admin.assets.rows', 'entry'), ['part' => $part])->assertOk()->json('ids')), $parts));
         $this->assertEqualsCanonicalizing($ids, $sent); // everything, and nothing of another branch
-        $this->postJson(route('admin.assets.rows', 'list'), ['part' => -1])->assertUnprocessable();
+        $this->postJson(route('admin.assets.rows', 'entry'), ['part' => -1])->assertUnprocessable();
+        $this->actingAs($this->userWithPosition('Clinic Operations Manager - Makati'));
         $this->postJson(route('admin.assets.rows', 'missing-details'), ['part' => 0])->assertForbidden();
 
         $this->actingAs($this->userWithPosition('Cashier Assistant'));
-        foreach (['list', 'entry', 'missing-details', 'stickers'] as $page) {
+        foreach (['entry', 'missing-details', 'stickers'] as $page) {
             $this->postJson(route('admin.assets.rows', $page), ['part' => 0])->assertForbidden();
         }
     }
@@ -142,9 +144,8 @@ class AssetAccessControlTest extends TestCase
             $this->assertEqualsCanonicalizing([$main->id, $part->id], array_column($rows, 'id')); // not the one in another branch
         }
         // The same row the asset list gets.
-        $list = $this->postJson(route('admin.assets.rows', 'list'), ['part' => intdiv($main->id, 2000)])->assertOk()->json();
-        $row = ['id' => $main->id] + $list['same'];
-        foreach ($list['fields'] as $field => $values) $row[$field] = $values[array_search($main->id, $this->idsFrom($list['ids']), true)];
+        $row = $this->postJson(route('admin.assets.search'), ['only' => (string) $main->id, 'limit' => 1])->assertOk()->json('rows.0');
+        $this->assertSame(2, $row['set_size']);
         $this->assertEquals($row, collect($rows)->firstWhere('id', $main->id));
         $this->assertSame([$other->id], array_column($this->getJson(route('admin.assets.details', $other))->json(), 'id'));
         $this->getJson(route('admin.assets.details', $moved))->assertForbidden();

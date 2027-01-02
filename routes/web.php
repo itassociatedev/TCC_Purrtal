@@ -547,6 +547,8 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/staff-requests/{staffRequest}/confirm-return', [\App\Http\Controllers\Admin\AssetStaffRequestController::class, 'confirmReturn'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.confirm-return');
     Route::post('/assets/assignments/{assignment}/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paper'])->name('.assets.assignments.acknowledge-paper');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
+    Route::post('/assets/search', [\App\Http\Controllers\Admin\AssetController::class, 'search'])->name('.assets.search');
+    Route::get('/assets/pick', [\App\Http\Controllers\Admin\AssetController::class, 'pick'])->name('.assets.pick');
     Route::post('/assets/rows/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'rows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.rows');
     Route::get('/assets/live/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'changedRows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.live');
     Route::get('/assets/approvals/count', fn (\Illuminate\Http\Request $request) => ['count' => \App\Support\AssetAccess::pendingApprovalCount($request->user())])->name('.assets.approvals.count');

@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import Modal from '@/Components/Modal';
 import SecondaryButton from '@/Components/SecondaryButton';
+import { LoadingRows } from '@/Components/Assets/Loading';
 import { setMembers } from '@/Utils/assetSets.mjs';
 
 /** Shown only on an asset that is in a set. Opens the window below. */
@@ -21,13 +22,15 @@ export default function AssetSetModal({ asset, assets, onClose, onOpen }) {
     if (asset) shown.current = asset;
     const current = shown.current;
     const items = current ? setMembers(current, assets) : [];
+    const loading = current?.set_size > 1 && items.length < 2;
 
     return (
         <Modal show={Boolean(asset)} onClose={onClose} maxWidth="lg">
             <div className="p-6">
-                <h2 className="text-xl font-black text-gray-900">Assets in this set ({items.length})</h2>
+                <h2 className="text-xl font-black text-gray-900">Assets in this set ({loading ? current.set_size : items.length})</h2>
                 <p className="mt-1 text-sm text-gray-600">Choose an asset to see its details.</p>
-                <ul className="mt-4 max-h-[60vh] space-y-2 overflow-y-auto">
+                {loading && <LoadingRows rows={current.set_size} label="Loading the set…" className="mt-4" />}
+                <ul hidden={loading} className="mt-4 max-h-[60vh] space-y-2 overflow-y-auto">
                     {items.map(item => (
                         <li key={item.id}>
                             <button type="button" onClick={() => onOpen(item)} className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left hover:border-indigo-300 hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${item.id === current.id ? 'border-indigo-200 bg-indigo-50' : 'border-gray-200'}`}>

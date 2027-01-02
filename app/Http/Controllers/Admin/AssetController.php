@@ -24,8 +24,8 @@ use App\Services\ImageOptimizer;
 use App\Services\TicketAccess;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
-use App\Support\AssetListRows;
 use App\Support\AssetPageRows;
+use App\Support\AssetSearch;
 use App\Support\AssetRules;
 use App\Support\ImportRowCheck;
 use App\Support\SharedTeam;
@@ -96,7 +96,7 @@ class AssetController extends Controller
         $users = $this->pickerUsers();
 
         return Inertia::render('Admin/Assets', [
-            ...AssetPageRows::props('list', $user),
+            'found' => fn () => AssetSearch::first($user),
             // Paper acknowledgments: only users who may assign assets directly.
             'acknowledgmentEnabled' => (bool) config('asset-accountability.acknowledgment_enabled', false),
             'canRecordPaperAcknowledgment' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
@@ -109,6 +109,39 @@ class AssetController extends Controller
             'canArchiveAssets' => AssetAccess::allows($user, AssetAccess::ARCHIVE),
             'access' => AssetAccess::capabilities($user),
         ]);
+    }
+
+    /** The Asset List asks for what it shows: one page of the matches, and the totals, ids or filter choices when it needs them. */
+    public function search(Request $request)
+    {
+        abort_unless(AssetAccess::allows($request->user(), AssetAccess::VIEW_LIST), 403);
+        $asked = $request->validate([
+            'filters' => 'nullable|array',
+            'filters.*' => 'nullable|string|max:255',
+            'filters.customStartDate' => 'nullable|date_format:Y-m-d',
+            'filters.customEndDate' => 'nullable|date_format:Y-m-d',
+            'sort' => 'nullable|array',
+            'sort.col' => 'nullable|string|max:40',
+            'sort.direction' => 'nullable|in:asc,desc',
+            'only' => 'nullable|string', // one text: checking thousands of ids one by one takes seconds
+            'offset' => 'nullable|integer|min:0',
+            'limit' => 'nullable|integer|min:0|max:'.AssetSearch::MOST_ROWS,
+            'ids' => 'nullable|boolean',
+            'totals' => 'nullable|boolean',
+            'choices' => 'nullable|boolean',
+        ]);
+        if (isset($asked['only'])) $asked['only'] = array_map('intval', explode(',', $asked['only']));
+
+        return response()->json(AssetSearch::answer($request->user(), $asked));
+    }
+
+    /** Assets that can be put in a set, for the search box in the set fields. */
+    public function pick(Request $request)
+    {
+        abort_unless(AssetAccess::allows($request->user(), AssetAccess::VIEW_LIST), 403);
+        $asked = $request->validate(['search' => 'required|string|max:255', 'as' => 'required|in:main,part', 'branch' => 'nullable|string|max:255', 'except' => 'nullable|integer']);
+
+        return response()->json(AssetSearch::pick($request->user(), $asked['search'], $asked['as'], $request->has('branch') ? (string) $request->input('branch') : null, (int) ($asked['except'] ?? 0)));
     }
 
     /** One part of a page's assets, only those the user may see. */
@@ -677,8 +710,7 @@ class AssetController extends Controller
         $main = DB::table('asset_set_items')->where('asset_id', $asset->id)->value('main_asset_id') ?? $asset->id;
         $set = DB::table('asset_set_items')->where('main_asset_id', $main)->pluck('asset_id')->push($main);
 
-        return response()->json(AssetListRows::for(Asset::query()->visibleTo($user)
-            ->where(fn ($query) => $query->whereKey($asset->id)->orWhere(fn ($others) => $others->active()->whereIn('assets.id', $set)))));
+        return response()->json(AssetSearch::rows($user, $set->prepend($asset->id)->map(fn ($id) => (int) $id)->unique()->all()));
     }
 
     /** Accountability history of one asset, newest first. Same visibility as the asset overview. */

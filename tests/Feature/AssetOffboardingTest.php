@@ -150,7 +150,7 @@ class AssetOffboardingTest extends TestCase
         $this->actingAs($this->admin())->get(route('admin.assets.index'))
             ->assertOk()
             ->assertInertia(function ($page) use ($member, $leader) {
-                $assets = collect($page->toArray()['props']['assets'])->keyBy('asset_tag');
+                $assets = collect($page->toArray()['props']['found']['rows'])->keyBy('asset_tag');
                 $this->assertSame([$member->name], $assets['MKT-00001']['disabled_holders']);
                 $this->assertFalse($assets['MKT-00001']['needs_new_leader']);
                 $this->assertSame([$leader->name], $assets['MKT-00002']['disabled_holders']);

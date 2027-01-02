@@ -9,13 +9,14 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The asset pages search, filter and total every asset in the browser. Sent all at once, 12,000 assets nearly used up
- * PHP's default memory and the page stayed blank until the last one arrived. So a page opens with its first assets and
- * the order of all of them, then asks for the rest in parts (useAssetRows.jsx, Utils/assetRows.mjs).
+ * Asset Entry, Missing Details and Print Asset Stickers search every asset in the browser; the Asset List does not
+ * (AssetSearch). Sent all at once, 12,000 assets nearly used up PHP's default memory and the page stayed blank until the
+ * last one arrived. So a page opens with its first assets and the order of all of them, then asks for the rest in parts
+ * (useAssetRows.jsx, Utils/assetRows.mjs).
  */
 final class AssetPageRows
 {
-    public const PAGES = ['list', 'entry', 'missing-details', 'stickers'];
+    public const PAGES = ['entry', 'missing-details', 'stickers'];
 
     /** A part holds the assets with these ids: part 0 is 0 to 1999, part 1 is 2000 to 3999. */
     public const PART = 2000;
@@ -27,7 +28,6 @@ final class AssetPageRows
     public static function allows(string $page, User $user): bool
     {
         return match ($page) {
-            'list' => AssetAccess::allows($user, AssetAccess::VIEW_LIST),
             'entry' => AssetAccess::canOpenEntry($user),
             'missing-details' => AssetAccess::allows($user, AssetAccess::EDIT),
             'stickers' => AssetAccess::canPrintAssetStickers($user),
@@ -76,7 +76,7 @@ final class AssetPageRows
     }
 
     /** The first id, then the difference to the one before: mostly small repeating numbers, which compress to almost nothing. */
-    private static function steps(array $ids): array
+    public static function steps(array $ids): array
     {
         $before = 0;
 
@@ -93,7 +93,6 @@ final class AssetPageRows
         $query = self::query($page, $user)->whereIn('assets.id', $ids);
 
         return match ($page) {
-            'list' => AssetListRows::for($query),
             'missing-details' => AssetMissingDetailsController::rows($query),
             'stickers' => $query->toBase()->get(['id', 'name', 'asset_tag', 'branch', 'department'])->all(),
             'entry' => self::entryRows($query),
@@ -134,7 +133,6 @@ final class AssetPageRows
         $query = Asset::query()->visibleTo($user);
 
         return match ($page) {
-            'list' => $query->active()->latest()->latest('id'),
             'missing-details' => $query->active()->orderBy('asset_tag'),
             default => $query->orderBy('asset_tag'),
         };

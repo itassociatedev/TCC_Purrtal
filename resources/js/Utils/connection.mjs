@@ -20,7 +20,7 @@ let current = 'ok';
 const pathOf = config => new URL(config.url, window.location.href).pathname;
 /** A save of an asset or ticket page. */
 export const isAssetSave = config => SAVES.test(pathOf(config));
-const isRead = config => (config.method || 'get').toLowerCase() === 'get' || /\/admin\/assets\/rows\//.test(config.url);
+const isRead = config => (config.method || 'get').toLowerCase() === 'get' || /\/admin\/assets\/(rows\/|search$)/.test(config.url);
 
 export function canRepeat(config) {
     if (config.background) return false;

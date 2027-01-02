@@ -13,9 +13,8 @@ use Illuminate\Support\Facades\DB;
 use JsonSerializable;
 
 /**
- * The rows of the asset list. The list is searched, filtered and exported in the browser, so it holds every
- * asset the user may see, sent in parts (AssetPageRows). Plain query rows instead of models, and each row is
- * completed only while it is being sent: with 8,000 assets the models took about 5 seconds.
+ * The rows of the asset list and the details window (AssetSearch::rows). Plain query rows instead of models, and
+ * each row is completed only while it is being sent.
  */
 final class AssetListRows
 {
