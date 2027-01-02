@@ -460,6 +460,10 @@ class EmployeeController extends Controller
 
     public function sendActivationLink(User $user)
     {
+        if (!Auth::user()?->canEditModule('employees')) {
+            abort(403, 'You do not have permission to send account links.');
+        }
+
         // FIX: Check Status instead of checking if password exists
         if ($user->status !== 'Pending Setup') {
             return back()->with('error', 'This account is already active. Send a password reset link instead.');
@@ -476,15 +480,26 @@ class EmployeeController extends Controller
 
     public function sendResetLink(User $user)
     {
+        if (!Auth::user()?->canEditModule('employees')) {
+            abort(403, 'You do not have permission to send account links.');
+        }
+
         /** @var \Illuminate\Auth\Passwords\PasswordBroker $broker */
         $broker = Password::broker();
         $token = $broker->createToken($user);
         
         $user->notify(new AdminPasswordReset($token));
-        $user->status = 'Password Reset';
-        $user->save();
+        $this->markPasswordReset($user);
 
         return back()->with('success', 'Password reset link sent to ' . $user->email);
+    }
+
+    /** A disabled account stays disabled until its owner sets a new password from the link. */
+    private function markPasswordReset(User $user): void
+    {
+        if ($user->status !== 'Disabled') {
+            $user->update(['status' => 'Password Reset']);
+        }
     }
 
     public function toggleStatus(Request $request, User $user)
@@ -675,8 +690,7 @@ class EmployeeController extends Controller
                 // FIX: Check Status instead of checking if password exists
                 if ($user->status !== 'Pending Setup') {
                     $user->notify(new AdminPasswordReset($token));
-                    $user->status = 'Password Reset';
-                    $user->save();
+                    $this->markPasswordReset($user);
                 } else {
                     $user->notify(new AccountActivation($token));
                 }
