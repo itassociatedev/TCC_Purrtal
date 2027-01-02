@@ -118,7 +118,9 @@ class HandleInertiaRequests extends Middleware
         // One grouped query for all four notification counts, instead of four separate COUNT queries per page.
         $counts = ['portal_total' => 0, 'portal_unread' => 0, 'ticket_unread' => 0];
         if ($user) {
+            // notifications() sorts by date, and MariaDB refuses a sorted total, so drop the sorting.
             $row = $user->notifications()
+                ->reorder()
                 ->toBase()
                 ->selectRaw('SUM(CASE WHEN type <> ? THEN 1 ELSE 0 END) AS portal_total', [\App\Notifications\TicketNotification::class])
                 ->selectRaw('SUM(CASE WHEN type <> ? AND read_at IS NULL THEN 1 ELSE 0 END) AS portal_unread', [\App\Notifications\TicketNotification::class])
