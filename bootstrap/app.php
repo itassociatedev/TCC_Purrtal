@@ -30,5 +30,12 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        // A form keeps what was typed and says what to do, instead of a plain "429" page over it.
+        $exceptions->render(function (\Illuminate\Http\Exceptions\ThrottleRequestsException $e, \Illuminate\Http\Request $request) {
+            if ($request->header('X-Inertia') && ! $request->isMethod('GET')) {
+                $seconds = max(1, (int) ($e->getHeaders()['Retry-After'] ?? 60));
+
+                return back()->withErrors(['request' => "Too many tries in a short time. Wait {$seconds} seconds, then send it again. Nothing was lost."]);
+            }
+        });
     })->create();

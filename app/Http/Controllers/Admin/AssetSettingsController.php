@@ -40,12 +40,25 @@ class AssetSettingsController extends Controller
             'branchPrefixes' => Branch::orderBy('name')->get(['id', 'name', 'code']),
             'parentBranches' => Branch::orderBy('name')->get(['id', 'name']),
             'locations' => AssetBranchLocation::with('parent:id,name')->orderBy('name')->get(),
-            'options' => AssetDropdownOption::with('branch:id,name')
+            'qrUploadOn' => AssetDropdownOption::qrUploadOn(),
+            'options' => AssetDropdownOption::whereIn('type', self::OPTION_TYPES)->with('branch:id,name')
                 ->orderBy('type')
                 ->orderBy('value')
                 ->get()
                 ->each(fn (AssetDropdownOption $option) => $option->setAttribute('built_in', self::isBuiltIn($option))),
         ]);
+    }
+
+    /** Takes effect at once, without an approval, for the two who may use it. */
+    public function switchQrUpload(Request $request)
+    {
+        abort_unless(AssetAccess::canSwitchQrUpload($request->user()), 403, 'Only the IT Supervisor and the IT Admin can switch this.');
+        $on = $request->validate(['on' => ['required', 'boolean']])['on'];
+        $on ? AssetDropdownOption::where(AssetDropdownOption::QR_UPLOAD_OFF)->delete() : AssetDropdownOption::firstOrCreate(AssetDropdownOption::QR_UPLOAD_OFF);
+        $what = 'Photo upload on the QR page is '.($on ? 'on' : 'off').'.';
+        AssetAudit::log('Asset Settings', $what);
+
+        return back()->with('success', $what);
     }
 
     public function storeOption(Request $request)

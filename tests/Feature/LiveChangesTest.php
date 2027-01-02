@@ -47,7 +47,7 @@ it('sends only the assets that others changed, added or took away', function () 
     DB::table('archived_assets')->insert(['source_asset_id' => $archived->id, 'name' => 'Laptop', 'asset_tag' => 'MKT-3', 'archived_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
     LiveChanges::announce();
 
-    $answer = $this->getJson(route('admin.assets.live', ['page' => 'list', 'since' => $mark]))->assertOk()->json();
+    $answer = $this->getJson(route('admin.assets.live', ['page' => 'missing-details', 'since' => $mark]))->assertOk()->json();
     expect($answer['full'])->toBeFalse()
         ->and(collect($answer['rows'])->pluck('name', 'id')->all())->toEqual([$edited->id => 'Printer', $added->id => 'Laptop'])
         ->and($answer['gone'])->toBe([$archived->id])
@@ -55,25 +55,26 @@ it('sends only the assets that others changed, added or took away', function () 
         ->and($answer['mark'])->toBe(LiveChanges::marks()['assets'])->not->toBe($mark);
 
     // The same mark again: nothing to send.
-    $this->getJson(route('admin.assets.live', ['page' => 'list', 'since' => $answer['mark']]))->assertJson(['rows' => [], 'gone' => [], 'total' => 3]);
+    $this->getJson(route('admin.assets.live', ['page' => 'missing-details', 'since' => $answer['mark']]))->assertJson(['rows' => [], 'gone' => [], 'total' => 3]);
 });
 
-it('sends the same row as the asset list itself', function () {
+it('sends the same row as the page itself', function () {
     $asset = liveAsset('MKT-1');
     $mark = settled();
     $asset->touch();
     LiveChanges::announce();
 
     foreach (App\Support\AssetPageRows::PAGES as $page) {
-        $row = $this->postJson(route('admin.assets.rows', $page), ['ids' => [$asset->id]])->assertOk()->json();
-        expect($this->getJson(route('admin.assets.live', ['page' => $page, 'since' => $mark]))->json('rows'))->toBe($row);
+        $part = $this->postJson(route('admin.assets.rows', $page), ['part' => 0])->assertOk()->json();
+        $row = ['id' => $asset->id] + $part['same'] + array_map(fn ($values) => $values[0], $part['fields']);
+        expect($this->getJson(route('admin.assets.live', ['page' => $page, 'since' => $mark]))->json('rows'))->toEqual([$row]);
     }
 });
 
 it('asks for the whole list when it no longer knows what was missed', function () {
     liveAsset('MKT-1');
     $mark = settled();
-    $list = fn ($since) => $this->getJson(route('admin.assets.live', ['page' => 'list', 'since' => $since]))->assertOk()->json('full');
+    $list = fn ($since) => $this->getJson(route('admin.assets.live', ['page' => 'missing-details', 'since' => $since]))->assertOk()->json('full');
     expect($list('0'))->toBeTrue()->and($list('other.1'))->toBeTrue()->and($list(''))->toBeTrue();
 
     Cache::flush(); // a new version of the site clears it
@@ -88,7 +89,7 @@ it('knows what changed first after the cache was cleared', function () {
     $asset = liveAsset('MKT-1');
     LiveChanges::announce();
 
-    expect($this->getJson(route('admin.assets.live', ['page' => 'list', 'since' => $mark]))->json('rows.*.id'))->toBe([$asset->id]);
+    expect($this->getJson(route('admin.assets.live', ['page' => 'missing-details', 'since' => $mark]))->json('rows.*.id'))->toBe([$asset->id]);
 });
 
 it('announces a saved asset, also from a query, but not one that was only read', function () {
@@ -114,7 +115,7 @@ it('brings the marks with the notification check, also when there are no new not
 });
 
 it('keeps the pages it serves closed to people who may not see them', function () {
-    $this->actingAs(User::factory()->create(['status' => 'Active']))->getJson(route('admin.assets.live', ['page' => 'list', 'since' => '0']))->assertRedirect();
+    $this->actingAs(User::factory()->create(['status' => 'Active']))->getJson(route('admin.assets.live', ['page' => 'missing-details', 'since' => '0']))->assertRedirect();
     $this->getJson(route('admin.assets.approvals.count'))->assertOk()->assertExactJson(['count' => 0]);
 });
 

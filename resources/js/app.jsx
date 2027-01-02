@@ -7,6 +7,7 @@ import './bootstrap';
 import TaskProgress from './Components/Assets/TaskProgress';
 import NotificationPopups from './Components/NotificationPopups';
 import ConnectionNotice from './Components/ConnectionNotice';
+import { keptRows } from './Utils/assetRows.mjs';
 import { isAssetSave, isBusy, isLightConnection } from './Utils/connection.mjs';
 
 import { createInertiaApp, router } from '@inertiajs/react';
@@ -52,6 +53,9 @@ router.on('exception', (event) => {
 router.on('invalid', event => {
     if (event.detail.response?.status === 419 && isAssetSave(event.detail.response.config)) event.preventDefault();
 });
+
+// Signed out, on purpose or because the login ended: the next person on this device must not find the asset list.
+router.on('navigate', event => event.detail.page.props.auth?.user || keptRows.clear());
 
 if (window.isSecureContext && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('/service-worker.js').catch(() => {});

@@ -278,8 +278,8 @@ class AssetChangeApprovalService
                 $changes[] = ['label' => 'Team leader', 'names' => ($then['members'][$then['leader']] ?? 'None').' → '.($now['members'][$now['leader']] ?? 'None')];
             }
         }
-        if (!$teams && self::givesPeople($change) && ($id = $payload['user_ids'][0] ?? $payload['user_id'] ?? null)) {
-            if ($gone = User::whereKey($id)->where('status', 'Disabled')->value('name')) {
+        if (!$teams && self::givesPeople($change) && ($ids = array_filter([$payload['user_ids'][0] ?? $payload['user_id'] ?? null, ...array_column($payload['units'] ?? [], 'user_id')]))) {
+            if ($gone = User::whereKey($ids)->where('status', 'Disabled')->pluck('name')->implode(', ')) {
                 $changes[] = ['label' => 'No longer has an active account', 'names' => $gone];
             }
         }
@@ -323,17 +323,18 @@ class AssetChangeApprovalService
 
         $payload = $request->input();
         unset($payload['_token'], $payload['_method'], $payload['team_at_request']);
+        $files = array_filter(Arr::dot($request->allFiles()), fn ($file) => $file instanceof UploadedFile);
 
         // One at a time per person, so a second click cannot slip in before the first is saved.
-        return Cache::lock('asset-request-'.$request->user()->id, 60)->block(30, fn () => $this->alreadyWaiting($request, $action, $targetId, $payload)
-            ?? $this->saveNew($request, $action, $targetId, $summary, $payload));
+        return Cache::lock('asset-request-'.$request->user()->id, 60)->block(30, fn () => $this->alreadyWaiting($request, $action, $targetId, $payload, $files)
+            ?? $this->saveNew($request, $action, $targetId, $summary, $payload, $files));
     }
 
-    private function saveNew(Request $request, string $action, ?int $targetId, ?string $summary, array $payload): AssetChangeRequest
+    private function saveNew(Request $request, string $action, ?int $targetId, ?string $summary, array $payload, array $files): AssetChangeRequest
     {
         $this->tryOut($request, $action, $targetId, $payload);
 
-        return $this->saveRequest($request, $action, $targetId, $summary, $payload);
+        return $this->saveRequest($request, $action, $targetId, $summary, $payload, $files);
     }
 
     /** Requests that only change records here, so they can be done and undone before they are sent. */
@@ -364,20 +365,28 @@ class AssetChangeApprovalService
         }
     }
 
-    /** The same request, still waiting: on slow internet people send again when no answer came back. Files are not compared. */
-    private function alreadyWaiting(Request $request, string $action, ?int $targetId, array $payload): ?AssetChangeRequest
+    /** The same request, still waiting: on slow internet people send again when no answer came back. Its files must be the same too. */
+    private function alreadyWaiting(Request $request, string $action, ?int $targetId, array $payload, array $files): ?AssetChangeRequest
     {
-        if ($request->allFiles()) {
-            return null;
-        }
         // Sorted, because MySQL gives saved keys back in its own order.
         $sorted = fn (array $values) => Arr::sortRecursive(json_decode(json_encode($values), true));
 
         return AssetChangeRequest::where(['requested_by' => $request->user()->id, 'action' => $action, 'target_id' => $targetId, 'status' => 'pending'])
-            ->get()->first(fn (AssetChangeRequest $change) => $sorted(Arr::except($change->payload ?? [], ['team_at_request'])) === $sorted($payload));
+            ->get()->first(fn (AssetChangeRequest $change) => $sorted(Arr::except($change->payload ?? [], ['team_at_request'])) === $sorted($payload)
+                && self::sameFiles($change->files ?? [], $files));
     }
 
-    private function saveRequest(Request $request, string $action, ?int $targetId, ?string $summary, array $payload): AssetChangeRequest
+    /** @param  array<string, UploadedFile>  $files */
+    private static function sameFiles(array $stored, array $files): bool
+    {
+        $disk = Storage::disk('local');
+
+        return count($stored) === count($files) && collect($files)->every(fn (UploadedFile $file, string $field) => isset($stored[$field])
+            && $disk->exists($stored[$field]['path']) && $disk->size($stored[$field]['path']) === $file->getSize()
+            && hash_file('sha256', $disk->path($stored[$field]['path'])) === hash_file('sha256', $file->getRealPath()));
+    }
+
+    private function saveRequest(Request $request, string $action, ?int $targetId, ?string $summary, array $payload, array $files): AssetChangeRequest
     {
         $change = AssetChangeRequest::create([
             'requested_by' => $request->user()->id,
@@ -390,7 +399,7 @@ class AssetChangeApprovalService
 
         try {
             $change->update(['comparison' => self::comparison($change), 'payload' => $payload + array_filter(['team_at_request' => self::teams($change)])]);
-            $change->update(['files' => $this->storeFiles($request->allFiles(), $change->id)]);
+            $change->update(['files' => $this->storeFiles($files, $change->id)]);
         } catch (\Throwable $exception) {
             try {
                 Storage::disk('local')->deleteDirectory('asset-change-requests/'.$change->id);
@@ -564,7 +573,8 @@ class AssetChangeApprovalService
         if ($action === 'admin.assets.store') {
             $main = empty($payload['set_main_id']) ? null : Asset::find($payload['set_main_id']);
 
-            return $label.': '.($payload['name'] ?? 'Unnamed asset').' · '.($payload['branch'] ?? 'No branch').($main ? " · part of {$main->name} ({$main->asset_tag})" : '');
+            return $label.': '.($payload['name'] ?? 'Unnamed asset').' · '.($payload['branch'] ?? 'No branch').($main ? " · part of {$main->name} ({$main->asset_tag})" : '')
+                .(empty($payload['parts']) ? '' : Str::limit(' · set with '.implode(', ', array_column($payload['parts'], 'name')), 150));
         }
         if ($action === 'admin.assets.archived.restore') {
             $archived = $targetId ? \App\Models\ArchivedAsset::find($targetId) : null;
@@ -591,19 +601,11 @@ class AssetChangeApprovalService
         return $label;
     }
 
-    private function storeFiles(array $files, int $requestId, string $prefix = ''): array
+    /** @param  array<string, UploadedFile>  $files  by field name, such as units.0.image */
+    private function storeFiles(array $files, int $requestId): array
     {
         $stored = [];
-        foreach ($files as $key => $file) {
-            $field = $prefix === '' ? (string) $key : $prefix.'.'.$key;
-            if (is_array($file)) {
-                $stored += $this->storeFiles($file, $requestId, $field);
-                continue;
-            }
-            if (!$file instanceof UploadedFile) {
-                continue;
-            }
-
+        foreach ($files as $field => $file) {
             $path = $file->store('asset-change-requests/'.$requestId, 'local');
             if (!$path) {
                 throw new RuntimeException('An uploaded file could not be stored for approval.');

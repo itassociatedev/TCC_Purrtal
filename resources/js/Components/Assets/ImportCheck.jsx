@@ -5,7 +5,7 @@ const assets = count => `${count.toLocaleString()} ${count === 1 ? 'asset' : 'as
 
 /** What importing one file will do. Nothing is saved yet: the user corrects the file, or says what may happen. */
 export default function ImportCheck({ name, result, existing, missing, disabled, onExisting }) {
-    const { created, updated, same, changes, problems, problem_count: wrong, notes } = result;
+    const { created, updated, same, changes, problems, problem_count: wrong, warnings = [], notes } = result;
     return (
         <div className="mt-2 space-y-3 text-xs text-gray-700">
             <p className="font-semibold text-gray-900">
@@ -20,6 +20,11 @@ export default function ImportCheck({ name, result, existing, missing, disabled,
                     {wrong > problems.length && <li>and {rows(wrong - problems.length)} more.</li>}
                 </ul>
                 <p className="mt-2 text-gray-700">{wrong === 1 ? 'This row is' : 'These rows are'} left out if you import now. To include {wrong === 1 ? 'it' : 'them'}, correct the file and add it again.</p>
+            </section>}
+
+            {warnings.length > 0 && <section aria-label={`Saved differently from ${name}`} className="rounded-md border border-amber-200 bg-amber-50 p-3">
+                <h3 className="font-bold text-amber-900">Some rows are saved differently from the file</h3>
+                <ul className="mt-1 max-h-40 list-disc space-y-1 overflow-y-auto pl-4 text-gray-800">{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
             </section>}
 
             {updated > 0 && <fieldset disabled={disabled} className={`rounded-md border p-3 ${missing ? 'border-red-300' : 'border-amber-200'} bg-amber-50`}>

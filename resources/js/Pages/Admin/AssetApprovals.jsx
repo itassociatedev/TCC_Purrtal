@@ -37,7 +37,7 @@ const requestDetailGroups = [
 ];
 
 const hiddenRequestFields = new Set([
-    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'changes_accountability', 'changes_set', 'supplier_id', 'units', 'set_main_id',
+    'id', 'ids', 'user_id', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'changes_accountability', 'changes_set', 'supplier_id', 'units', 'parts', 'set_main_id',
     'file', 'image', 'image_path', 'photo_path', 'accountability_form',
     'user', 'supplier', 'created_at', 'updated_at', '_token', '_method',
     'accountable_users', 'accountableUsers', 'qr_code', 'created_by', 'needs_new_leader', 'acknowledgment_status',
@@ -98,14 +98,21 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
         .filter(([field, value]) => !displayedFields.has(field) && !hiddenRequestFields.has(field) && value !== null && value !== '')
         .map(([field, value]) => ({ label: humanizeField(field), value: displayDetailValue(field, value) }))
         .filter(detail => detail.value);
-    const units = Array.isArray(payload.units) ? payload.units.map((unit, index) => ({
+    const nameOfUser = id => relatedUsers.find(user => String(user.id) === String(id))?.name || `Employee #${id}`;
+    const ownPeople = Array.isArray(payload.units) && payload.units.some(unit => unit?.user_id);
+    // Assets of one quantity, or the items that come with the main item of a new set.
+    const listed = [
+        ...(Array.isArray(payload.units) ? payload.units : []).map(unit => (ownPeople ? { ...unit, assigned_to: unit?.user_id ? nameOfUser(unit.user_id) : 'Unassigned' } : unit)),
+        ...(Array.isArray(payload.parts) ? payload.parts : []).map((part, index) => ({ title: `Item ${index + 1} of the set`, ...part })),
+    ];
+    const units = listed.map((unit, index) => ({
         title: unit?.title || `Asset ${index + 1}`,
         total: unit?.asset_count || 0,
         values: Object.entries(unit || {})
             .filter(([field, value]) => field !== 'title' && !hiddenRequestFields.has(field) && value !== null && value !== '')
             .map(([field, value]) => ({ label: humanizeField(field), value: displayDetailValue(field, value) }))
             .filter(detail => detail.value),
-    })).filter(unit => unit.values.length > 0) : [];
+    })).filter(unit => unit.values.length > 0);
 
     if (!groupedFields.length && !additionalFields.length && !units.length && !relatedAssets.length && !relatedUsers.length && !photos.length) {
         return <p className="text-sm text-gray-500">This request has no additional field details.</p>;
@@ -181,7 +188,7 @@ function ApprovalRequestDetails({ changeId, payload = {}, relatedAssets = [], as
             </div>
             {units.length > 0 && (
                 <section>
-                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">Individual unit details</h3>
+                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">{payload.parts?.length ? 'Items of the set' : 'Details per asset'}</h3>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {units.map((unit, index) => (
                             <div key={index} className="rounded-lg border border-gray-200 bg-white p-3 sm:p-4">

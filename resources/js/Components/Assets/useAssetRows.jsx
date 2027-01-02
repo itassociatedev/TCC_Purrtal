@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import ProgressBar from '@/Components/Assets/ProgressBar';
 import useLive, { reloadProps } from '@/Utils/useLive';
 import { applyChanges } from '@/Utils/assetChanges.mjs';
-
-const PART = 2000; // App\Support\AssetPageRows::PART
+import { fewAtOnce, idsFrom, keptRows, partOf, rowsFrom } from '@/Utils/assetRows.mjs';
 
 // What this tab already received, per page. Coming back to a page shows it at once, and the server sends only the parts that changed.
 let owner = null;
@@ -17,11 +16,11 @@ function receivedFor(page, user) {
     return received.get(page);
 }
 
-/** By id, not by place in the list, so a new or edited asset changes one part and not every part after it. Newest first. */
+/** The ids of each part. By id, not by place in the list, so a new or edited asset changes one part and not every part after it. Newest first. */
 function inParts(ids) {
     const parts = new Map();
     ids.forEach(id => {
-        const number = Math.floor(id / PART);
+        const number = partOf(id);
         parts.has(number) ? parts.get(number).push(id) : parts.set(number, [id]);
     });
     return [...parts].sort(([a], [b]) => b - a);
@@ -29,12 +28,15 @@ function inParts(ids) {
 
 /**
  * Every asset of a page: it opens with the first ones and fetches the rest in parts. After a save the earlier rows stay
- * on screen until the new ones are in. `loading` is true only while some assets were never received.
+ * on screen until the new ones are in. A later visit shows the copy this device kept, and only parts that changed are sent.
+ * `loading` is true only while some assets were never received.
  * While the page is open, what others save comes in by itself, only the changed assets.
  */
-export default function useAssetRows(page, first, ids) {
+export default function useAssetRows(page, first, steps) {
+    const user = usePage().props.auth?.user?.id;
+    const ids = useMemo(() => idsFrom(steps), [steps]);
     const known = useRef(null);
-    known.current ??= receivedFor(page, usePage().props.auth?.user?.id);
+    known.current ??= receivedFor(page, user);
     const { rows: rowsById, versions } = known.current;
     const order = useRef(ids); // ids, plus what others added or took away since
     const inOrder = () => order.current.map(id => rowsById.get(id)).filter(Boolean);
@@ -53,17 +55,27 @@ export default function useAssetRows(page, first, ids) {
         (async () => {
             if (first.length >= ids.length) return;
             try {
+                if (!versions.size) {
+                    const fresh = new Set(first.map(row => row.id));
+                    for (const kept of await keptRows.read(page, user)) {
+                        rowsFrom(kept.data).forEach(row => fresh.has(row.id) || rowsById.set(row.id, row));
+                        versions.set(kept.part, kept.version);
+                    }
+                    if (stop.signal.aborted) return;
+                    if (versions.size) setState(old => ({ ...old, rows: inOrder(), complete: ids.every(id => rowsById.has(id)) }));
+                }
                 let count = 0;
-                for (const [number, part] of inParts(ids)) {
-                    const { data, status, headers } = await window.axios.post(route('admin.assets.rows', page), { ids: part, have: versions.get(number) }, { signal: stop.signal });
+                await fewAtOnce(inParts(ids), async ([number, part]) => {
+                    const { data, status, headers } = await window.axios.post(route('admin.assets.rows', page), { part: number, have: versions.get(number) }, { signal: stop.signal });
                     if (status !== 204) {
-                        const sent = new Map(data.map(row => [row.id, row]));
+                        const sent = new Map(rowsFrom(data).map(row => [row.id, row]));
                         part.forEach(id => (sent.has(id) ? rowsById.set(id, sent.get(id)) : rowsById.delete(id))); // archived or moved out of reach meanwhile
                         versions.set(number, headers['x-rows-version']);
+                        keptRows.save(page, user, number, headers['x-rows-version'], data);
                     }
                     count += part.length;
                     setState(old => ({ ...old, received: count }));
-                }
+                });
                 setState({ rows: inOrder(), received: ids.length, complete: true, failed: false });
             } catch {
                 if (!stop.signal.aborted) setState(old => ({ ...old, failed: true }));
@@ -75,7 +87,7 @@ export default function useAssetRows(page, first, ids) {
 
     useLive(['assets'], async marks => {
         const { data } = await window.axios.get(route('admin.assets.live', page), { params: { since: marks.assets }, background: true, timeout: 30000 });
-        const next = data.full ? null : applyChanges(page, order.current, rowsById, data);
+        const next = data.full ? null : applyChanges(order.current, rowsById, data);
         if (!next) return reloadProps(['assets', 'assetIds']); // too much changed, or something slipped through: read the list again
         if (data.rows.length || next.length !== order.current.length) {
             order.current = next;

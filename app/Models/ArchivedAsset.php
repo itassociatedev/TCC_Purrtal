@@ -17,6 +17,7 @@ class ArchivedAsset extends Model
             'accountability_snapshot' => 'array',
             'photo_submissions_snapshot' => 'array',
             'import_item_ids_snapshot' => 'array',
+            'set_snapshot' => 'array',
         ];
     }
 

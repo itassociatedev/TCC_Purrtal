@@ -399,6 +399,12 @@ class AssetAccess
             || preg_match('/(^|\s)it(\s|$)/i', $department) === 1;
     }
 
+    /** The switch for uploading photos on the QR page: only the IT Supervisor and the IT Admin (Jamiero, 2026-12-29). */
+    public static function canSwitchQrUpload($user): bool
+    {
+        return self::isItSupervisor($user) || self::positionKey($user) === 'it admin';
+    }
+
     /** Flags for the frontend (navigation and page buttons). The server checks every action again. */
     public static function capabilities($user): array
     {
@@ -409,6 +415,7 @@ class AssetAccess
             'canOpenEntry' => self::canOpenEntry($user),
             'canPrintStickers' => self::canPrintAssetStickers($user),
             'canManageSettings' => self::canManageAssetSettings($user),
+            'canSwitchQrUpload' => self::canSwitchQrUpload($user),
             'canViewArchived' => self::canViewArchived($user),
             'canViewHistory' => self::allows($user, self::VIEW_HISTORY),
             'canViewApprovals' => self::canViewAssetApprovals($user),

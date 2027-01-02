@@ -132,6 +132,7 @@ class AssetArchiver
         $attributes['archive_proof_path'] = $proofPath;
         $attributes['archive_proof_onedrive_item_id'] = $proofUpload['item_id'] ?? null;
         $attributes['archive_proof_onedrive_url'] = $proofUpload['url'] ?? null;
+        $attributes['set_snapshot'] = ArchivedAssetSets::snapshot($asset);
         $excluded = AssetAccountabilityService::excludedIds($asset);
         $attributes['accountability_snapshot'] = DB::table('asset_user')
             ->where('asset_id', $asset->id)

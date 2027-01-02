@@ -19,7 +19,7 @@ export default function AssetSetField({ asset, assets, onOpen, children }) {
     }, [asset.id]);
 
     const others = setMembers(asset, assets).filter(item => item.id !== asset.id);
-    if (!others.length && !children) return null;
+    if (!others.length && !children && !(asset.set_size > 1)) return null;
 
     const open = item => { setCameFrom(asset.id); onOpen(item); };
 
@@ -32,7 +32,7 @@ export default function AssetSetField({ asset, assets, onOpen, children }) {
                 </button>
             )}
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                <h3 className="font-bold text-gray-900">{parts.length ? 'Set includes' : others.length ? 'In a set with' : 'Not in a set'}</h3>
+                <h3 className="font-bold text-gray-900">{parts.length ? 'Set includes' : others.length ? 'In a set with' : asset.set_size > 1 ? 'Loading the set…' : 'Not in a set'}</h3>
                 {children}
             </div>
             {others.length > 0 && (

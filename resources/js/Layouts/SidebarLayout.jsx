@@ -814,6 +814,8 @@ export default function SidebarLayout({
                 <header className="clinic-topbar relative z-30 flex h-16 items-center justify-between border-b border-gray-200 bg-white px-3 sm:px-6">
                     {/* Mobile Hamburger Menu */}
                     <button
+                        type="button"
+                        aria-label="Open menu"
                         onClick={() => setIsMobileSidebarOpen(true)}
                         className="text-gray-500 hover:text-gray-700 focus:outline-none sm:hidden"
                     >
@@ -936,7 +938,7 @@ export default function SidebarLayout({
                         {/* User Dropdown */}
                         <Dropdown>
                             <Dropdown.Trigger>
-                                <button className="inline-flex min-h-[36px] sm:min-h-[42px] items-center gap-1 sm:gap-2 rounded-full border border-slate-200 bg-white/90 px-2.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-all duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none">
+                                <button type="button" aria-label={`Account of ${user?.name}`} className="inline-flex min-h-[36px] sm:min-h-[42px] items-center gap-1 sm:gap-2 rounded-full border border-slate-200 bg-white/90 px-2.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm transition-all duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none">
 
                                     {/* Hide text on mobile, truncate if it gets too long on desktop */}
                                     <span className="hidden sm:block max-w-[100px] lg:max-w-[150px] truncate">{user?.name}</span>

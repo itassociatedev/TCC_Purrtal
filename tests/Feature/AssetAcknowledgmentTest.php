@@ -201,7 +201,7 @@ class AssetAcknowledgmentTest extends TestCase
         $this->actingAs($admin)->get(route('admin.assets.index'))
             ->assertOk()
             ->assertInertia(function ($page) use ($pending) {
-                $assets = collect($page->toArray()['props']['assets'])->keyBy('asset_tag');
+                $assets = collect($page->toArray()['props']['found']['rows'])->keyBy('asset_tag');
                 $this->assertSame('pending', $assets['MKT-00006']['acknowledgment_status']);
                 $this->assertSame([$pending->id], $assets['MKT-00006']['pending_assignment_ids']);
                 $this->assertSame('acknowledged', $assets['MKT-00007']['acknowledgment_status']);

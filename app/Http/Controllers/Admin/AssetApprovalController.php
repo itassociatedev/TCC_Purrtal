@@ -165,6 +165,7 @@ class AssetApprovalController extends Controller
                 return collect([$payload['user_id'] ?? null, $payload['team_leader_id'] ?? null])
                     ->merge(is_array($payload['user_ids'] ?? null) ? $payload['user_ids'] : [])
                     ->merge(is_array($payload['excluded_user_ids'] ?? null) ? $payload['excluded_user_ids'] : [])
+                    ->merge(collect(is_array($payload['units'] ?? null) ? $payload['units'] : [])->pluck('user_id'))
                     ->filter(fn ($id) => is_numeric($id))
                     ->map(fn ($id) => (int) $id);
             })->unique()->values();
@@ -196,6 +197,7 @@ class AssetApprovalController extends Controller
                 $relatedUserIds = collect([$payload['user_id'] ?? null, $payload['team_leader_id'] ?? null])
                     ->merge(is_array($payload['user_ids'] ?? null) ? $payload['user_ids'] : [])
                     ->merge(is_array($payload['excluded_user_ids'] ?? null) ? $payload['excluded_user_ids'] : [])
+                    ->merge(collect(is_array($payload['units'] ?? null) ? $payload['units'] : [])->pluck('user_id'))
                     ->filter(fn ($id) => is_numeric($id))
                     ->map(fn ($id) => (int) $id)
                     ->unique()
@@ -237,7 +239,7 @@ class AssetApprovalController extends Controller
                         'role' => (int) ($payload['team_leader_id'] ?? 0) === $id
                             ? 'Team leader'
                             : (in_array($id, array_map('intval', (array) ($payload['excluded_user_ids'] ?? [])), true) ? 'Not included'
-                                : ((int) ($payload['user_id'] ?? 0) === $id ? 'Assignee' : 'Accountable employee')),
+                                : ((int) ($payload['user_id'] ?? 0) === $id || collect($payload['units'] ?? [])->contains('user_id', $id) ? 'Assignee' : 'Accountable employee')),
                     ])->values(),
                 ];
             });
@@ -529,6 +531,7 @@ class AssetApprovalController extends Controller
     {
         $onBehalfOf = AssetAccess::decidingOnBehalfOf($actor, $change);
 
+        AssetController::takePhotosLeft();
         try {
             DB::transaction(function () use ($change, $actor, $onBehalfOf, $note, $service, $approveAnyway, $progress, &$result) {
                 $lockedChange = AssetChangeRequest::query()->lockForUpdate()->findOrFail($change->id);
@@ -563,6 +566,7 @@ class AssetApprovalController extends Controller
                     ));
                 }
             });
+            $result .= AssetController::takePhotosLeft();
         } catch (ValidationException $exception) {
             return implode(' ', collect($exception->errors())->flatten()->all());
         } catch (RuntimeException $exception) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Head, router, usePage } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import { getAssetLinks } from '@/Config/navigation';
@@ -6,9 +6,15 @@ import { LoadingImage } from '@/Components/Assets/Loading';
 import PhotoViewer from '@/Components/Assets/PhotoViewer';
 import { photoSize } from '@/Utils/assetPhotoUrl';
 import isRowTap from '@/Utils/tapToTick';
+import { fewAtOnce } from '@/Utils/assetRows.mjs';
+import useLeaveWarning from '@/Utils/useLeaveWarning';
+import ProgressBar from '@/Components/Assets/ProgressBar';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+
+const GROUP = 4; // photos per request, three requests at a time
+const say = (type, message) => window.dispatchEvent(new CustomEvent('flash-toast', { detail: { type, message } }));
 
 export default function PhotoReview({
     pendingSubmissions,
@@ -27,6 +33,10 @@ export default function PhotoReview({
     const [reason, setReason] = useState('');
     const [previewing, setPreviewing] = useState(null);
     const [sending, setSending] = useState(null);
+    const [done, setDone] = useState(null);
+    const open = useRef(true);
+    useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+    useLeaveWarning(Boolean(done));
 
     const pendingRows = Array.isArray(pendingSubmissions) ? pendingSubmissions : (pendingSubmissions?.data || []);
     const rejectedRows = Array.isArray(rejectedSubmissions) ? rejectedSubmissions : (rejectedSubmissions?.data || []);
@@ -55,10 +65,36 @@ export default function PhotoReview({
         router.post(url, data, { preserveScroll: true, onSuccess, onFinish: () => setSending(null) });
     };
     const approve = submission => post(route('asset-photo-review.decide', submission.id), { decision: 'approved' }, submission.id);
-    const submitDecision = (decision, message = '', ids = selected) => {
-        if (!ids.length) return;
+    // Each photo takes OneDrive about a second, so many go in small groups: they save side by side, and the bar shows how far it is.
+    const submitDecision = async (decision, message = '', ids = selected) => {
+        if (!ids.length || sending) return;
         if (decision === 'rejected' && !message.trim()) return;
-        post(route('asset-photo-review.bulk-decide'), { ids, decision, reason: message }, 'selected', () => setSelected([]));
+        setSending('selected');
+        setDone({ count: 0, total: ids.length });
+        const groups = Array.from({ length: Math.ceil(ids.length / GROUP) }, (_, index) => ids.slice(index * GROUP, (index + 1) * GROUP));
+        let processed = 0;
+        const failed = [];
+        let stopped = false;
+        await fewAtOnce(groups, async group => {
+            if (stopped) return;
+            try {
+                const { data } = await window.axios.post(route('asset-photo-review.bulk-decide'), { ids: group, decision, reason: message });
+                processed += data.processed;
+                failed.push(...data.failed);
+                stopped ||= data.unreachable;
+            } catch (error) {
+                stopped = true;
+                failed.push(error.response?.data?.message || 'The connection was lost. Check what is still pending, then try again.');
+            }
+            setDone(old => ({ ...old, count: old.count + group.length }));
+        });
+        if (failed.length) say('error', `${processed} photo(s) processed. The remaining photo(s) stayed pending: ${[...new Set(failed)].join(' | ')}`);
+        else say('success', `${processed} photo(s) ${decision} successfully.`);
+        if (!open.current) return;
+        // Everything is decided, so the browser must not ask before a refresh. After an update of the site the reload below is one.
+        setDone(null);
+        setSelected([]);
+        router.reload({ onFinish: () => setSending(null) });
     };
 
     // Once one card is ticked, a click below the photo of any card ticks it too.
@@ -81,7 +117,7 @@ export default function PhotoReview({
                                     onClick={() => submitDecision('approved')}
                                     className="!py-2 !px-3 text-xs bg-emerald-600 hover:bg-emerald-700"
                                 >
-                                    {sending === 'selected' ? 'Saving…' : `Approve Selected (${selected.length})`}
+                                    {done ? `Saving ${done.count} of ${done.total}…` : `Approve Selected (${selected.length})`}
                                 </PrimaryButton>
                                 <SecondaryButton
                                     disabled={!selected.length || Boolean(sending)}
@@ -93,6 +129,7 @@ export default function PhotoReview({
                             </div>
                         )}
                     </div>
+                    {done && <ProgressBar value={(done.count / done.total) * 100} label="Saving photos" />}
                     <div className="flex gap-2 border-b -mb-4" role="tablist" aria-label="Photo review tabs">
                         <button
                             type="button"

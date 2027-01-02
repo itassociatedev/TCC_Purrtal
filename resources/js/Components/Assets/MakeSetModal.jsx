@@ -6,15 +6,14 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import { applying } from '@/Utils/applying';
 
 /** Choose which of the ticked assets is the main item. The others go under it. */
-export default function MakeSetModal({ show, assets, allAssets, needsApproval, onClose, onSaved }) {
+export default function MakeSetModal({ show, assets, needsApproval, onClose, onSaved }) {
     const form = useForm({ main_id: null });
-    const isMain = id => allAssets.some(item => item.set_main_id === id);
 
     useEffect(() => {
         if (!show) return;
         form.clearErrors();
         // Adding to an existing set: its main item is already known.
-        form.setData('main_id', assets.find(asset => isMain(asset.id))?.id ?? null);
+        form.setData('main_id', assets.find(asset => asset.set_size > 0 && !asset.set_main_id)?.id ?? null);
     }, [show]);
 
     const submit = event => {

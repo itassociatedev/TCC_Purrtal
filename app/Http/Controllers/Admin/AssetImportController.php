@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetBranchLocationService;
 use App\Services\AssetTagGenerator;
+use App\Services\BrokenAssetPhotos;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
 use App\Support\AssetImportHeaderMatcher;
@@ -150,7 +151,7 @@ class AssetImportController extends Controller
         $this->authorizeAsset($request, AssetAccess::canDirectly($request->user(), AssetAccess::IMPORT));
         $request->validate([
             'file' => ['required', 'file', 'mimes:csv,txt,xlsx,xls', 'max:20480'],
-            'fallback_branch' => ['nullable', 'string', 'max:255'],
+            'fallback_branch' => self::branchRule(),
             'existing' => ['nullable', 'in:update,skip'],
             'skip_problems' => ['nullable', 'boolean'],
         ], self::FILE_MESSAGES);
@@ -202,13 +203,23 @@ class AssetImportController extends Controller
         'file.uploaded' => 'The file did not arrive completely. Check your connection and try again.',
     ];
 
+    /** A chosen branch must be a real one. Without one, every row must name its own (ImportRowCheck). */
+    private static function branchRule(): array
+    {
+        return ['nullable', 'string', 'max:255', function (string $attribute, mixed $value, \Closure $fail) {
+            if (is_string($value) && filled($value) && ! AssetTagGenerator::codeForBranch(trim($value))) {
+                $fail("\"{$value}\" is not a branch in Purrtal. Choose one from the list.");
+            }
+        }];
+    }
+
     /** What importing this file would do, without saving anything: the rows to correct, and the saved assets it would change. */
     public function check(Request $request)
     {
         abort_unless(AssetAccess::allows($request->user(), AssetAccess::IMPORT), 403);
         $request->validate([
             'file' => ['required', 'file', 'mimes:csv,txt,xlsx,xls', 'max:20480'],
-            'fallback_branch' => ['nullable', 'string', 'max:255'],
+            'fallback_branch' => self::branchRule(),
         ], self::FILE_MESSAGES);
         $file = $request->file('file');
         try {
@@ -222,7 +233,7 @@ class AssetImportController extends Controller
         return response()->json($result + ['checked' => CheckedImportFile::keep($request->user(), $file)]);
     }
 
-    /** @return array{created: int, updated: int, same: int, changes: list<array>, problems: list<array>, problem_count: int, notes: list<string>} */
+    /** @return array{created: int, updated: int, same: int, changes: list<array>, problems: list<array>, problem_count: int, warnings: list<string>, notes: list<string>} */
     public function checkFile(UploadedFile $file, ?string $fallbackBranch): array
     {
         $timeLimit = (int) ini_get('max_execution_time');
@@ -235,8 +246,32 @@ class AssetImportController extends Controller
             'created' => $plan['created'], 'updated' => count($plan['changes']), 'same' => $plan['updated'] - count($plan['changes']),
             'changes' => array_slice($plan['changes'], 0, 100),
             'problems' => array_slice(array_values($problems), 0, 200), 'problem_count' => count($problems),
+            'warnings' => self::rowWarnings($plan['warnings']),
             'notes' => $notes,
         ];
+    }
+
+    /**
+     * Rows that can be saved, but not as the file says.
+     *
+     * @param  array<string, array<int, string>>  $warnings
+     * @return list<string>
+     */
+    private static function rowWarnings(array $warnings): array
+    {
+        $rows = function (array $found, bool $typed = true): string {
+            $shown = array_map(fn ($row, $value) => $typed ? "row {$row} (\"{$value}\")" : "row {$row}", array_keys($found), $found);
+
+            return count($found).' row(s): '.self::shortList($shown).'.';
+        };
+
+        return array_values(array_filter([
+            $warnings['name'] ? 'No name, so the asset is saved as "Unnamed Asset", in '.$rows($warnings['name'], false) : null,
+            $warnings['date'] ? 'The date is not a full date, so it is not saved, in '.$rows($warnings['date']) : null,
+            $warnings['person'] ? 'The person is not found among the employees, so the name is saved as text only, in '.$rows($warnings['person']) : null,
+            $warnings['photo'] ? count($warnings['photo']).' broken asset(s) need a picture. Add them in Asset Entry, Submit Photo, after the import: '.self::shortList($warnings['photo']).'.' : null,
+            $warnings['status'] ? 'The row names a person, so its status becomes Assigned, in '.$rows($warnings['status']) : null,
+        ]));
     }
 
     /** In words for the person importing; the technical text is in the log. */
@@ -269,7 +304,7 @@ class AssetImportController extends Controller
         }
         $rows = array_filter($rows, fn ($row) => ! isset($problems[$row['__row']]));
         // All or nothing.
-        ['created' => $created, 'updated' => $updated, 'kept' => $kept, 'unmatched' => $unmatchedPersonnelCount, 'unreadDates' => $unreadDates, 'keptTeams' => $keptTeams, 'waitingTags' => $waitingTags]
+        ['created' => $created, 'updated' => $updated, 'kept' => $kept, 'unmatched' => $unmatchedPersonnelCount, 'unreadDates' => $unreadDates, 'keptTeams' => $keptTeams, 'waitingTags' => $waitingTags, 'warnings' => $warnings]
             = DB::transaction(fn () => $this->saveRows($rows, $headers, $workbookBranch, $batch, $importCtx, $progress, $options));
         $batch->update(['created_count' => $created, 'updated_count' => $updated, 'status' => 'completed']);
         $message = "Import complete: {$created} created, {$updated} updated.";
@@ -281,6 +316,9 @@ class AssetImportController extends Controller
         }
         if ($unmatchedPersonnelCount > 0) {
             $message .= " Warning: {$unmatchedPersonnelCount} row(s) had personnel names that could not be matched uniquely; those names were kept as text without an employee assignment.";
+        }
+        foreach (self::rowWarnings(['date' => [], 'person' => []] + $warnings) as $warning) {
+            $message .= " Warning: {$warning}";
         }
         if ($unreadDates > 0) {
             $message .= " Warning: {$unreadDates} date(s) were not full dates (for example only a year), so they were not imported. Write the month, day and year.";
@@ -372,6 +410,15 @@ class AssetImportController extends Controller
                 $notes[] = "Row {$row['__row']} has quantity {$quantity}, so it makes {$quantity} separate assets.";
             }
         }
+        $ranges = [];
+        $branchCodePattern = self::branchCodePattern();
+        foreach ($rows as $row) {
+            $tag = ImportRowCheck::cell($row, self::TAG_HEADERS);
+            if ($units = self::tagRange($tag, $branchCodePattern)) {
+                $ranges[] = "Row {$row['__row']} has the tag {$tag}, a range, so it makes ".count($units)." assets: {$units[0]} to ".end($units).'.';
+            }
+        }
+        $notes = array_merge($notes, array_slice($ranges, 0, 10), count($ranges) > 10 ? [(count($ranges) - 10).' more row(s) have a range as their tag.'] : []);
         if ($repeated = self::repeatedSerials($rows)) {
             $first = array_key_first($repeated);
             $notes[] = "Serial number {$first} is on more than one asset (".implode(', ', array_slice($repeated[$first], 0, 3)).')'
@@ -415,14 +462,17 @@ class AssetImportController extends Controller
     /**
      * Saves the rows, or without a batch only works out what saving would do.
      *
-     * @return array{created: int, updated: int, kept: int, unmatched: int, unreadDates: int, keptTeams: list<string>, waitingTags: list<string>, changes: list<array>}
+     * @return array{created: int, updated: int, kept: int, unmatched: int, unreadDates: int, keptTeams: list<string>, waitingTags: list<string>, changes: list<array>, warnings: array<string, array<int, string>>}
      */
     private function saveRows(array $rows, array $headers, ?string $workbookBranch, ?AssetImportBatch $batch, ?AccountabilityContext $importCtx, ?callable $progress, array $options): array
     {
         $created = 0; $updated = 0; $kept = 0; $unmatchedPersonnelCount = 0;
+        // What is saved differently from what the file says, by row number.
+        $warnings = ['name' => [], 'date' => [], 'person' => [], 'status' => [], 'photo' => []];
         $unreadDates = 0; $keptTeams = []; $waitingTags = []; $changes = [];
         $branchCodes = self::branchCodeMap();
         $conditions = ImportRowCheck::conditions();
+        $statuses = ImportRowCheck::statuses();
         $employees = User::query()->get(['id', 'name']);
         $accountability = app(AssetAccountabilityService::class);
         $tagsInReview = array_map('strtolower', AssetTagGenerator::waitingTags());
@@ -475,17 +525,29 @@ class AssetImportController extends Controller
             $keepHolder = ! $isNew && ($person === ''
                 ? (filled($asset->assigned_personnel) || $holders['ids'])
                 : $staysShared);
-            if ($person !== '' && ! $user && ! $keepHolder) $unmatchedPersonnelCount++;
+            if ($person !== '' && ! $user && ! $keepHolder) {
+                $unmatchedPersonnelCount++;
+                $warnings['person'][$row['__row']] = $person;
+            }
+            if ($name === '' && $isNew) $warnings['name'][$row['__row']] = $tag;
+            $typedStatus = ImportRowCheck::cell($row, ['status', 'asset status']);
+            $typedStatus = ImportRowCheck::option($statuses, $typedStatus) ?? $typedStatus;
+            if ($person !== '' && ! $keepHolder && ! in_array(mb_strtolower($typedStatus), ['', 'new', 'assigned'], true)) {
+                $warnings['status'][$row['__row']] = $typedStatus;
+            }
             if ($person !== '' && $keepHolder && ! $inTeam
                 && self::nameSet($person) !== self::nameSet($asset->accountableUsers->pluck('name')->implode(','))) {
                 $keptTeams[] = $tag;
             }
-            $importDate = function (array $cells) use ($row, &$unreadDates): ?string {
+            $importDate = function (array $cells) use ($row, &$unreadDates, &$warnings): ?string {
                 foreach ($cells as $cell) {
                     $value = trim((string) ($row[$cell] ?? ''));
                     if ($value === '') continue;
                     $date = self::parseImportDate($value);
-                    if ($date === null && preg_match('/\d/', $value)) $unreadDates++;
+                    if ($date === null && ! ImportRowCheck::saysNothing($value)) {
+                        $unreadDates++;
+                        $warnings['date'][$row['__row']] = $value;
+                    }
 
                     return $date;
                 }
@@ -503,7 +565,7 @@ class AssetImportController extends Controller
                 'purchase_date' => $importDate(self::IMPORT_CELLS['purchase_date']),
                 'warranty_expiration' => $importDate(self::IMPORT_CELLS['warranty_expiration']),
                 'condition' => ImportRowCheck::option($conditions, ImportRowCheck::cell($row, ['condition']) ?: 'Good') ?? 'Good',
-                'asset_status' => $person ? 'Assigned' : (ImportRowCheck::cell($row, ['status', 'asset status']) ?: 'New'),
+                'asset_status' => $person ? 'Assigned' : ($typedStatus ?: 'New'),
                 'qty' => ImportRowCheck::quantity(ImportRowCheck::cell($row, ['qty', 'quantity'])) ?? 1,
                 'unit_value' => ImportRowCheck::price(ImportRowCheck::cell($row, isset($row['unit value']) ? ['unit value'] : ['value'])) ?? 0,
             ];
@@ -518,6 +580,8 @@ class AssetImportController extends Controller
                 foreach (self::IMPORT_CELLS as $column => $cells) {
                     $filled = array_filter($cells, fn ($cell) => trim((string) ($row[$cell] ?? '')) !== '');
                     if (! $filled || $values[$column] === null) unset($values[$column]);
+                    // "TBA" is no reason to lose the price that is there.
+                    elseif ($column === 'unit_value' && ImportRowCheck::saysNothing(ImportRowCheck::cell($row, $cells))) unset($values[$column]);
                 }
             }
             if ($keepHolder) {
@@ -529,6 +593,7 @@ class AssetImportController extends Controller
             }
             $asset->fill($values);
             $asset->total_value = $asset->qty * $asset->unit_value;
+            if (blank($asset->image_path) && BrokenAssetPhotos::becomesBroken($asset, $asset->condition)) $warnings['photo'][] = $tag;
             $movesTeam = $staysShared && $asset->isDirty(['branch', 'department']);
             if (! $batch) {
                 $isNew ? $created++ : $updated++;
@@ -555,7 +620,7 @@ class AssetImportController extends Controller
             $isNew ? $created++ : $updated++;
         }
 
-        return ['created' => $created, 'updated' => $updated, 'kept' => $kept, 'unmatched' => $unmatchedPersonnelCount, 'unreadDates' => $unreadDates, 'keptTeams' => $keptTeams, 'waitingTags' => $waitingTags, 'changes' => $changes];
+        return ['created' => $created, 'updated' => $updated, 'kept' => $kept, 'unmatched' => $unmatchedPersonnelCount, 'unreadDates' => $unreadDates, 'keptTeams' => $keptTeams, 'waitingTags' => $waitingTags, 'changes' => $changes, 'warnings' => $warnings];
     }
 
     /** What saving would change on an asset that is already in Purrtal. $person null: the holder stays. */
@@ -615,11 +680,7 @@ class AssetImportController extends Controller
             }
         }
         $out = [];
-        $knownCodes = implode('|', array_map(
-            fn ($code) => preg_quote($code, '/'),
-            array_keys(self::branchCodeMap())
-        ));
-        $branchCodePattern = '/^('.$knownCodes.')\b/i';
+        $branchCodePattern = self::branchCodePattern();
 
         foreach ($rows as $row) {
             $tag = '';
@@ -628,7 +689,7 @@ class AssetImportController extends Controller
                 if ($tag !== '') break;
             }
             $qty = ImportRowCheck::quantity(ImportRowCheck::cell($row, ['qty', 'quantity'])) ?? 1;
-            $range = $tag !== '' ? AssetTagGenerator::expandRange($tag) : [];
+            $range = self::tagRange($tag, $branchCodePattern);
             $known = $tag !== '' ? $saved->get(strtolower($tag)) : null;
             if ($known && $qty > 1 && (int) $known->qty === $qty) {
                 $out[] = $row;
@@ -685,6 +746,17 @@ class AssetImportController extends Controller
         }
 
         return $out;
+    }
+
+    private static function branchCodePattern(): string
+    {
+        return '/^('.implode('|', array_map(fn ($code) => preg_quote($code, '/'), array_keys(self::branchCodeMap()))).')\b/i';
+    }
+
+    /** The tags of a range such as GH-00004-00022. Only our own branch codes number that way: IT-2024-050 is one tag. */
+    private static function tagRange(string $tag, string $branchCodePattern): array
+    {
+        return preg_match($branchCodePattern, $tag) ? AssetTagGenerator::expandRange($tag) : [];
     }
 
     private static function normalizeImportHeader($header): string

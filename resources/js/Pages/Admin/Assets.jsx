@@ -1,14 +1,16 @@
-import React, { useState, useMemo, useEffect, useRef, useDeferredValue } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Head, useForm, router, usePage, Link } from '@inertiajs/react';
 import SidebarLayout from '@/Layouts/SidebarLayout';
 import axios from 'axios';
 import { newTaskId, trackTask } from '@/Utils/assetTasks';
 import useLeaveWarning from '@/Utils/useLeaveWarning';
-import SortTh, { useSort } from '@/Components/SortTh';
+import SortTh from '@/Components/SortTh';
+import { nextSort } from '@/Utils/sortRows.mjs';
 import ProgressBar, { Figure } from '@/Components/Assets/ProgressBar';
 import { LoadingRows } from '@/Components/Assets/Loading';
 import { useLiveProps } from '@/Utils/useLive';
-import useAssetRows, { AssetRowsNotice } from '@/Components/Assets/useAssetRows';
+import useAssetSearch, { AssetSearchNotice, assetsById } from '@/Components/Assets/useAssetSearch';
+import useAssetSet from '@/Components/Assets/useAssetSet';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -30,13 +32,14 @@ import AddToSet from '@/Components/Assets/AddToSet';
 import AssetSetPicker from '@/Components/Assets/AssetSetPicker';
 import { applying } from '@/Utils/applying';
 import { useKeepPlace, usePlaceLeft } from '@/Utils/keepPlace';
-import { includedInSet, setSize, setSizes } from '@/Utils/assetSets.mjs';
+import { includedInSet } from '@/Utils/assetSets.mjs';
 import SharedTeamField from '@/Components/Assets/SharedTeamField';
 import { becomesBroken } from '@/Utils/assetFindings.mjs';
+import NewSetItems, { setItemsToSend } from '@/Components/Assets/NewSetItems';
 import AssetImageSourceButtons from '@/Pages/Admin/AssetImageSourceButtons';
 import isRowTap from '@/Utils/tapToTick';
 import assetPhotoUrl from '@/Utils/assetPhotoUrl';
-import { countHolders, holderNames } from '@/Utils/assetHolders.mjs';
+import { idsFrom } from '@/Utils/assetRows.mjs';
 import useGrowingRows from '@/Utils/useGrowingRows';
 import PageNumberInput from '@/Components/PageNumberInput';
 import PaginationControls from '@/Components/PaginationControls';
@@ -61,11 +64,11 @@ const getSafeStr = (val) => {
     return String(val).toLowerCase().trim();
 };
 
-export default function Assets({ auth, assets, assetIds, suppliers, branches, users, departments, assetOptions = {}, homeBranch = null, canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
+export default function Assets({ auth, found: first, suppliers, branches, users, departments, assetOptions = {}, homeBranch = null, canArchiveAssets = false, canRecordPaperAcknowledgment = false, acknowledgmentEnabled = false }) {
     const assetLinks = typeof getAssetLinks === 'function' ? getAssetLinks(auth) : [];
     const { system } = usePage().props;
 
-    // ACCESS: flags come from AssetAccess on the server, which also limits `assets` to the user's
+    // ACCESS: flags come from AssetAccess on the server, which also limits every search to the user's
     // branch or team and checks every action again.
     const access = usePage().props.access || auth?.user?.asset_access || {};
     const userDepartment = getSafeStr(auth?.user?.department?.name || auth?.user?.department);
@@ -88,8 +91,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     }[access.tier];
 
     // SAFE DATA ARRAYS
-    const assetRows = useAssetRows('list', assets, assetIds);
-    const rawAssets = assetRows.rows;
     useLiveProps(['settings'], ['assetOptions', 'branches']);
     const safeUsers = getArray(users);
     const safeSuppliers = getArray(suppliers);
@@ -99,28 +100,11 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const configuredConditions = getArray(assetOptions?.conditions);
     const areasByBranch = assetOptions?.areasByBranch || {};
 
-    // Kept between renders: the totals below go through every asset again whenever this or the assets change.
     const safeBranches = useMemo(() => {
         const given = getArray(branches).length ? getArray(branches) : getArray(system?.branches);
         return given.length ? given : ['Makati', 'Greenhills', 'Alabang'];
     }, [branches, system?.branches]);
     const branchOptions = [...new Set([...safeBranches.map(branchName), 'Unassigned'].filter(Boolean))];
-
-    // Kept between renders too: with thousands of assets, building these again on every letter typed in a form was felt.
-    const assetDepartments = useMemo(() => [...new Set([
-        ...getArray(departments).map(d => typeof d === 'object' ? d.name : d),
-        ...rawAssets.map(a => a?.department),
-        ...getArray(users).map(u => typeof u?.department === 'object' ? u?.department?.name : u?.department)
-    ].filter(Boolean))].sort(), [departments, rawAssets, users]);
-    const allDepartments = useMemo(() => assetDepartments.filter(dept => String(dept).toUpperCase() !== 'IT'), [assetDepartments]);
-
-    const allCategories = useMemo(() => [...new Set([
-        ...getArray(assetOptions?.categories),
-        ...rawAssets.map(a => a?.category).filter(Boolean),
-    ])].sort(), [assetOptions, rawAssets]);
-
-    // GET ALL UNIQUE PERSONNEL FOR FILTER
-    const allPersonnel = useMemo(() => [...new Set(rawAssets.flatMap(holderNames))].sort(), [rawAssets]);
 
     // DYNAMIC AREA STATE WITH TARGETED ASSIGNMENT UTILITIES
     // CUSTOM CONFIRMATION DIALOG STATE
@@ -142,9 +126,6 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         const timer = setTimeout(closeAlert, alertDialog.type === 'success' ? 5000 : 10000);
         return () => clearTimeout(timer);
     }, [alertDialog, alertPaused]);
-
-    // Already limited to the user's branch / team by the server.
-    const safeAssets = rawAssets;
 
     // Archive dialog (photo required for every asset).
     const [archiveTargets, setArchiveTargets] = useState([]);
@@ -196,10 +177,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     }, []);
 
     const classifications = ['Capex', 'Non-Capex', 'Consumable'];
-    const conditions = useMemo(() => [...new Set([...configuredConditions, ...rawAssets.map(asset => asset?.condition).filter(Boolean)])].sort(), [assetOptions, rawAssets]);
-
     const createFilterState = () => ({
-        search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '',
+        search: '', filterCategory: '', filterDept: '', filterBranch: '', filterCondition: '', filterStatus: '',
         filterWarranty: '', filterPersonnel: '', dateRangeType: 'All Time', customStartDate: '', customEndDate: '',
         filterAcknowledgment: '', filterClearance: '', filterPhoto: '', filterSet: '',
     });
@@ -213,7 +192,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         setFilters(previous => ({ ...previous, [key]: value }));
     };
     const {
-        search, filterCategory, filterDept, filterBranch, filterCondition, filterWarranty,
+        search, filterCategory, filterDept, filterBranch, filterCondition, filterStatus, filterWarranty,
         filterPersonnel, dateRangeType, customStartDate, customEndDate, filterAcknowledgment, filterClearance, filterPhoto, filterSet,
     } = activeFilters;
     
@@ -221,10 +200,11 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const refused = Object.keys(usePage().props.errors || {}).length > 0;
     const [selectedAssets, setSelectedAssets] = useState(() => (refused && place?.selectedAssets) || []);
     const [showOnlySelected, setShowOnlySelected] = useState(false);
-    const [currentPage, setCurrentPage] = useState(1);
+    const [currentPage, setCurrentPage] = useState(place?.currentPage || 1);
     const [searchRows, setSearchRows] = useState(place?.searchRows || 10);
     const [showAllMatches, setShowAllMatches] = useState(place?.showAllMatches || false);
     const [searchVersion, setSearchVersion] = useState(place?.searchVersion || 'new');
+    const [sort, setSort] = useState(place?.sort || null);
     const paginationScrollY = useRef(null);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -235,6 +215,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     const [isViewModalOpen, setIsViewModalOpen] = useState(false);
     const [viewingAsset, setViewingAsset] = useState(null);
     const [isMakeSetOpen, setIsMakeSetOpen] = useState(false);
+    const [setAssets, setSetAssets] = useState([]);
     const [isBulkTransferModalOpen, setIsBulkTransferModalOpen] = useState(false);
     const [isAccountabilityModalOpen, setIsAccountabilityModalOpen] = useState(false);
     const [isExportOverviewOpen, setIsExportOverviewOpen] = useState(false);
@@ -286,202 +267,67 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         return user ? String(user?.name || '') : '';
     };
 
-    const isDateInRange = (asset, type, start, end) => {
-        if (type === 'All Time') return true;
-        const rawDate = asset?.purchase_date || asset?.created_at;
-        if (!rawDate) return false;
-
-        const dateString = String(rawDate).split('T')[0].split(' ')[0];
-        const parts = dateString.split('-');
-        if (parts.length !== 3) return false;
-        const [year, month, day] = parts.map(Number);
-        if (!year || !month || !day) return false;
-
-        const assetDate = new Date(year, month - 1, day);
-        const now = new Date();
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-        if (type === 'Today') return assetDate.getTime() === today.getTime();
-        if (type === 'This Week') {
-            const startOfWeek = new Date(today);
-            startOfWeek.setDate(today.getDate() - today.getDay()); 
-            const endOfWeek = new Date(startOfWeek);
-            endOfWeek.setDate(startOfWeek.getDate() + 6); 
-            return assetDate >= startOfWeek && assetDate <= endOfWeek;
-        }
-        if (type === 'This Month') return assetDate.getMonth() === today.getMonth() && assetDate.getFullYear() === today.getFullYear();
-        if (type === 'This Year') return assetDate.getFullYear() === today.getFullYear();
-        if (type === 'Custom Range') {
-            const s = start ? new Date(start.split('-')[0], start.split('-')[1] - 1, start.split('-')[2]) : null;
-            const e = end ? new Date(end.split('-')[0], end.split('-')[1] - 1, end.split('-')[2]) : null;
-            if (s && e) return assetDate >= s && assetDate <= e;
-            if (s) return assetDate >= s;
-            if (e) return assetDate <= e;
-            return true; 
-        }
-        return true;
-    };
-
-    const sizesOfSets = useMemo(() => setSizes(safeAssets), [safeAssets]);
-    const matchesAssetFilters = (asset, filters) => {
-        if (!asset) return false;
-
-        const searchTerm = getSafeStr(filters.search);
-        const matchesSearch = !searchTerm || [
-            asset?.name,
-            asset?.asset_tag,
-            asset?.serial_no,
-            asset?.sticker_code,
-            asset?.t_number,
-            asset?.model_no,
-            ...holderNames(asset),
-        ].some(value => getSafeStr(value).includes(searchTerm));
-
-        const selectedBranch = getSafeStr(filters.filterBranch);
-        const assetBranch = getSafeStr(getBranchValue(asset?.branch));
-        const matchesBranch = !selectedBranch
-            || (selectedBranch === 'unassigned' ? !assetBranch : assetBranch === selectedBranch);
-
-        const matchesCategory = !filters.filterCategory
-            || getSafeStr(asset?.category) === getSafeStr(filters.filterCategory);
-        const matchesDept = !filters.filterDept
-            || getSafeStr(asset?.department) === getSafeStr(filters.filterDept);
-        const matchesCondition = !filters.filterCondition
-            || getSafeStr(asset?.condition) === getSafeStr(filters.filterCondition);
-        const matchesPersonnel = !filters.filterPersonnel
-            || (filters.filterPersonnel === '__unassigned__'
-                ? holderNames(asset).length === 0
-                : holderNames(asset).some(name => getSafeStr(name) === getSafeStr(filters.filterPersonnel)));
-        const matchesDate = isDateInRange(asset, filters.dateRangeType, filters.customStartDate, filters.customEndDate);
-
-        let matchesWarranty = true;
-        if (filters.filterWarranty === 'Valid') {
-            matchesWarranty = Boolean(asset?.warranty_expiration) && !isWarrantyExpired(asset.warranty_expiration);
-        } else if (filters.filterWarranty === 'Expired') {
-            matchesWarranty = isWarrantyExpired(asset.warranty_expiration);
-        }
-
-        // "Pending acknowledgment" includes shared assets where only some holders have acknowledged.
-        const matchesAcknowledgment = !filters.filterAcknowledgment
-            || (filters.filterAcknowledgment === 'pending'
-                ? ['pending', 'mixed'].includes(asset?.acknowledgment_status)
-                : asset?.acknowledgment_status === filters.filterAcknowledgment);
-
-        // Clearance: assets still held by disabled employees, or shared assets left without an active leader.
-        const matchesClearance = !filters.filterClearance
-            || (filters.filterClearance === 'disabled'
-                ? (asset?.disabled_holders || []).length > 0
-                : Boolean(asset?.needs_new_leader));
-
-        // Photo: an asset has one once an approved photo is linked to it.
-        const hasPhoto = Boolean(String(asset?.image_path || '').trim());
-        const matchesPhoto = !filters.filterPhoto || (filters.filterPhoto === 'with' ? hasPhoto : !hasPhoto);
-
-        const matchesSet = !filters.filterSet || (filters.filterSet === 'in') === (setSize(asset, sizesOfSets) > 0);
-
-        return matchesSearch && matchesBranch && matchesCategory && matchesDept && matchesPhoto && matchesSet
-            && matchesCondition && matchesPersonnel && matchesDate && matchesWarranty && matchesAcknowledgment && matchesClearance;
-    };
-
     // Filtered by one employee: their accountability form can be printed.
     const personToPrint = useMemo(() => {
         const wanted = getSafeStr(filterPersonnel);
         return wanted ? safeUsers.find(person => getSafeStr(person?.name) === wanted) || null : null;
     }, [filterPersonnel, safeUsers]);
 
-    // The box shows each letter at once; the list follows when the device is ready.
-    const settledFilters = useDeferredValue(activeFilters);
-    const filteredAssets = useMemo(() => {
-        return safeAssets.filter(asset => matchesAssetFilters(asset, settledFilters));
-    }, [safeAssets, settledFilters]);
-
-    const stats = useMemo(() => {
-        let totalItems = 0; let totalRecords = 0; let totalValue = 0; let needsMaintenance = 0; let totalCurrentValue = 0; let totalAccumulatedDepreciation = 0;
-        const branchBreakdown = {};
-        const conditionBreakdown = { 'Good': 0, 'Broken': 0, 'For Repair': 0, 'Defective': 0, 'For checking': 0, 'Missing': 0, 'Obsolete': 0 };
-        const maintenanceConditions = new Set(conditions.map(getSafeStr).filter(condition => !['good', 'excellent', 'fair'].includes(condition)));
-
-        safeBranches.forEach(b => {
-            const bName = typeof b === 'object' ? (b?.name || '') : String(b);
-            if (bName) branchBreakdown[bName] = { items: 0, value: 0, currentValue: 0 };
-        });
-
-        filteredAssets.forEach(asset => {
-            const qty = Number(asset?.qty || 1);
-            let val = 0;
-            if (asset?.total_value) val = parseFloat(asset.total_value);
-            else if (asset?.unit_value) val = parseFloat(asset.unit_value) * qty;
-            if (isNaN(val)) val = 0;
-            
-            const depData = getDepreciationData(asset);
-            
-            totalItems += qty;
-            totalRecords += 1;
-            totalValue += val;
-            totalCurrentValue += depData.current;
-            totalAccumulatedDepreciation += depData.accumulated;
-            
-            if (maintenanceConditions.has(getSafeStr(asset?.condition))) needsMaintenance++;
-
-            const branchKey = getBranchValue(asset?.branch) || 'Unassigned';
-            if (!branchBreakdown[branchKey]) branchBreakdown[branchKey] = { items: 0, value: 0, currentValue: 0 };
-            branchBreakdown[branchKey].items += qty;
-            branchBreakdown[branchKey].value += val;
-            branchBreakdown[branchKey].currentValue += depData.current;
-
-            const cond = asset?.condition || 'Good';
-            conditionBreakdown[cond] = (conditionBreakdown[cond] || 0) + qty;
-        });
-
-        const assignedCount = countHolders(filteredAssets);
-
-        return { totalItems, totalRecords, totalValue, totalCurrentValue, totalAccumulatedDepreciation, assignedCount, needsMaintenance, branchBreakdown, conditionBreakdown };
-    }, [filteredAssets, safeBranches, conditions]);
-
-    const displayedAssets = useMemo(() => {
-        let processed = [...filteredAssets];
-        if (showOnlySelected) {
-            const selected = new Set(selectedAssets);
-            processed = processed.filter(a => selected.has(a.id));
-        }
-        // Ticked rows stay where they are (they are no longer moved to the top of the list).
-        return processed;
-    }, [filteredAssets, selectedAssets, showOnlySelected]);
-
     // 10 rows per page normally. While searching or filtering, the user picks the number of rows (10 at first), or shows every
-    // match at once. Showing thousands of rows freezes the page, so that is not the default. The Old version always shows every match.
-    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterSet || filterCondition || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
-    const pageSize = !isFiltering ? 10 : (searchVersion === 'old' || showAllMatches) ? Math.max(10, displayedAssets.length) : searchRows;
-    const totalPages = Math.max(1, Math.ceil(displayedAssets.length / pageSize));
-    const [sortedAssets, sorting] = useSort(displayedAssets, {
-        status: asset => asset?.asset_status || 'New',
-        personnel: asset => (asset?.accountable_users?.find(user => user.pivot?.is_team_leader) || asset?.accountable_users?.[0])?.name || asset?.user?.name || asset?.assigned_personnel,
-        branch: asset => getBranchValue(asset?.branch),
-        months: asset => -Date.parse(asset?.purchase_date),
-        photo: asset => (String(asset?.image_path || '').trim() ? 'With photo' : ''),
-        qty: asset => Number(asset?.qty || 1),
-        unit_value: asset => parseFloat(asset?.unit_value || 0),
-        total_value: asset => parseFloat(asset?.total_value || (asset?.unit_value * asset?.qty) || 0),
-        accumulated: asset => getDepreciationData(asset).accumulated,
-        current: asset => getDepreciationData(asset).current,
-    }, () => setCurrentPage(1), place?.sort);
-    const paginatedAssets = useMemo(() => {
-        const start = (currentPage - 1) * pageSize;
-        return sortedAssets.slice(start, start + pageSize);
-    }, [sortedAssets, currentPage, pageSize]);
-    // "Show all matches" and the Old search have every match on one page; its rows are drawn while scrolling.
-    const allOnOnePage = pageSize > searchRows && pageSize >= displayedAssets.length;
-    const [drawnRows, endOfRows] = useGrowingRows(paginatedAssets.length, allOnOnePage, settledFilters);
+    // match on one page. The server sends only the rows on screen and the next page. The Old version always shows every match.
+    const isFiltering = Boolean(search || filterPersonnel || filterWarranty || filterAcknowledgment || filterClearance || filterPhoto || filterSet || filterCondition || filterStatus || filterBranch || filterCategory || filterDept || dateRangeType !== 'All Time' || showOnlySelected);
+    const showsAll = isFiltering && (searchVersion === 'old' || showAllMatches);
+    const pageSize = showsAll ? Infinity : isFiltering ? searchRows : 10;
+    const only = useMemo(() => (showOnlySelected ? selectedAssets : null), [showOnlySelected, selectedAssets]);
+    const sorting = { sort, onSort: col => { setSort(current => nextSort(current, col)); setCurrentPage(1); } };
+    const [matches, setMatches] = useState(first?.total || 0); // how long the page of a growing list can get
+    const rowsOnPage = Math.max(0, Math.min(pageSize, matches - (showsAll ? 0 : (currentPage - 1) * pageSize)));
+    const [pageHere, setPageHere] = useState(true);
+    // A long page is fetched and drawn while scrolling.
+    const grows = pageSize > 50;
+    const [drawnRows, endOfRows] = useGrowingRows(grows ? rowsOnPage : 0, grows, JSON.stringify([filters, sort, currentPage, pageSize]), pageHere);
+    const found = useAssetSearch({
+        first, filters, sort, only,
+        start: showsAll ? 0 : (currentPage - 1) * pageSize,
+        size: grows ? Math.max(50, drawnRows) : pageSize,
+        withTotals: activeTab === 'overview',
+    });
+    useEffect(() => { setMatches(found.total); setPageHere(found.complete); }, [found.total, found.complete]);
+    const paginatedAssets = found.rows;
+    const totalPages = showsAll ? 1 : Math.max(1, Math.ceil(found.total / pageSize));
+
+    // What the filters offer: Asset Settings, plus anything else the user's assets have.
+    const choices = found.choices || {};
+    const assetDepartments = useMemo(() => [...new Set([
+        ...getArray(departments).map(d => typeof d === 'object' ? d.name : d),
+        ...getArray(choices.departments),
+        ...getArray(users).map(u => typeof u?.department === 'object' ? u?.department?.name : u?.department)
+    ].filter(Boolean))].sort(), [departments, choices, users]);
+    const allDepartments = useMemo(() => assetDepartments.filter(dept => String(dept).toUpperCase() !== 'IT'), [assetDepartments]);
+    const allCategories = useMemo(() => [...new Set([...configuredCategories, ...getArray(choices.categories)])].sort(), [assetOptions, choices]);
+    const allPersonnel = useMemo(() => [...getArray(choices.people)].sort(), [choices]);
+    const conditions = useMemo(() => [...new Set([...configuredConditions, ...getArray(choices.conditions)])].sort(), [assetOptions, choices]);
+    const statusChoices = useMemo(() => [...new Map([...getArray(choices.statuses), ...configuredStatuses].map(status => [getSafeStr(status), status])).values()].sort(), [assetOptions, choices]);
+
+    // Every branch and the usual conditions show even when nothing is there.
+    const stats = useMemo(() => {
+        const totals = found.totals || {};
+        const branchBreakdown = Object.fromEntries(safeBranches.map(branchName).filter(Boolean).map(name => [name, { units: 0, value: 0, current: 0 }]));
+        const conditionBreakdown = { 'Good': 0, 'Broken': 0, 'For Repair': 0, 'Defective': 0, 'For checking': 0, 'Missing': 0, 'Obsolete': 0 };
+        Object.entries(totals.conditions || {}).forEach(([name, { units }]) => { conditionBreakdown[name || 'Good'] = (conditionBreakdown[name || 'Good'] || 0) + units; });
+        return { records: 0, units: 0, value: 0, current: 0, people: 0, needs_action: 0, ...totals, branchBreakdown: { ...branchBreakdown, ...totals.branches }, conditionBreakdown };
+    }, [found.totals, safeBranches]);
+
     useEffect(() => {
-        if (currentPage > totalPages) setCurrentPage(totalPages);
-    }, [currentPage, totalPages]);
+        if (!found.busy && currentPage > totalPages) setCurrentPage(totalPages);
+    }, [currentPage, totalPages, found.busy]);
     useEffect(() => {
         if (paginationScrollY.current === null) return;
         const scrollY = paginationScrollY.current;
         paginationScrollY.current = null;
         requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: 'auto' }));
     }, [currentPage]);
-    useKeepPlace('asset-list-place', { activeTab: activeTab === 'assetList' ? 'assetList' : 'overview', filters, filtersOpen, selectedAssets, searchRows, showAllMatches, searchVersion, currentPage, sort: sorting.sort }, place, !assetRows.loading, () => setCurrentPage(place.currentPage));
+    useKeepPlace('asset-list-place', { activeTab: activeTab === 'assetList' ? 'assetList' : 'overview', filters, filtersOpen, selectedAssets, searchRows, showAllMatches, searchVersion, currentPage, sort }, place, !found.busy, () => {});
     const changePage = (page) => {
         paginationScrollY.current = window.scrollY;
         setCurrentPage(Math.max(1, Math.min(totalPages, page)));
@@ -497,11 +343,28 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     };
 
     // Select All: every asset that matches the current search and filters, on every page (everything when nothing is filtered).
-    const handleSelectAllMatching = () => setSelectedAssets(prev => [...new Set([...prev, ...filteredAssets.map(a => a?.id).filter(Boolean)])]);
+    const [working, setWorking] = useState(false);
+    const needsServer = async work => {
+        setWorking(true);
+        try { await work(); } catch {
+            setAlertDialog({ isOpen: true, title: 'No Connection', message: 'The server could not be reached, so nothing was changed. Try again.', type: 'error' });
+        } finally { setWorking(false); }
+    };
+    const handleSelectAllMatching = () => needsServer(async () => {
+        const ids = await found.allIds();
+        setSelectedAssets(prev => [...new Set([...prev, ...ids])]);
+    });
     // The checkbox in the table header: only the rows visible on this page.
     const handleSelectVisible = () => setSelectedAssets(prev => [...new Set([...prev, ...paginatedAssets.map(a => a?.id).filter(Boolean)])]);
     const handleDeselectAll = () => { setSelectedAssets([]); setShowOnlySelected(false); };
-    const range = useRangeSelect({ rows: sortedAssets, selected: selectedAssets, setSelected: setSelectedAssets, loading: assetRows.loading });
+    // A range can end on another page, so once something is ticked the order of every match is needed.
+    const ticking = selectedAssets.length > 0;
+    useEffect(() => { if (ticking && found.ids === null) found.allIds().catch(() => {}); }, [ticking, found.ids]);
+    const inOrder = useMemo(() => {
+        const here = new Map(paginatedAssets.map(asset => [asset.id, asset]));
+        return found.ids ? found.ids.map(id => here.get(id) || { id }) : paginatedAssets;
+    }, [found.ids, paginatedAssets]);
+    const range = useRangeSelect({ rows: inOrder, selected: selectedAssets, setSelected: setSelectedAssets, loading: !found.ids });
 
     useEffect(() => bulkTransferForm.clearErrors(), [bulkTransferForm.data.accountability_type, bulkTransferForm.data.branch, bulkTransferForm.data.department]);
     const openBulkTransferModal = () => { bulkTransferForm.reset(); bulkTransferForm.clearErrors(); bulkTransferForm.setData('ids', selectedAssets); setIsBulkTransferModalOpen(true); };
@@ -516,10 +379,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     };
     
     // Records that the selected assets' holders signed the paper accountability form (today's date).
-    const handleBulkPaperAcknowledgment = () => {
-        const assignmentIds = safeAssets
-            .filter(asset => selectedAssets.includes(asset?.id))
-            .flatMap(asset => asset?.pending_assignment_ids || []);
+    const handleBulkPaperAcknowledgment = () => needsServer(async () => {
+        const assignmentIds = (await assetsById(selectedAssets)).flatMap(asset => asset.pending_assignment_ids || []);
         if (assignmentIds.length === 0) {
             triggerConfirm('Nothing to mark', 'Every holder of the selected assets has already acknowledged them.', closeConfirm, 'info');
             return;
@@ -530,11 +391,10 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             () => router.post(route('admin.assets.assignments.acknowledge-paper-bulk'), { assignment_ids: assignmentIds }, { preserveScroll: true, onSuccess: () => { setSelectedAssets([]); setShowOnlySelected(false); } }),
             'info'
         );
-    };
+    });
 
-    const handleBulkArchive = () => {
-        setArchiveTargets(safeAssets.filter(asset => selectedAssets.includes(asset.id)));
-    };
+    const handleBulkArchive = () => needsServer(async () => setArchiveTargets(await assetsById(selectedAssets)));
+    const openMakeSet = () => needsServer(async () => { setSetAssets(await assetsById(selectedAssets)); setIsMakeSetOpen(true); });
 
     const handleRemoveFromSet = (asset) => {
         triggerConfirm(
@@ -589,7 +449,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         </div>
     );
 
-    const filterCount = [filterCategory, filterDept, filterBranch, filterCondition, filterWarranty, filterPersonnel, filterAcknowledgment, filterClearance, filterPhoto, filterSet, dateRangeType !== 'All Time']
+    const filterCount = [filterCategory, filterDept, filterBranch, filterCondition, filterStatus, filterWarranty, filterPersonnel, filterAcknowledgment, filterClearance, filterPhoto, filterSet, dateRangeType !== 'All Time']
         .filter(Boolean).length;
     // Below lg both rows melt into one two-column grid: search first, then the Filters button, then the filters it opens.
     const foldedOnPhone = filtersOpen ? '' : 'max-lg:hidden';
@@ -622,6 +482,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                 </select>
             </div>
             <div className="w-full"><InputLabel value="Condition" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterCondition} onChange={e => { updateActiveFilter('filterCondition', e.target.value); setCurrentPage(1); }}><option value="">All</option>{conditions.map(condition => <option key={condition} value={condition}>{condition}</option>)}</select></div>
+            <div className="w-full"><InputLabel htmlFor="filter-status" value="Status" className="font-black tracking-tighter text-xs" /><select id="filter-status" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterStatus} onChange={e => { updateActiveFilter('filterStatus', e.target.value); setCurrentPage(1); }}><option value="">All</option>{statusChoices.map(status => <option key={status} value={status}>{status}</option>)}</select></div>
             <div className="w-full"><InputLabel value="Branch" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterBranch} onChange={e => { updateActiveFilter('filterBranch', e.target.value); setCurrentPage(1); }}><option value="">All Branches</option>{branchOptions.map((branch, idx) => { const location = safeBranches.find(item => branchName(item) === branch); return <option key={idx} value={branch}>{branchLabel(location) || branch}</option>; })}</select></div>
             <div className="w-full"><InputLabel value="Photo" className="font-black tracking-tighter text-xs" /><select className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterPhoto} onChange={e => { updateActiveFilter('filterPhoto', e.target.value); setCurrentPage(1); }}><option value="">All</option><option value="with">With photo</option><option value="without">Without photo</option></select></div>
             <div className="w-full"><InputLabel htmlFor="filter-set" value="Set" className="font-black tracking-tighter text-xs" /><select id="filter-set" className="mt-1 block w-full border-gray-300 rounded-md shadow-sm text-xs font-bold py-2" value={filterSet} onChange={e => { updateActiveFilter('filterSet', e.target.value); setCurrentPage(1); }}><option value="">All</option><option value="in">Part of a set</option><option value="out">Not in a set</option></select></div>
@@ -694,7 +555,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     // How much of the form is sent, 0 to 100. Null when nothing is being saved.
     const [sent, setSent] = useState(null);
     const saving = sent !== null;
-    useLeaveWarning(saving);
+    useLeaveWarning(saving, true);
     const closeModal = () => {
         setIsModalOpen(false);
         setImagePreview(null);
@@ -762,13 +623,15 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         const current = data.units || [];
         if (current.length === qtyNumber) return;
         const first = current[0] || { serial_no: data.serial_no || '', model_no: data.model_no || '', color: data.color || '', remarks: data.remarks || '', condition: data.condition || 'Good', image: data.image || null };
-        setData('units', Array.from({ length: qtyNumber }, (_, i) => current[i] || (i === 0 ? first : { ...first, serial_no: '', image: null })));
+        setData('units', Array.from({ length: qtyNumber }, (_, i) => current[i] || (i === 0 ? first : { ...first, serial_no: '', image: null, ...('user_id' in first ? { user_id: '' } : {}) })));
         if (!current.length && imagePreview) setUnitPreviews(previews => ({ ...previews, 0: imagePreview }));
         setUnitIndex(index => Math.min(index, qtyNumber - 1));
     }, [qtyNumber, isModalOpen, isEditMode]);
 
     const unitValue = (field, fallback = '') => (isMulti ? (data.units?.[unitIndex]?.[field] ?? fallback) : (data[field] ?? fallback));
-    const hasNewPhoto = Boolean(data.image || data.units?.some(unit => unit.image));
+    const hasNewPhoto = Boolean(data.image || data.units?.some(unit => unit.image) || data.parts?.some(item => item.image));
+    const brokenNow = becomesBroken(unitValue('condition', 'Good'), isEditMode ? data.saved_condition : '');
+    const setItems = data.parts || [];
     const setUnitValue = (field, value) => {
         if (isMulti) setData(now => ({ ...now, units: (now.units || []).map((unit, i) => (i === unitIndex ? { ...unit, [field]: value } : unit)) }));
         else setData(field, value);
@@ -777,22 +640,30 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         setViewingAsset(asset);
         setIsViewModalOpen(true);
     };
-    // Someone else saved the asset that is open here, or took away one that is ticked. Open forms keep what they started with.
+    // Someone else took away an asset that is ticked. The rest of the ticks stay.
     useEffect(() => {
-        const byId = new Map(rawAssets.map(asset => [asset.id, asset]));
-        setViewingAsset(open => (open && byId.get(open.id)) || open);
-        if (!assetRows.loading) setSelectedAssets(ids => (ids.every(id => byId.has(id)) ? ids : ids.filter(id => byId.has(id))));
-    }, [rawAssets]);
+        if (!found.version || !selectedAssets.length) return undefined;
+        const stop = new AbortController();
+        axios.post(route('admin.assets.search'), { only: selectedAssets.join(','), ids: true }, { signal: stop.signal }).then(({ data }) => {
+            const left = new Set(idsFrom(data.ids));
+            setSelectedAssets(ids => (selectedAssets.every(id => left.has(id)) ? ids : ids.filter(id => left.has(id) || !selectedAssets.includes(id))));
+        }).catch(() => {}); // every action checks the assets again
+        return () => stop.abort();
+    }, [found.version]);
     // A ticket links to its asset with ?view_asset=<id>.
     useEffect(() => {
         const url = new URL(window.location.href);
-        const asset = safeAssets.find(item => String(item?.id) === url.searchParams.get('view_asset'));
-        if (!asset) return;
+        const wanted = Number(url.searchParams.get('view_asset'));
+        if (!wanted) return;
         url.searchParams.delete('view_asset');
         window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-        openViewModal(asset);
-    }, [safeAssets]);
+        assetsById([wanted]).then(([asset]) => asset && openViewModal(asset)).catch(() => {});
+    }, []);
     const [setShown, setSetShown] = useState(null);
+    // The open windows have the newest row and the whole set; an open form keeps what it started with.
+    const viewed = useAssetSet(viewingAsset, found.version);
+    const editedSet = useAssetSet(isEditMode && isModalOpen ? editedAsset : null, 0);
+    const shownSet = useAssetSet(setShown, found.version);
     const closeViewModal = () => {
         setIsViewModalOpen(false);
         setTimeout(() => setViewingAsset(null), 300);
@@ -832,16 +703,11 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         if (isEditMode) {
             router.post(route('admin.assets.update', data.id), { _method: 'put', ...data }, { ...options, preserveScroll: true, onError: failed => setError(failed) });
         } else {
-            transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [] }));
+            transform(payload => ({ ...payload, asset_tag: '', qty: qtyNumber, units: isMulti ? payload.units : [], parts: isMulti || payload.set_main_id ? [] : setItemsToSend(payload.parts || []) }));
             post(route('admin.assets.store'), options);
         }
     };
     
-    const handleArchive = (id) => {
-        const asset = safeAssets.find(item => item.id === id);
-        if (asset) setArchiveTargets([asset]);
-    };
-
     const openImportModal = () => setIsImportModalOpen(true);
     const closeImportModal = () => setIsImportModalOpen(false);
 
@@ -897,13 +763,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
     };
 
     // Asset Excel exports only the rows ticked in the table. The overview popup lists them before downloading.
-    const exportAssets = useMemo(() => {
-        const selected = new Set(selectedAssets);
-        return safeAssets.filter(asset => selected.has(asset.id));
-    }, [safeAssets, selectedAssets]);
-
     const handlePdfOutput = () => {
-        if (exportAssets.length === 0) {
+        if (selectedAssets.length === 0) {
             setAlertDialog({ isOpen: true, title: 'Nothing Selected', message: 'Tick the rows you want in the Excel file first (or use Select All).', type: 'error' });
             return;
         }
@@ -915,53 +776,12 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
         setIsExportOverviewOpen(false);
         const task = newTaskId();
         try {
-            await axios.post(route('admin.assets.tasks.export'), { task, ids: exportAssets.map(asset => asset.id).join(',') });
+            await axios.post(route('admin.assets.tasks.export'), { task, ids: selectedAssets.join(',') });
             trackTask(task);
         } catch (error) {
             setAlertDialog({ isOpen: true, title: 'Export Failed', message: error.response?.data?.message || 'The download could not be started. Try again.', type: 'error' });
         }
     };
-    const handleExport = () => {
-        if (displayedAssets.length === 0) {
-            setAlertDialog({ isOpen: true, title: 'Export Failed', message: 'No assets found for the current view.', type: 'error' });
-            return;
-        }
-        
-        const headers = [
-            'Asset Name', 'Asset Tag', 'Serial No.', 'Model No.', 'Color', 'Category', 'Status', 'Condition', 'Assigned Personnel', 
-            'Department', 'Branch', 'Area', 'Supplier', 'Purchased Date', 'Warranty Exp.', 'Depreciation (Months)', 'Qty', 'Unit Value', 'Total Value',
-            'Acc. Depreciation', 'Current Book Value'
-        ];
-        const csvRows = [headers.join(',')];
-        displayedAssets.forEach(asset => {
-            if (!asset) return;
-            const personnel = asset?.user?.name ? asset.user.name : (asset?.assigned_personnel || '-');
-            const branch = getBranchValue(asset?.branch) || '-';
-            const depData = getDepreciationData(asset);
-            const escapeCSV = (val) => `"${String(val || '').replace(/"/g, '""')}"`;
-            const row = [
-                escapeCSV(asset?.name), escapeCSV(asset?.asset_tag), escapeCSV(asset?.serial_no), escapeCSV(asset?.model_no),
-                escapeCSV(asset?.color), escapeCSV(asset?.category), escapeCSV(asset?.asset_status || 'New'), escapeCSV(asset?.condition || 'Good'),
-                escapeCSV(personnel), escapeCSV(asset?.department), escapeCSV(branch), escapeCSV(asset?.area),
-                escapeCSV(asset?.supplier_name), escapeCSV(safeFormatDate(asset?.purchase_date)), escapeCSV(safeFormatDate(asset?.warranty_expiration)),
-                escapeCSV(calculateDepreciationMonths(asset?.purchase_date)), asset?.qty || 1, asset?.unit_value || 0, asset?.total_value || (asset?.unit_value * (asset?.qty || 1)) || 0,
-                depData.accumulated.toFixed(2), depData.current.toFixed(2)      
-            ];
-            csvRows.push(row.join(','));
-        });
-        const csvBlob = new Blob(["\uFEFF" + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(csvBlob);
-        link.setAttribute("download", `Filtered_Assets_Export_${new Date().toISOString().split('T')[0]}.csv`);
-        document.body.appendChild(link); link.click(); document.body.removeChild(link);
-
-        if (canExport) {
-            try {
-                router.post(route('admin.assets.log-export'), {}, { preserveScroll: true, preserveState: true });
-            } catch (e) { console.log('Export logged locally'); }
-        }
-    };
-
     const isInlineAddMode = activeTab === 'addAsset' && isModalOpen && !isEditMode;
     const displayedAssetLinks = assetLinks.map(link => {
         if (!isInlineAddMode || !['Asset Overview', 'Add Asset'].includes(link.label)) return link;
@@ -1051,16 +871,16 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
                     {activeTab !== 'addAsset' && renderFilterPanel()}
 
-                    {activeTab !== 'addAsset' && <AssetRowsNotice rows={assetRows} />}
+                    {activeTab !== 'addAsset' && <AssetSearchNotice busy={activeTab === 'overview' ? found.totalsBusy : found.busy} failed={found.failed} retry={found.retry} className="mb-2" />}
                     {activeTab === 'overview' && <>
                     <div className="mb-6 grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg></div>
-                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.totalRecords}</Figure></p>{!assetRows.loading && stats.totalItems !== stats.totalRecords && <p className="text-[11px] font-bold text-gray-500">{stats.totalItems} units (counting quantity)</p>}</div>
+                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Total Assets</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={found.totalsBusy}>{stats.records}</Figure></p>{!found.totalsBusy && stats.units !== stats.records && <p className="text-[11px] font-bold text-gray-500">{stats.units} units (counting quantity)</p>}</div>
                         </div>
                         <div className="bg-white rounded-xl shadow-sm border border-emerald-50 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg></div>
-                            <div><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Original Value</p><p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p></div>
+                            <div><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Original Value</p><p className="text-xl font-black text-gray-900"><Figure loading={found.totalsBusy}>₱ {stats.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p></div>
                         </div>
 
                         <div className="bg-white rounded-xl shadow-sm border border-red-100 p-6 flex flex-wrap items-center gap-4 relative overflow-hidden min-w-0">
@@ -1069,28 +889,28 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             </div>
                             <div className="z-10 min-w-0">
                                 <p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter">Acc. Depreciation</p>
-                                <p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalAccumulatedDepreciation.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p>
+                                <p className="text-xl font-black text-gray-900"><Figure loading={found.totalsBusy}>₱ {(stats.value - stats.current).toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p>
                             </div>
                         </div>
                         
                         <div className="bg-white rounded-xl shadow-sm border border-emerald-300 p-6 flex flex-wrap items-center gap-4 relative overflow-hidden min-w-0">
                             <div className="absolute -right-4 -top-4 w-16 h-16 bg-emerald-50 rounded-full opacity-50"></div>
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg></div>
-                            <div className="z-10"><p className="text-[11px] font-black text-emerald-600 uppercase tracking-tighter">Current Book Value</p><p className="text-xl font-black text-gray-900"><Figure loading={assetRows.loading}>₱ {stats.totalCurrentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p></div>
+                            <div className="z-10"><p className="text-[11px] font-black text-emerald-600 uppercase tracking-tighter">Current Book Value</p><p className="text-xl font-black text-gray-900"><Figure loading={found.totalsBusy}>₱ {stats.current.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0})}</Figure></p></div>
                         </div>
 
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-wrap items-center gap-4 min-w-0">
                             <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.856-1.487M15 10a3 3 0 11-6 0 3 3 0 016 0zM16 16a5 5 0 10-10 0" /></svg></div>
-                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Assigned Personnel</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.assignedCount}</Figure></p></div>
+                            <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Assigned Personnel</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={found.totalsBusy}>{stats.people}</Figure></p></div>
                         </div>
                         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-col justify-center relative min-w-0">
                             <div className="flex flex-wrap items-center gap-4 mb-3">
                                 <div className="flex-shrink-0 w-12 h-12 rounded-lg bg-red-50 flex items-center justify-center text-red-600"><svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg></div>
-                                <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Needs Action</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={assetRows.loading}>{stats.needsMaintenance}</Figure></p></div>
+                                <div className="min-w-0"><p className="text-[11px] font-black text-gray-500 uppercase tracking-tighter break-words">Needs Action</p><p className="text-2xl font-black text-gray-900 break-words"><Figure loading={found.totalsBusy}>{stats.needs_action}</Figure></p></div>
                             </div>
                             <div className="flex gap-3 text-[9px] font-black uppercase tracking-widest border-t border-gray-50 pt-2">
-                                <span className="text-red-500">Broken: <Figure loading={assetRows.loading}>{stats.conditionBreakdown?.['Broken'] || 0}</Figure></span>
-                                <span className="text-yellow-600">Repair: <Figure loading={assetRows.loading}>{stats.conditionBreakdown?.['For Repair'] || 0}</Figure></span>
+                                <span className="text-red-500">Broken: <Figure loading={found.totalsBusy}>{stats.conditionBreakdown?.['Broken'] || 0}</Figure></span>
+                                <span className="text-yellow-600">Repair: <Figure loading={found.totalsBusy}>{stats.conditionBreakdown?.['For Repair'] || 0}</Figure></span>
                             </div>
                         </div>
                     </div>
@@ -1108,10 +928,10 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                             <span className="font-bold text-gray-700 text-sm truncate">{branch}</span>
                                         </div>
                                         <div className="flex justify-between items-end mt-1">
-                                            <div><span className="text-xs text-gray-500">Units: </span><span className="font-bold text-gray-900"><Figure loading={assetRows.loading}>{itemData.items}</Figure></span></div>
+                                            <div><span className="text-xs text-gray-500">Units: </span><span className="font-bold text-gray-900"><Figure loading={found.totalsBusy}>{itemData.units}</Figure></span></div>
                                             <div className="text-right">
-                                                <span className="block text-[9px] text-gray-400 uppercase font-bold">Orig: <Figure loading={assetRows.loading}>₱{itemData.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</Figure></span>
-                                                <span className="font-bold text-emerald-600 text-sm leading-none"><Figure loading={assetRows.loading}>₱{itemData.currentValue.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</Figure></span>
+                                                <span className="block text-[9px] text-gray-400 uppercase font-bold">Orig: <Figure loading={found.totalsBusy}>₱{itemData.value.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</Figure></span>
+                                                <span className="font-bold text-emerald-600 text-sm leading-none"><Figure loading={found.totalsBusy}>₱{itemData.current.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits:0})}</Figure></span>
                                             </div>
                                         </div>
                                     </div>
@@ -1123,15 +943,15 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             <h3 className="text-sm font-black text-gray-400 uppercase tracking-wider mb-4 border-b border-gray-50 pb-2">Condition Tracker</h3>
                             <div className="space-y-4">
                                 {Object.entries(stats.conditionBreakdown).map(([cond, count]) => {
-                                    const percent = stats.totalItems > 0 ? Math.round((count / stats.totalItems) * 100) : 0;
+                                    const percent = stats.units > 0 ? Math.round((count / stats.units) * 100) : 0;
                                     const colorClass = cond === 'Good' ? 'bg-emerald-500' : cond === 'Broken' ? 'bg-red-500' : cond === 'For Repair' ? 'bg-yellow-500' : 'bg-gray-500';
                                     return (
                                         <div key={cond} className="relative">
                                             <div className="flex justify-between text-xs mb-1">
                                                 <span className="font-bold text-gray-700">{cond}</span>
-                                                <span className="font-bold text-gray-700"><Figure loading={assetRows.loading}>{count} <span className={assetRows.loading ? '' : 'text-gray-400'}>({percent}%)</span></Figure></span>
+                                                <span className="font-bold text-gray-700"><Figure loading={found.totalsBusy}>{count} <span className={found.totalsBusy ? '' : 'text-gray-400'}>({percent}%)</span></Figure></span>
                                             </div>
-                                            <div className="w-full bg-gray-100 rounded-full h-2"><div className={`${colorClass} h-2 rounded-full ${assetRows.loading ? '' : 'bar-fill'}`} style={{ width: `${assetRows.loading ? 0 : percent}%` }}></div></div>
+                                            <div className="w-full bg-gray-100 rounded-full h-2"><div className={`${colorClass} h-2 rounded-full ${found.totalsBusy ? '' : 'bar-fill'}`} style={{ width: `${found.totalsBusy ? 0 : percent}%` }}></div></div>
                                         </div>
                                     );
                                 })}
@@ -1144,7 +964,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     <div className="flex flex-wrap items-center gap-3 mb-6 mt-2 border-b border-gray-200 pb-4">
                         {canSelectRows && (
                             <>
-                                <button type="button" onClick={handleToggleSelectAll} disabled={assetRows.loading} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200 disabled:opacity-50">
+                                <button type="button" onClick={handleToggleSelectAll} disabled={working} className="text-xs font-black uppercase tracking-wider text-indigo-600 hover:text-indigo-800 bg-indigo-50 px-4 py-2 rounded shadow-sm border border-indigo-200 disabled:opacity-50">
                                     {selectedAssets.length > 0 ? 'Deselect All' : 'Select All'}
                                 </button>
                                 <button
@@ -1166,7 +986,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                         {canSelectRows && selectedAssets.length > 0 && (
                             <button
                                 type="button"
-                                onClick={() => setShowOnlySelected(!showOnlySelected)}
+                                onClick={() => { setShowOnlySelected(!showOnlySelected); setCurrentPage(1); }}
                                 className={`ml-auto text-xs font-black uppercase tracking-wider px-5 py-2 rounded-lg shadow-sm border transition-all ${
                                     showOnlySelected
                                     ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
@@ -1185,7 +1005,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
 
                     {canSelectRows && selectedAssets.length > 0 && (
                         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-6 flex flex-wrap justify-between items-center gap-y-2 settle-in">
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="hidden h-6 w-px bg-indigo-200 sm:block"></div><div className="flex flex-wrap gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canAssign && selectedAssets.length > 1 && selectedAssets.length <= 50 && <SecondaryButton onClick={() => setIsMakeSetOpen(true)} className="!py-1.5 !px-3 text-xs font-bold">Make a Set</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2"><span className="font-bold text-indigo-800 text-sm px-2">{selectedAssets.length} asset(s) selected</span><div className="hidden h-6 w-px bg-indigo-200 sm:block"></div><div className="flex flex-wrap gap-2">{canAssign && <PrimaryButton onClick={openBulkTransferModal} className="bg-indigo-600 hover:bg-indigo-700 !py-1.5 !px-3 text-xs">Bulk Transfer{access.assignNeedsApproval ? ' (request)' : ''}</PrimaryButton>}{canAssign && <SecondaryButton onClick={handleUnassign} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">Unassign Selected</SecondaryButton>}{canAssign && selectedAssets.length > 1 && selectedAssets.length <= 50 && <SecondaryButton onClick={openMakeSet} disabled={working} className="!py-1.5 !px-3 text-xs font-bold">Make a Set</SecondaryButton>}{canArchiveAssets && <SecondaryButton onClick={handleBulkArchive} className="!border-amber-200 !text-amber-700 hover:!bg-amber-50 !py-1.5 !px-3 text-xs font-bold">{access.archiveNeedsApproval ? 'Request Archive' : 'Archive Selected'}</SecondaryButton>}{acknowledgmentEnabled && canRecordPaperAcknowledgment && <SecondaryButton onClick={handleBulkPaperAcknowledgment} className="!border-emerald-200 !text-emerald-700 hover:!bg-emerald-50 !py-1.5 !px-3 text-xs font-bold">Mark Paper Acknowledged</SecondaryButton>}</div></div>
                             <button onClick={handleDeselectAll} className="text-sm text-indigo-400 hover:text-indigo-600 font-medium px-2">Clear Selection</button>
                             <RangeBar range={range} className="basis-full px-2" />
                         </div>
@@ -1230,16 +1050,16 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                         )}
                                     </tr>
                                 </thead>
-                                <tbody key={currentPage} className="loaded-in bg-white divide-y divide-gray-200">
-                                    {(!Array.isArray(displayedAssets) || displayedAssets.length === 0) ? (
+                                <tbody key={found.start} aria-busy={found.busy} className={`loaded-in bg-white divide-y divide-gray-200 transition-opacity ${found.busy ? 'opacity-50' : ''}`}>
+                                    {paginatedAssets.length === 0 ? (
                                         <tr>
                                             <td colSpan="24" className="asset-list-main py-12">
                                                 {/* The table is wider than the screen, so the words stay in the part that shows. */}
-                                                <p className="sticky left-0 w-[100cqw] px-4 text-center font-bold text-gray-700 text-lg mb-2">{assetRows.loading ? 'No match in the assets loaded so far.' : 'No assets found for the selected view configuration.'}</p>
+                                                <p className="sticky left-0 w-[100cqw] px-4 text-center font-bold text-gray-700 text-lg mb-2">{found.busy ? (found.failed ? 'The list could not be loaded.' : 'Searching…') : 'No assets found for the selected view configuration.'}</p>
                                             </td>
                                         </tr>
                                     ) : (
-                                        paginatedAssets.slice(0, drawnRows).map((asset, index) => {
+                                        paginatedAssets.map((asset, index) => {
                                             if (!asset) return null;
                                             
                                             const depData = getDepreciationData(asset);
@@ -1256,7 +1076,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                             const actions = canManageAssets && <>
                                                             {canEdit && <button onClick={() => openEditModal(asset)} className="tap-link text-indigo-600 hover:text-indigo-900 font-bold text-xs">Edit</button>}
                                                             {canAssign && <button onClick={() => openAccountabilityModal(asset)} className="tap-link text-emerald-600 hover:text-emerald-900 font-bold text-xs">Transfer</button>}
-                                                            {canArchiveAssets && <button onClick={() => handleArchive(asset?.id)} className="tap-link text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
+                                                            {canArchiveAssets && <button onClick={() => setArchiveTargets([asset])} className="tap-link text-amber-600 hover:text-amber-900 font-bold text-xs">{access.archiveNeedsApproval ? 'Request archive' : 'Archive'}</button>}
                                             </>;
                                             const pinBg = isSelected ? 'bg-indigo-50' : 'bg-white group-hover:bg-indigo-50';
 
@@ -1268,7 +1088,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                                 )}
 
                                                 <td className={`asset-list-main sticky z-[5] ${pinBg} ${canSelectRows ? 'left-12' : 'left-0'} px-4 py-4 pl-4 border-r border-gray-100`}><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><button type="button" data-row-name onClick={() => openViewModal(asset)} className="cell-text text-left font-black text-indigo-700 hover:text-indigo-900 hover:underline">{asset?.name}</button>
-                                                    <SetButton asset={asset} size={setSize(asset, sizesOfSets)} onOpen={setSetShown} /></div>
+                                                    <SetButton asset={asset} size={asset.set_size} onOpen={setSetShown} /></div>
                                                     {/* Phone: the other columns do not fit, so the main details sit under the name. Tapping the name shows the rest. */}
                                                     <div className="mt-1 space-y-0.5 text-xs text-gray-600 sm:hidden">
                                                         <p><span className="font-mono font-bold">{asset?.asset_tag}</span> · {asset?.condition || 'Unknown'} · {asset?.asset_status || 'New'}</p>
@@ -1372,7 +1192,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                             </tr>
                                         )})
                                     )}
-                                    {drawnRows < paginatedAssets.length && <tr ref={endOfRows}><td colSpan="24" className="asset-list-main px-4 py-6 text-sm text-gray-500"><span className="sticky left-4">Loading more rows…</span></td></tr>}
+                                    {grows && paginatedAssets.length > 0 && paginatedAssets.length < rowsOnPage && <tr ref={endOfRows}><td colSpan="24" className="asset-list-main px-4 py-6 text-sm text-gray-500"><span className="sticky left-4">Loading more rows…</span></td></tr>}
                                 </tbody>
                             </table>
                         </div>
@@ -1382,11 +1202,11 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                             {isFiltering && searchVersion === 'new' && (
                                 <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
-                                    {!showAllMatches && <span className="flex items-center gap-1">Rows <PageNumberInput label="Rows per page" value={searchRows} max={Math.max(10, safeAssets.length)} onChange={rows => { setSearchRows(rows); setCurrentPage(1); }} /></span>}
+                                    {!showAllMatches && <span className="flex items-center gap-1">Rows <PageNumberInput label="Rows per page" value={searchRows} max={Math.max(10, first?.total || 0)} onChange={rows => { setSearchRows(rows); setCurrentPage(1); }} /></span>}
                                     <button type="button" onClick={() => { setShowAllMatches(!showAllMatches); setCurrentPage(1); }} className="rounded border px-2 py-1 text-xs">{showAllMatches ? `Show ${searchRows} rows` : 'Show all matches'}</button>
                                 </div>
                             )}
-                            <p className="text-sm text-gray-500 font-medium">Showing <span className="font-bold text-gray-900">{displayedAssets.length ? ((currentPage - 1) * pageSize) + 1 : 0}–{Math.min(currentPage * pageSize, displayedAssets.length)}</span> of <span className="font-bold text-gray-900">{displayedAssets.length}</span> filtered result(s).</p>
+                            <p className="text-sm text-gray-500 font-medium">Showing <span className="font-bold text-gray-900">{found.total ? found.start + 1 : 0}–{showsAll ? found.total : Math.min(found.start + pageSize, found.total)}</span> of <span className="font-bold text-gray-900">{found.total}</span> filtered result(s).</p>
                             </div>
                             <div className="flex items-center gap-2">
                                 <button type="button" disabled={currentPage === 1} onClick={() => changePage(currentPage - 1)} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Previous</button>
@@ -1482,7 +1302,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 <select required className="w-full mt-1 border-gray-300 rounded-md shadow-sm text-sm font-bold py-2" value={unitValue('condition', 'Good') || 'Good'} onChange={e => setUnitValue('condition', e.target.value)}>
                                     {conditionOptionsFor(unitValue('condition', 'Good')).map(condition => <option key={condition} value={condition}>{condition}</option>)}
                                 </select>
-                                {isEditMode && becomesBroken(data.condition, data.saved_condition) && !data.image && <p role="status" className="mt-1 text-xs font-bold text-amber-700">Add a new photo below that shows it is broken. The old photo is kept in the Old Images folder.</p>}
+                                {brokenNow && !unitValue('image', null) && <p role="status" className="mt-1 text-xs font-bold text-amber-700">{isEditMode ? 'Add a new photo below that shows it is broken. The old photo is kept in the Old Images folder.' : 'Add a photo below that shows it is broken.'}</p>}
                             </div>
                         </div>
 
@@ -1501,19 +1321,19 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                 {errors.asset_status && <InputError message={errors.asset_status} className="mt-1" />}
                             </div>
                             <div className="grid grid-cols-2 gap-4">
-                                <div><InputLabel value="Quantity" /><TextInput type="number" min="1" max={isEditMode ? undefined : 50} className="w-full mt-1 text-sm text-center font-bold" value={data.qty || ''} onChange={e => setData('qty', isEditMode || e.target.value === '' ? e.target.value : Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))} /></div>
+                                <div><InputLabel value="Quantity" /><TextInput type="number" min="1" max={isEditMode ? undefined : 50} disabled={setItems.length > 0} className="w-full mt-1 text-sm text-center font-bold" value={data.qty || ''} onChange={e => setData('qty', isEditMode || e.target.value === '' ? e.target.value : Math.min(50, Math.max(1, parseInt(e.target.value, 10) || 1)))} /></div>
                                 <div><InputLabel value="Unit Value (₱)" /><TextInput type="number" step="0.01" className="w-full mt-1 text-sm text-right font-bold text-emerald-600" value={data.unit_value || ''} onChange={e => setData('unit_value', e.target.value)} /></div>
                             </div>
                         </div>
 
                         <div className="space-y-4">
                             <h3 className="text-xs font-black text-amber-500 uppercase tracking-widest border-b border-amber-100 pb-2">Location & Records</h3>
-                            {!isEditMode && <AssetSetPicker assets={safeAssets} mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
+                            {!isEditMode && setItems.length === 0 && <AssetSetPicker mainId={data.set_main_id} errors={errors} onChange={changes => setData(current => ({ ...current, ...changes }))} />}
 
                             {isEditMode && (
                                 <AssetEditSetFields
                                     asset={editedAsset}
-                                    assets={safeAssets}
+                                    assets={editedSet.rows}
                                     data={data}
                                     errors={errors}
                                     canAssign={canAssign}
@@ -1545,6 +1365,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                     userId={data.user_id}
                                     teamLeaderId={data.team_leader_id}
                                     excludedIds={data.excluded_user_ids}
+                                    units={isMulti ? data.units : []}
+                                    tags={previewTags}
                                     errors={errors}
                                     onChange={changes => setData(current => ({ ...current, ...changes }))}
                                 />
@@ -1615,7 +1437,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                     </div>
                     
                     <div className="mt-6 pt-6 border-t border-gray-100">
-                        <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + ' (Optional)' : isEditMode && becomesBroken(data.condition, data.saved_condition) ? 'New photo of the broken asset *' : 'Asset Image (Optional)'} className="mb-2" />
+                        <InputLabel value={isMulti ? 'Asset Image for ' + (previewTags[unitIndex] || 'this tag') + (brokenNow ? ' (broken, required)' : ' (Optional)') : brokenNow ? `${isEditMode ? 'New photo' : 'Photo'} of the broken asset *` : 'Asset Image (Optional)'} className="mb-2" />
                         <div className="flex flex-col sm:flex-row gap-6 items-start">
                             <div className="w-full sm:w-1/3">
                                 <AssetImageSourceButtons onSelect={file => {
@@ -1630,6 +1452,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                                     }} />
                                 <p className="mt-1 text-xs text-gray-500">Choose an existing image or take a picture. For multiple assets, each photo is saved with the selected tag.</p>
                                 {errors.image && <InputError message={errors.image} className="mt-2" />}
+                                {isMulti && data.units.map((_, i) => errors[`units.${i}.image`] && <InputError key={i} message={`${previewTags[i] || `Asset ${i + 1}`}: ${errors[`units.${i}.image`]}`} className="mt-2" />)}
                             </div>
                             <div className="w-full sm:w-2/3">
                                 <div className="w-full h-48 bg-gray-50 rounded-lg border-2 border-dashed border-gray-300 overflow-hidden flex items-center justify-center">
@@ -1646,6 +1469,8 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
                         </div>
                     </div>
                     
+                    {!isEditMode && !isMulti && !data.set_main_id && <NewSetItems items={setItems} categories={categoryOptionsFor('')} conditions={configuredConditions} errors={errors} onChange={parts => { clearErrors(); setData(current => ({ ...current, parts })); }} />}
+
                     {errors.asset && <p role="alert" className="mt-6 text-sm text-red-600">{errors.asset}</p>}
                     <div className="mt-8 flex flex-wrap items-center justify-end gap-3 border-t border-gray-100 pt-6">
                         {saving && (
@@ -1666,26 +1491,25 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             <Modal show={isViewModalOpen} onClose={closeViewModal} maxWidth="3xl">
                 {viewingAsset && (
                     <AssetDetails
-                        asset={viewingAsset}
-                        assets={safeAssets}
+                        asset={viewed.asset}
+                        assets={viewed.rows}
                         onOpen={openViewModal}
                         onClose={closeViewModal}
                         canMarkPaper={acknowledgmentEnabled && canRecordPaperAcknowledgment}
-                        setButton={<SetButton asset={viewingAsset} size={setSize(viewingAsset, sizesOfSets)} onOpen={asset => { setIsViewModalOpen(false); setSetShown(asset); }} className="max-sm:!min-h-[2rem]" />}
-                        setActions={canAssign && (viewingAsset.set_main_id ? (
-                            <button type="button" onClick={() => handleRemoveFromSet(viewingAsset)} className="inline-flex min-h-[2.75rem] items-center rounded-md border border-gray-300 bg-white px-3 text-xs font-bold text-amber-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:min-h-[2rem]">
+                        setButton={<SetButton asset={viewed.asset} size={viewed.asset.set_size} onOpen={asset => { setIsViewModalOpen(false); setSetShown(asset); }} className="max-sm:!min-h-[2rem]" />}
+                        setActions={canAssign && (viewed.asset.set_main_id ? (
+                            <button type="button" onClick={() => handleRemoveFromSet(viewed.asset)} className="inline-flex min-h-[2.75rem] items-center rounded-md border border-gray-300 bg-white px-3 text-xs font-bold text-amber-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 sm:min-h-[2rem]">
                                 Remove from set{access.assignNeedsApproval ? ' (request)' : ''}
                             </button>
-                        ) : <AddToSet key={viewingAsset.id} main={viewingAsset} assets={safeAssets} needsApproval={access.assignNeedsApproval} />)}
+                        ) : <AddToSet key={viewingAsset.id} main={viewed.asset} needsApproval={access.assignNeedsApproval} />)}
                     />
                 )}
             </Modal>
 
-            <AssetSetModal asset={setShown} assets={safeAssets} onClose={() => setSetShown(null)} onOpen={asset => { setSetShown(null); openViewModal(asset); }} />
+            <AssetSetModal asset={setShown} assets={shownSet.rows} onClose={() => setSetShown(null)} onOpen={asset => { setSetShown(null); openViewModal(asset); }} />
             <MakeSetModal
                 show={isMakeSetOpen}
-                assets={safeAssets.filter(asset => selectedAssets.includes(asset.id))}
-                allAssets={safeAssets}
+                assets={setAssets}
                 needsApproval={access.assignNeedsApproval}
                 onClose={() => setIsMakeSetOpen(false)}
                 onSaved={saved => { setIsMakeSetOpen(false); setSelectedAssets(ids => ids.filter(id => !saved.includes(id))); setShowOnlySelected(false); }}
@@ -1892,7 +1716,7 @@ export default function Assets({ auth, assets, assetIds, suppliers, branches, us
             <AssetsExportOverviewModal
                 show={isExportOverviewOpen}
                 onClose={() => setIsExportOverviewOpen(false)}
-                assets={exportAssets}
+                ids={selectedAssets}
                 onDownload={handleDownloadExcel}
             />
             <AssetsAccountabilityModal

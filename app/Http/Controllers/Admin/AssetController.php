@@ -24,9 +24,10 @@ use App\Services\ImageOptimizer;
 use App\Services\TicketAccess;
 use App\Support\AccountabilityContext;
 use App\Support\AssetAccess;
-use App\Support\AssetListRows;
 use App\Support\AssetPageRows;
+use App\Support\AssetSearch;
 use App\Support\AssetRules;
+use App\Support\ImportRowCheck;
 use App\Support\SharedTeam;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -95,7 +96,7 @@ class AssetController extends Controller
         $users = $this->pickerUsers();
 
         return Inertia::render('Admin/Assets', [
-            ...AssetPageRows::props('list', $user),
+            'found' => fn () => AssetSearch::first($user),
             // Paper acknowledgments: only users who may assign assets directly.
             'acknowledgmentEnabled' => (bool) config('asset-accountability.acknowledgment_enabled', false),
             'canRecordPaperAcknowledgment' => AssetAccess::canDirectly($user, AssetAccess::ASSIGN),
@@ -110,12 +111,45 @@ class AssetController extends Controller
         ]);
     }
 
-    /** The next part of a page's assets. Which ones is up to the browser; what the user may see is checked here. */
+    /** The Asset List asks for what it shows: one page of the matches, and the totals, ids or filter choices when it needs them. */
+    public function search(Request $request)
+    {
+        abort_unless(AssetAccess::allows($request->user(), AssetAccess::VIEW_LIST), 403);
+        $asked = $request->validate([
+            'filters' => 'nullable|array',
+            'filters.*' => 'nullable|string|max:255',
+            'filters.customStartDate' => 'nullable|date_format:Y-m-d',
+            'filters.customEndDate' => 'nullable|date_format:Y-m-d',
+            'sort' => 'nullable|array',
+            'sort.col' => 'nullable|string|max:40',
+            'sort.direction' => 'nullable|in:asc,desc',
+            'only' => 'nullable|string', // one text: checking thousands of ids one by one takes seconds
+            'offset' => 'nullable|integer|min:0',
+            'limit' => 'nullable|integer|min:0|max:'.AssetSearch::MOST_ROWS,
+            'ids' => 'nullable|boolean',
+            'totals' => 'nullable|boolean',
+            'choices' => 'nullable|boolean',
+        ]);
+        if (isset($asked['only'])) $asked['only'] = array_map('intval', explode(',', $asked['only']));
+
+        return response()->json(AssetSearch::answer($request->user(), $asked));
+    }
+
+    /** Assets that can be put in a set, for the search box in the set fields. */
+    public function pick(Request $request)
+    {
+        abort_unless(AssetAccess::allows($request->user(), AssetAccess::VIEW_LIST), 403);
+        $asked = $request->validate(['search' => 'required|string|max:255', 'as' => 'required|in:main,part', 'branch' => 'nullable|string|max:255', 'except' => 'nullable|integer']);
+
+        return response()->json(AssetSearch::pick($request->user(), $asked['search'], $asked['as'], $request->has('branch') ? (string) $request->input('branch') : null, (int) ($asked['except'] ?? 0)));
+    }
+
+    /** One part of a page's assets, only those the user may see. */
     public function rows(Request $request, string $page)
     {
         abort_unless(AssetPageRows::allows($page, $request->user()), 403);
-        $data = $request->validate(['ids' => 'required|array|max:'.AssetPageRows::PART, 'ids.*' => 'integer', 'have' => 'nullable|string|max:32']);
-        $response = response()->json(AssetPageRows::rows($page, $request->user(), $data['ids']));
+        $data = $request->validate(['part' => 'required|integer|min:0|max:1000000', 'have' => 'nullable|string|max:32']);
+        $response = response()->json(AssetPageRows::part($page, $request->user(), (int) $data['part']));
         $version = md5($response->getContent());
 
         // The page already holds exactly these rows, so they are not sent again.
@@ -204,9 +238,28 @@ class AssetController extends Controller
             'units.*.remarks' => 'nullable|string|max:1000',
             'units.*.condition' => 'nullable|string|max:255',
             'units.*.image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
+            // Sent when each asset of a quantity gets its own person. Empty: nobody.
+            'units.*.user_id' => 'nullable|integer|exists:users,id',
+            // The other assets of a new set. The asset itself is the main item.
+            'parts' => 'nullable|array|max:19', // with the main item 20 photos, the most PHP takes at once by default
+            'parts.*.name' => 'required|string|max:255',
+            'parts.*.category' => 'nullable|string|max:255',
+            'parts.*.serial_no' => 'nullable|string|max:255',
+            'parts.*.model_no' => 'nullable|string|max:255',
+            'parts.*.condition' => 'required|string|max:255',
+            'parts.*.unit_value' => 'nullable|numeric|min:0|max:'.ImportRowCheck::MOST_VALUE,
+            'parts.*.image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:5120',
             'user_ids' => 'nullable|array',
             'user_ids.*' => 'integer|distinct|exists:users,id',
-        ], AssetRules::messages());
+        ], AssetRules::messages() + ['parts.*.name.required' => 'Give every item of the set a name.', 'parts.*.unit_value.max' => 'The unit value is too large.', 'parts.*.unit_value.min' => 'The unit value cannot be below 0.']);
+        $setParts = array_values($validated['parts'] ?? []);
+        if ($setParts && (($validated['qty'] ?? 1) > 1 || ! empty($validated['set_main_id']))) {
+            throw ValidationException::withMessages(['parts' => 'A new set has one main item, and that item cannot be part of another set.']);
+        }
+        // Tried out without its photos, and older requests were sent before pictures were asked.
+        if (! $this->isApprovalReplay($request)) {
+            BrokenAssetPhotos::checkNew($request);
+        }
 
         // Added straight into a set: the main item decides the holder, department and area.
         $setMain = null;
@@ -252,7 +305,16 @@ class AssetController extends Controller
             'team_leader_id' => $type === 'shared' ? $leaderId : null,
             'excluded_user_ids' => $validated['excluded_user_ids'] ?? [],
         ];
-        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'user_id', 'accountability_type', 'set_main_id'])->all();
+        $shared = collect($validated)->except(['image', 'units', 'asset_tag', 'qty', 'user_ids', 'team_leader_id', 'excluded_user_ids', 'user_id', 'accountability_type', 'set_main_id', 'parts'])->all();
+        // One person per asset, when the form says so for each of them.
+        $ownPeople = $type === 'individual' && ! $setMain && $count > 1 && collect($units)->contains(fn ($unit) => array_key_exists('user_id', $unit))
+            ? array_map(fn (int $i) => (int) ($units[$i]['user_id'] ?? 0) ?: null, range(0, $count - 1))
+            : null;
+        if ($ownPeople) {
+            $leaderId = null;
+            $accountability['user_ids'] = [];
+            unset($shared['assigned_personnel']);
+        }
         if ($leaderId) {
             // The holder columns are written by AssetAccountabilityService after the asset is saved.
             unset($shared['assigned_personnel']);
@@ -268,10 +330,16 @@ class AssetController extends Controller
             $stagedHolder['assigned_personnel'] = $setMain->assigned_personnel;
         }
         $typedTag = trim((string) ($validated['asset_tag'] ?? ''));
-        AssetRules::check($validated, null, $leaderId || filled($setMain ? $setMain->assigned_personnel : ($validated['assigned_personnel'] ?? null)));
+        foreach ($ownPeople ? array_unique(array_map('boolval', $ownPeople)) : [] as $held) {
+            AssetRules::check($validated, null, $held);
+        }
+        foreach ($setParts as $part) {
+            AssetRules::check($part + ['asset_status' => $validated['asset_status']], null, (bool) $leaderId || filled($validated['assigned_personnel'] ?? null));
+        }
+        if (! $ownPeople) AssetRules::check($validated, null, $leaderId || filled($setMain ? $setMain->assigned_personnel : ($validated['assigned_personnel'] ?? null)));
 
         $branchCode = null;
-        if ($count === 1 && $typedTag !== '') {
+        if ($count === 1 && $typedTag !== '' && ! $setParts) {
             AssetRules::refuseTakenTag($typedTag);
             $tags = [$typedTag];
         } else {
@@ -279,7 +347,7 @@ class AssetController extends Controller
             if (! $branchCode) {
                 return back()->withErrors(['asset_tag' => 'Choose Greenhills, Makati or Alabang as the branch so asset tags can be generated.']);
             }
-            $tags = app(AssetTagGenerator::class)->nextMany($branchCode, $count);
+            $tags = app(AssetTagGenerator::class)->nextMany($branchCode, $count + count($setParts));
         }
 
         $deviation = null;
@@ -290,12 +358,22 @@ class AssetController extends Controller
         $saved = [];
         $staged = [];
         $photoPaths = [];
-        $save = function () use ($request, $count, $units, $shared, &$tags, $deviation, $accountability, $stagedHolder, $setMain, &$saved, &$staged, &$photoPaths) {
+        $save = function () use ($request, $count, $units, $ownPeople, $setParts, $shared, &$tags, $deviation, $accountability, $stagedHolder, $setMain, &$saved, &$staged, &$photoPaths) {
             $parts = [];
+            if ($setParts) {
+                [$saved, $staged, $photoPaths] = $this->saveNewSet($request, $shared, $tags, $setParts, $deviation, $accountability);
+
+                return;
+            }
             foreach ($tags as $i => $tag) {
                 $asset = new Asset();
                 $asset->fill($shared);
                 $asset->asset_tag = $tag;
+                if ($ownPeople) {
+                    $accountability['user_ids'] = array_filter([$ownPeople[$i]]);
+                    $stagedHolder = ['accountability_type' => 'individual', 'user_id' => $ownPeople[$i]]
+                        + ($ownPeople[$i] ? ['assigned_personnel' => User::find($ownPeople[$i])?->name, 'asset_status' => 'Assigned'] : []);
+                }
                 foreach (['serial_no', 'model_no', 'color', 'remarks', 'condition'] as $field) {
                     if (isset($units[$i]) && array_key_exists($field, $units[$i]) && ($field !== 'condition' || filled($units[$i][$field]))) {
                         $asset->{$field} = $units[$i][$field];
@@ -339,23 +417,75 @@ class AssetController extends Controller
                 if (! $branchCode || $attempt === 5) {
                     throw ValidationException::withMessages(['asset_tag' => 'Someone else just used asset tag '.implode(', ', $tags).', so nothing was saved. Please try again.']);
                 }
-                $tags = app(AssetTagGenerator::class)->nextMany($branchCode, $count, latest: true);
+                $tags = app(AssetTagGenerator::class)->nextMany($branchCode, $count + count($setParts), latest: true);
             }
         }
 
         $message = count($saved) === 1 && ! $staged
             ? 'Asset created successfully with tag '.$saved[0].'.'
             : ($saved ? count($saved).' asset(s) created: '.implode(', ', $saved).'. ' : '');
-        if ($staged && $this->approvesOwnPhotos($request)) {
-            [$added, $error] = $this->approveOwnPhotos($request, $photoPaths);
-            $message .= $added ? 'Added with photo: '.implode(', ', $added).'. ' : '';
+        if ($setParts) {
+            $message = 'Set created: '.implode(', ', $saved).'. ';
+        }
+        if ($staged && $this->isApprovalReplay($request)) {
+            // Approving the request approves its pictures too. They go to OneDrive after everything is saved.
+            $approver = $request->user();
+            DB::afterCommit(function () use ($request, $photoPaths, $staged, $approver) {
+                [$added] = $this->approvePhotos($approver, $photoPaths);
+                if ($waiting = array_diff($staged, $added)) {
+                    self::$photosLeft = array_values($waiting);
+                    $this->askForPhotoReview($request, implode(', ', $waiting));
+                }
+            });
+            $message .= 'With photo: '.implode(', ', $staged).'.';
+        } elseif ($staged && $this->approvesOwnPhotos($request)) {
+            [$added, $error] = $this->approvePhotos($request->user(), $photoPaths);
+            $message .= $added ? ($setParts ? 'Photo saved: ' : 'Added with photo: ').implode(', ', $added).'. ' : '';
             $message .= $error ? 'Waiting in Photo Submissions: '.implode(', ', array_diff($staged, $added)).'. '.$error : '';
         } elseif ($staged) {
-            $message .= 'Submitted '.self::PHOTO_WAITS.' with photo: '.implode(', ', $staged).'. They will appear after the photo is approved in Photo Submissions.';
+            $message .= 'Submitted '.self::PHOTO_WAITS.' with photo: '.implode(', ', $staged).'. '.($setParts ? 'The set is already in the list.' : 'They will appear after the photo is approved in Photo Submissions.');
             $this->askForPhotoReview($request, implode(', ', $staged));
         }
 
         return back()->with('success', trim($message));
+    }
+
+    /**
+     * A main item and its parts, saved together. Unlike a single new asset they do not wait for their pictures, because
+     * the parts need the main item: a picture that needs a review is sent as a photo of the saved asset.
+     *
+     * @return array{0: list<string>, 1: list<string>, 2: list<string>} tags saved, tags with a photo, paths of the photos
+     */
+    private function saveNewSet(Request $request, array $shared, array $tags, array $setParts, ?string $deviation, array $accountability): array
+    {
+        $items = [];
+        foreach ([[], ...$setParts] as $i => $own) {
+            $asset = new Asset();
+            // Only the place, purchase and status are shared. What describes the main item is not copied to its parts.
+            $asset->fill($i === 0 ? $shared : collect($shared)->only(['branch', 'department', 'area', 'purchase_date', 'warranty_expiration', 'supplier_id', 'supplier_name', 'asset_status', 'assigned_personnel'])->all()
+                + collect($own)->except('image')->all());
+            $asset->asset_tag = $tags[$i];
+            if ($deviation !== null) {
+                $asset->deviation = $deviation;
+            }
+            $asset->unit_value = $asset->unit_value ?? 0;
+            $asset->qty = 1;
+            $asset->total_value = $asset->unit_value;
+            $asset->save();
+            $items[] = $asset;
+        }
+        $this->syncCreatedAssetAccountability($items[0], $accountability);
+        app(AssetAccountabilityService::class)->addToSet($items[0], array_column(array_slice($items, 1), 'id'), AccountabilityContext::fromRequest($request, 'set'));
+
+        $staged = $paths = [];
+        foreach ($items as $i => $asset) {
+            if ($file = $request->file($i === 0 ? 'image' : 'parts.'.($i - 1).'.image')) {
+                $paths[] = $this->stageAssetPhoto($request, $asset->id, 'photo_update', null, $file);
+                $staged[] = $asset->asset_tag;
+            }
+        }
+
+        return [$tags, $staged, $paths];
     }
 
     private function syncCreatedAssetAccountability(Asset $asset, array $accountability): void
@@ -499,7 +629,7 @@ class AssetController extends Controller
             }
             $path = $this->stageAssetPhoto($request, $asset->id, 'asset_update', $changes);
             if ($this->approvesOwnPhotos($request)) {
-                [, $error] = $this->approveOwnPhotos($request, [$path]);
+                [, $error] = $this->approvePhotos($request->user(), [$path]);
 
                 return back()->with('success', $error
                     ? 'Your changes and photo were kept in Photo Submissions but are not on the asset yet. '.$error
@@ -580,8 +710,7 @@ class AssetController extends Controller
         $main = DB::table('asset_set_items')->where('asset_id', $asset->id)->value('main_asset_id') ?? $asset->id;
         $set = DB::table('asset_set_items')->where('main_asset_id', $main)->pluck('asset_id')->push($main);
 
-        return response()->json(AssetListRows::for(Asset::query()->visibleTo($user)
-            ->where(fn ($query) => $query->whereKey($asset->id)->orWhere(fn ($others) => $others->active()->whereIn('assets.id', $set)))));
+        return response()->json(AssetSearch::rows($user, $set->prepend($asset->id)->map(fn ($id) => (int) $id)->unique()->all()));
     }
 
     /** Accountability history of one asset, newest first. Same visibility as the asset overview. */
@@ -762,6 +891,17 @@ class AssetController extends Controller
     /** In the message of every save that still waits for its photo to be approved. */
     public const PHOTO_WAITS = 'for IT review';
 
+    /** @var list<string> Photos of the request that was just approved and that OneDrive did not take. */
+    private static array $photosLeft = [];
+
+    /** Known only after the approval is saved, so the page that approves asks for it. */
+    public static function takePhotosLeft(): string
+    {
+        [$tags, self::$photosLeft] = [implode(', ', self::$photosLeft), []];
+
+        return $tags === '' ? '' : " The photo of {$tags} could not be saved to OneDrive yet, so it waits ".self::PHOTO_WAITS.' in Photo Submissions. A new asset appears in the list after that.';
+    }
+
     private function askForPhotoReview(Request $request, string $tags): void
     {
         $sender = User::find($request->attributes->get('asset_change_requested_by')) ?? $request->user();
@@ -775,11 +915,11 @@ class AssetController extends Controller
     }
 
     /** @return array{0: string[], 1: ?string} The tags saved with their photo, and why the rest still waits. */
-    private function approveOwnPhotos(Request $request, array $paths): array
+    private function approvePhotos(User $approver, array $paths): array
     {
         $saved = [];
         foreach (AssetPhotoSubmission::whereIn('temporary_path', $paths)->orderBy('id')->get() as $submission) {
-            if ($error = app(AssetPhotoController::class)->approveOwn($submission, $request->user())) {
+            if ($error = app(AssetPhotoController::class)->approveOwn($submission, $approver)) {
                 return [$saved, $error]; // The rest would most likely fail the same way; they stay pending.
             }
             $saved[] = (string) $submission->fresh()->asset?->asset_tag;
@@ -788,7 +928,7 @@ class AssetController extends Controller
         return [$saved, null];
     }
 
-    private function stageAssetPhoto(Request $request, ?int $assetId, string $type, array $assetData, ?\Illuminate\Http\UploadedFile $file = null): string
+    private function stageAssetPhoto(Request $request, ?int $assetId, string $type, ?array $assetData, ?\Illuminate\Http\UploadedFile $file = null): string
     {
         $file ??= $request->file('image');
         $contents = $this->compressedJpeg($file);

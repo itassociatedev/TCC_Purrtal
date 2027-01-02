@@ -64,7 +64,7 @@ export function RangeBar({ range, idle = null, className = '' }) {
                 : start && <button type="button" onClick={range.ask} disabled={range.loading} title={range.loading ? 'Available once all assets are loaded' : undefined} className={button}>Select a range</button>}
             <p role="status" className="min-w-0 flex-1 basis-40">
                 {picking
-                    ? <span className="font-semibold text-indigo-800">Now choose the last asset. Everything from {start.name} ({start.asset_tag}) up to it will be ticked, also across pages.</span>
+                    ? <span className="font-semibold text-indigo-800">Now choose the last asset. Everything from {start.name ? `${start.name} (${start.asset_tag})` : 'the asset ticked last'} up to it will be ticked, also across pages.</span>
                     : added > 0
                         ? <span className="font-semibold text-indigo-800">{added.toLocaleString()} more ticked.</span>
                         : start ? <span className="hidden text-xs [@media(hover:hover)]:inline">Or hold Shift and click the last asset.</span> : idle}

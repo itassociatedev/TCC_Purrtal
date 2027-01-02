@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canJoin, setItemLabel, setMembers, setOf, setPrices, setSize, setSizes } from '../resources/js/Utils/assetSets.mjs';
+import { setItemLabel, setMembers, setOf, setPrices } from '../resources/js/Utils/assetSets.mjs';
 
 const tower = { id: 1, name: 'PC tower', unit_value: '25000.00', qty: 1, set_main_id: null };
 const aopen = { id: 2, name: 'Monitor', model_no: 'AOPEN', asset_tag: 'MKT-2', unit_value: 0, set_main_id: 1 };
@@ -24,16 +24,6 @@ test('one price for the set, and a replacement on top', () => {
     assert.deepEqual(setPrices(tower, [aopen, nvision, mouse]), { set: 25000, separate: 500, total: 25500 });
 });
 
-test('only free assets of the same branch can go under a main item', () => {
-    const at = (id, extra = {}) => ({ id, branch: 'Makati', set_main_id: null, ...extra });
-    const rows = [at(1), at(2, { set_main_id: 1 }), at(3), at(4, { branch: 'Alabang' }), at(5), at(6, { set_main_id: 5 })];
-    assert.deepEqual(canJoin(rows[0], rows).map(row => row.id), [3]);
-});
-
-test('the size and the assets of a set are the same from the main item and from a part', () => {
-    const sizes = setSizes(all);
-    assert.deepEqual(all.map(asset => setSize(asset, sizes)), [4, 4, 4, 4, 0]);
+test('the assets of a set are the same from the main item and from a part', () => {
     assert.deepEqual(setMembers(mouse, [mouse, nvision, tower, aopen, all[4]]), [tower, aopen, nvision, mouse]);
-    // A main item this user cannot see is not counted, but its part is still in a set.
-    assert.equal(setSize(mouse, setSizes([mouse])), 1);
 });

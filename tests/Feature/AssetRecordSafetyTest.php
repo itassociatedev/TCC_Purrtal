@@ -372,7 +372,7 @@ class AssetRecordSafetyTest extends TestCase
         $this->assertSame([$alabang->id], $this->holders($asset)['ids']);
     }
 
-    public function test_approving_a_new_asset_with_a_photo_says_the_photo_still_waits(): void
+    public function test_approving_a_new_asset_with_a_photo_says_when_onedrive_did_not_take_it(): void
     {
         Storage::fake('public');
         $associate = User::factory()->create(['status' => 'Active'] + AssetTestPositions::team('IT', 'Makati', 'IT Associate'));
@@ -382,7 +382,7 @@ class AssetRecordSafetyTest extends TestCase
 
         $send('Laptop');
         $this->actingAs($this->supervisor)->post(route('admin.assets.approvals.approve', AssetChangeRequest::latest('id')->first()));
-        $this->assertStringContainsString('Submitted for IT review with photo: MKT-00001', session('success'));
+        $this->assertStringContainsString('The photo of MKT-00001 could not be saved to OneDrive yet, so it waits for IT review', session('success'));
         $this->assertStringNotContainsString('approved and applied', session('success'));
         $this->assertSame(0, Asset::count());
         $photo = AssetPhotoSubmission::firstOrFail();

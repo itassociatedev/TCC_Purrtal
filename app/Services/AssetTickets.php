@@ -227,6 +227,29 @@ class AssetTickets
         }
     }
 
+    /**
+     * The return is confirmed or declined, so nothing is left to do in its ticket. It is resolved for the person it is
+     * assigned to, else for the IT person who handled the return. Call inside the transaction that saved the request.
+     */
+    public function finishReturn(AssetStaffRequest $row, string $outcome, ?User $sentBy = null): void
+    {
+        $ticket = $row->ticket_id ? Ticket::whereKey($row->ticket_id)->lockForUpdate()->first() : null;
+        if (!$ticket || !in_array($ticket->status, ['not_started', 'in_progress'], true)) {
+            return;
+        }
+        // The EVP can decide on a return but does not work on tickets: without anyone from IT the ticket stays open.
+        $actor = collect([$ticket->assignee, $sentBy, Auth::user()])->first(fn (?User $user) => $user && TicketAccess::role($user) !== 'employee');
+        if (!$actor) {
+            return;
+        }
+        $sla = app(TicketSla::class);
+        $role = TicketAccess::role($actor);
+        if ($ticket->sla_policy && empty($ticket->sla_state['acknowledged_at'])) {
+            $sla->apply($ticket, $actor, $role, ['action' => 'acknowledge', 'assessment' => 'Return request received.', 'next_steps' => 'None. The return is already handled.']);
+        }
+        $sla->apply($ticket, $actor, $role, ['status' => 'resolved', 'findings' => 'The employee asked to return this asset.', 'resolution_details' => $outcome, 'note' => $outcome]);
+    }
+
     private static function statusOf(Ticket $ticket): string
     {
         return match ($ticket->status) {
@@ -292,8 +315,8 @@ class AssetTickets
         if ($condition !== $asset->condition && !$options['conditions']->contains($condition)) {
             $errors['asset_condition'] = 'Choose a condition from the list.';
         }
-        if ($status !== $asset->asset_status && (!$options['statuses']->contains($status) || $status === (self::held($asset) ? 'In Storage' : 'Assigned'))) {
-            $errors['asset_status'] = self::held($asset) ? 'Someone still holds this asset, so it cannot be In Storage.' : 'Choose a status from the list. Nobody holds this asset, so it cannot be Assigned.';
+        if ($status !== $asset->asset_status && (!$options['statuses']->contains($status) || in_array($status, self::held($asset) ? ['In Storage', 'Disposed'] : ['Assigned'], true))) {
+            $errors['asset_status'] = self::held($asset) ? "Someone still holds this asset, so it cannot be {$status}. Return or unassign it first." : 'Choose a status from the list. Nobody holds this asset, so it cannot be Assigned.';
         }
         if ($errors) {
             throw ValidationException::withMessages($errors);

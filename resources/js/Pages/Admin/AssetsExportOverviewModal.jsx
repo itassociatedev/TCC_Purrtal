@@ -1,5 +1,6 @@
-import { holderNames } from '@/Utils/assetHolders.mjs';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Figure } from '@/Components/Assets/ProgressBar';
+import useAssetSearch, { AssetSearchNotice } from '@/Components/Assets/useAssetSearch';
 import Modal from '@/Components/Modal';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -17,45 +18,40 @@ const branchLabel = (branch) => {
     return text;
 };
 
-const countBy = (assets, pick) => Object.entries(assets.reduce((acc, asset) => {
-    const key = pick(asset) || '—';
-    acc[key] = (acc[key] || 0) + 1;
-    return acc;
-}, {})).sort((a, b) => b[1] - a[1]);
-
 const lineValue = (asset) => (Number(asset.unit_value) || 0) * Math.max(1, Number(asset.qty) || 1);
 
+const PAGE = 10;
+
 /**
- * Read-only overview of what the Excel masterlist will contain (the assets currently shown in the table).
- * The search box and paging below only change what is listed here; the file always contains every asset.
+ * Read-only overview of what the Excel masterlist will contain: the ticked assets, by id. The search box and paging below
+ * only change what is listed here; the file always contains every one of them.
  */
-export default function AssetsExportOverviewModal({ show, onClose, assets, onDownload }) {
+export default function AssetsExportOverviewModal({ show, ...props }) {
+    const last = useRef(props); // the window fades out with what it showed
+    if (show) last.current = props;
+    return (
+        <Modal show={show} onClose={props.onClose} maxWidth="3xl">
+            <Overview {...last.current} onClose={props.onClose} />
+        </Modal>
+    );
+}
+
+const byCount = (group, label) => Object.entries(group || {}).map(([name, { records }]) => [label(name), records]).sort((a, b) => b[1] - a[1]);
+
+function Overview({ onClose, ids, onDownload }) {
     const [query, setQuery] = useState('');
     const [page, setPage] = useState(1);
-
-    useEffect(() => { if (show) { setQuery(''); setPage(1); } }, [show]);
     useEffect(() => { setPage(1); }, [query]);
 
-    const summary = useMemo(() => ({
-        totalValue: assets.reduce((sum, asset) => sum + lineValue(asset), 0),
-        units: assets.reduce((sum, asset) => sum + Math.max(1, Number(asset.qty) || 1), 0),
-        branches: countBy(assets, (asset) => branchLabel(asset.branch)),
-        conditions: countBy(assets, (asset) => asset.condition),
-        assigned: assets.filter((asset) => asset.user?.name || asset.assigned_personnel).length,
-    }), [assets]);
-
-    const visible = useMemo(() => {
-        const term = query.trim().toLowerCase();
-        if (!term) return assets;
-        return assets.filter((asset) => [asset.name, asset.asset_tag, branchLabel(asset.branch), ...holderNames(asset), asset.condition, asset.category]
-            .some((value) => String(value || '').toLowerCase().includes(term)));
-    }, [assets, query]);
-
-    const pageSize = 10;
-    const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
-    const currentPage = Math.min(page, totalPages);
-    const start = (currentPage - 1) * pageSize;
-    const pageRows = visible.slice(start, start + pageSize);
+    const all = useAssetSearch({ only: ids, size: PAGE, withTotals: true, live: false });
+    const filters = useMemo(() => (query.trim() ? { search: query, everywhere: '1' } : {}), [query]);
+    const list = useAssetSearch({ only: ids, filters, start: (page - 1) * PAGE, size: PAGE, live: false });
+    const totals = all.totals || {};
+    const count = ids.length;
+    const totalPages = Math.max(1, Math.ceil(list.total / PAGE));
+    const pageRows = list.rows;
+    const start = list.start;
+    const figure = value => <Figure loading={all.totalsBusy}>{value}</Figure>;
 
     const stat = (label, value) => (
         <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
@@ -76,7 +72,6 @@ export default function AssetsExportOverviewModal({ show, onClose, assets, onDow
     );
 
     return (
-        <Modal show={show} onClose={onClose} maxWidth="3xl">
             <div className="p-6">
                 <div className="flex items-start justify-between gap-4">
                     <div>
@@ -89,19 +84,19 @@ export default function AssetsExportOverviewModal({ show, onClose, assets, onDow
                 <p className="mt-3 text-xs text-gray-400">To change what is exported, close this window and tick or untick rows in the table.</p>
 
                 <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    {stat('Assets', assets.length)}
-                    {stat('Total units', summary.units)}
-                    {stat('Assigned', `${summary.assigned} / ${assets.length}`)}
-                    {stat('Total value', peso(summary.totalValue))}
+                    {stat('Assets', count)}
+                    {stat('Total units', figure(totals.units ?? 0))}
+                    {stat('Assigned', figure(`${totals.assigned ?? 0} / ${count}`))}
+                    {stat('Total value', figure(peso(totals.list_value)))}
                 </div>
 
                 <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {breakdown('By branch', summary.branches)}
-                    {breakdown('By condition', summary.conditions)}
+                    {breakdown('By branch', byCount(totals.branches, name => (name === 'Unassigned' ? 'No branch' : branchLabel(name))))}
+                    {breakdown('By condition', byCount(totals.conditions, name => name || '—'))}
                 </div>
 
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-gray-400">All {assets.length} assets in the file</div>
+                    <div className="text-[11px] font-black uppercase tracking-wider text-gray-400">All {count} assets in the file</div>
                     <div className="flex flex-wrap items-center gap-3">
                         <input
                             type="search"
@@ -113,12 +108,13 @@ export default function AssetsExportOverviewModal({ show, onClose, assets, onDow
                     </div>
                 </div>
 
-                <div className="mt-2 max-h-72 overflow-auto rounded-lg border border-gray-200">
+                <AssetSearchNotice busy={list.busy} failed={list.failed || all.failed} retry={() => { list.retry(); all.retry(); }} className="mt-2" />
+                <div className="max-h-72 overflow-auto rounded-lg border border-gray-200">
                     <table className="min-w-full text-xs">
                         <thead className="sticky top-0 bg-[#2C4676] text-white">
                             <tr>{['#', 'Name', 'Tag', 'Branch', 'Assigned To', 'Condition', 'Total Value'].map((head) => <th key={head} className="px-3 py-2 text-left font-bold">{head}</th>)}</tr>
                         </thead>
-                        <tbody className="divide-y divide-gray-100">
+                        <tbody aria-busy={list.busy} className={`divide-y divide-gray-100 transition-opacity ${list.busy ? 'opacity-50' : ''}`}>
                             {pageRows.map((asset, index) => (
                                 <tr key={asset.id}>
                                     <td className="px-3 py-2 text-gray-400">{start + index + 1}</td>
@@ -130,24 +126,23 @@ export default function AssetsExportOverviewModal({ show, onClose, assets, onDow
                                     <td className="px-3 py-2 text-right font-mono text-gray-700">{peso(lineValue(asset))}</td>
                                 </tr>
                             ))}
-                            {pageRows.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center font-bold text-gray-400">No assets match your search.</td></tr>}
+                            {pageRows.length === 0 && !list.busy && <tr><td colSpan={7} className="px-3 py-6 text-center font-bold text-gray-400">No assets match your search.</td></tr>}
                         </tbody>
                     </table>
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-500">
                     <span>
-                        {visible.length === 0 ? 'Showing 0' : `Showing ${start + 1} to ${Math.min(start + pageSize, visible.length)} of ${visible.length}`}
-                        {query.trim() && ` (filtered from ${assets.length})`}
+                        {list.total === 0 ? 'Showing 0' : `Showing ${start + 1} to ${Math.min(start + PAGE, list.total)} of ${list.total}`}
+                        {query.trim() && ` (filtered from ${count})`}
                     </span>
-                    <PaginationControls currentPage={currentPage} totalPages={totalPages} onChange={setPage} />
+                    <PaginationControls currentPage={page} totalPages={totalPages} onChange={setPage} />
                 </div>
 
                 <div className="mt-6 flex justify-end gap-3 border-t border-gray-100 pt-4">
                     <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
-                    <PrimaryButton type="button" disabled={assets.length === 0} onClick={onDownload}>Download Excel</PrimaryButton>
+                    <PrimaryButton type="button" disabled={count === 0} onClick={onDownload}>Download Excel</PrimaryButton>
                 </div>
             </div>
-        </Modal>
     );
 }

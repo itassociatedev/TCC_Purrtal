@@ -96,7 +96,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         $response->headers->set(\App\Support\LiveChanges::HEADER, $live);
 
         return $response;
-    })->middleware('throttle:30,1')->name('notifications.ticketing-feed');
+    })->middleware('throttle:30,1,ticketing-feed')->name('notifications.ticketing-feed');
 
     Route::post('/notifications/ticketing-feed/{id}/read', function (Request $request, $id) {
         NotificationController::ticketRecipient($request)->notifications()
@@ -217,8 +217,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/my-assets/accountability-pdf', [\App\Http\Controllers\Staff\MyAssetController::class, 'accountabilityPdf'])->name('staff.assets.accountability-pdf');
     Route::get('/my-assets/export-excel', [\App\Http\Controllers\Staff\MyAssetController::class, 'exportExcel'])->name('staff.assets.export-excel');
     // Staff self-service: the employee's own record, never queued for approval.
-    Route::post('/my-assets/{asset}/issues', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeIssue'])->middleware('throttle:20,1')->name('staff.assets.issues.store');
-    Route::post('/my-assets/{asset}/return-requests', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeReturn'])->middleware('throttle:20,1')->name('staff.assets.return-requests.store');
+    Route::post('/my-assets/{asset}/issues', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeIssue'])->middleware('throttle:20,1,asset-issue')->name('staff.assets.issues.store');
+    Route::post('/my-assets/{asset}/return-requests', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeReturn'])->middleware('throttle:20,1,asset-return')->name('staff.assets.return-requests.store');
     Route::post('/my-assets/assignments/{assignment}/acknowledge', [\App\Http\Controllers\Staff\AssetAcknowledgmentController::class, 'store'])->name('staff.assets.acknowledge');
     // Asset Photo Routes - both unprefixed and admin-prefixed for compatibility
     Route::post('/asset-photos', [\App\Http\Controllers\AssetPhotoController::class, 'submit'])->name('asset-photos.submit');
@@ -522,6 +522,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/missing-details', [\App\Http\Controllers\Admin\AssetMissingDetailsController::class, 'index'])->name('.assets.missing-details');
     Route::post('/assets/missing-details', [\App\Http\Controllers\Admin\AssetMissingDetailsController::class, 'fill'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.missing-details.fill');
     Route::get('/assets/settings', [AssetSettingsController::class, 'index'])->name('.assets.settings');
+    Route::put('/assets/settings/qr-upload', [AssetSettingsController::class, 'switchQrUpload'])->name('.assets.settings.qr-upload');
     Route::post('/assets/settings/options', [AssetSettingsController::class, 'storeOption'])->name('.assets.settings.options.store');
     Route::put('/assets/settings/options/{option}', [AssetSettingsController::class, 'updateOption'])->name('.assets.settings.options.update');
     Route::delete('/assets/settings/options/{option}', [AssetSettingsController::class, 'destroyOption'])->name('.assets.settings.options.destroy');
@@ -540,6 +541,8 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::post('/assets/staff-requests/{staffRequest}/confirm-return', [\App\Http\Controllers\Admin\AssetStaffRequestController::class, 'confirmReturn'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.confirm-return');
     Route::post('/assets/assignments/{assignment}/acknowledge-paper', [\App\Http\Controllers\Admin\AssetAcknowledgmentController::class, 'paper'])->name('.assets.assignments.acknowledge-paper');
     Route::get('/assets', [\App\Http\Controllers\Admin\AssetController::class, 'index'])->name('.assets.index');
+    Route::post('/assets/search', [\App\Http\Controllers\Admin\AssetController::class, 'search'])->name('.assets.search');
+    Route::get('/assets/pick', [\App\Http\Controllers\Admin\AssetController::class, 'pick'])->name('.assets.pick');
     Route::post('/assets/rows/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'rows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.rows');
     Route::get('/assets/live/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'changedRows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.live');
     Route::get('/assets/approvals/count', fn (\Illuminate\Http\Request $request) => ['count' => \App\Support\AssetAccess::pendingApprovalCount($request->user())])->name('.assets.approvals.count');
