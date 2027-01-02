@@ -147,7 +147,9 @@ class AssetMissingDetailsTest extends TestCase
         $asset->refresh();
         $this->assertSame(['shared', $leader->id, 'Vet Tech'], [$asset->accountability_type, (int) $asset->user_id, $asset->department]);
         $this->assertEqualsCanonicalizing([$leader->id, $tech->id], $asset->accountableUsers->pluck('id')->all());
-        Notification::assertNothingSent();
+        // Only the team leader has to accept it, and many at once still make one request.
+        Notification::assertSentToTimes($leader, AssetAssignedNotification::class, 1);
+        Notification::assertNotSentTo($tech, AssetAssignedNotification::class);
     }
 
     public function test_an_individual_asset_goes_to_one_person_and_a_held_asset_is_left_alone(): void

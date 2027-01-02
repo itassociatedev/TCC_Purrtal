@@ -996,10 +996,10 @@ export default function Assets({ auth, found: first, suppliers, branches, users,
                                 {showOnlySelected ? 'Show All Assets' : `Isolate Selected (${selectedAssets.length})`}
                             </button>
                         )}
-                        {canAssign && personToPrint && (
-                            <a href={route('masterlist.pdf', { employee: personToPrint.id })} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black text-indigo-700 hover:bg-indigo-100">
-                                Print accountability form
-                            </a>
+                        {access.canViewSignedForms && personToPrint && (
+                            <Link href={route('admin.assets.forms.index', { search: personToPrint.name })} className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-black text-indigo-700 hover:bg-indigo-100">
+                                Accountability form
+                            </Link>
                         )}
                     </div>
 

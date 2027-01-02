@@ -95,6 +95,11 @@ class AdminMiddleware
             return AssetAccess::canManageAssetSettings($user);
         }
 
+        // The controller checks uploading and approving.
+        if (str_starts_with($routeName, 'admin.assets.forms.')) {
+            return AssetAccess::canViewSignedForms($user);
+        }
+
         if (isset(QueueAssetChangesForApproval::ROUTE_ACTIONS[$routeName])) {
             return AssetAccess::allows($user, QueueAssetChangesForApproval::ROUTE_ACTIONS[$routeName]);
         }

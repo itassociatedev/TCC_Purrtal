@@ -61,6 +61,17 @@ class TaskReleaseSafetyTest extends TestCase
         $this->assertDatabaseCount('task_module_records',1);
         $this->assertDatabaseCount('task_module_events',4);
     }
+    public function test_task_alerts_reach_the_other_person_and_not_the_one_who_did_it(): void
+    {
+        Schema::create('system_logs',function(Blueprint $table) { $table->id(); $table->unsignedBigInteger('user_id')->nullable(); foreach(['module','action','description','ip_address','user_agent','status'] as $name)$table->text($name)->nullable(); $table->timestamps(); });
+        $got=fn (User $person)=>Notification::sent($person,\App\Notifications\TaskNotification::class)->map(fn ($alert)=>$alert->toArray($person)['action'])->all();
+        [$created]=$this->writer->saveMany($this->lead,[$this->draft()]);
+        $this->assertSame([['New task'],[]],[$got($this->employee),$got($this->lead)]);
+        [$pinged]=$this->writer->saveMany($this->lead,[[...$created,'pings'=>[['id'=>'p1','message'=>'How is this going?']]]]);
+        [$started]=$this->writer->saveMany($this->employee,[[...$pinged,'status'=>'In Progress']]);
+        $this->writer->saveMany($this->employee,[[...$started,'status'=>'Pending Review','submission'=>'Done.']]);
+        $this->assertSame([['New task','Follow-up'],['Task started','Submitted for review']],[$got($this->employee),$got($this->lead)]);
+    }
     public function test_stale_save_does_not_overwrite_started_work(): void
     {
         [$created]=$this->writer->saveMany($this->lead,[$this->draft()]);

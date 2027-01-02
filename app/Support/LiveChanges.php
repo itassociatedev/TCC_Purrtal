@@ -25,7 +25,7 @@ final class LiveChanges
 
     private const TOPICS = [
         'assets' => ['assets', 'asset_user', 'asset_assignments', 'asset_set_items', 'asset_photo_submissions', 'asset_detail_marks', 'archived_assets'],
-        'approvals' => ['asset_change_requests', 'asset_photo_submissions', 'asset_staff_requests', 'asset_approval_delegations', 'asset_approval_handoffs'],
+        'approvals' => ['asset_change_requests', 'asset_photo_submissions', 'asset_staff_requests', 'asset_approval_delegations', 'asset_approval_handoffs', 'accountability_forms'],
         'settings' => ['asset_dropdown_options', 'asset_branch_locations', 'branches'],
         'tickets' => ['tickets', 'ticket_activities', 'ticket_assignment_handovers'],
     ];

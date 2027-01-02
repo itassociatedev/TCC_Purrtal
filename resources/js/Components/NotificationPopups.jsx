@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import axios from 'axios';
-import { router } from '@inertiajs/react';
+import LineIcon from './LineIcon';
+import NoticeIcon from './Notifications/NoticeIcon';
+import { iconOf, wordsOf } from './Notifications/notices.mjs';
+import { openNotice, saveRead } from './Notifications/useNotifications';
+import './Notifications/notifications.css';
 import { addPopups } from './noticePopups.mjs';
 
 const SHOW_MS = 6000;
@@ -26,17 +29,20 @@ function Popup({ item, onGone }) {
         return () => clearTimeout(timer);
     }, [leaving]);
 
-    const open = async () => {
+    const open = () => {
         setLeaving(true);
         if (item.count) {
-            // Later, so the click that opens the bell is not also the click that closes it.
-            setTimeout(() => document.querySelector('.mobile-notification-fix button')?.click(), 0);
+            // Later, so the click that opens the panel is not also the click that closes it.
+            setTimeout(() => window.dispatchEvent(new CustomEvent('open-notifications')), 0);
             return;
         }
-        await axios.post(route('notifications.read', item.id), {}, { headers: { Accept: 'application/json' } }).catch(() => {});
-        if (item.data?.ticket_id) router.visit(route('tickets.all', { selected_ticket: item.data.ticket_id }));
-        else if (item.data?.action_url) router.visit(item.data.action_url);
+        if (item.open) { item.open(); return; }
+        saveRead(item.id).catch(() => {});
+        openNotice(item);
     };
+    const { title, details } = item.count
+        ? { title: `${item.count} new notifications`, details: 'Open the bell to read them.' }
+        : wordsOf(item);
 
     return (
         <div
@@ -44,13 +50,16 @@ function Popup({ item, onGone }) {
             onMouseLeave={() => setPaused(false)}
             onFocus={() => setPaused(true)}
             onBlur={() => setPaused(false)}
-            className={`pointer-events-auto flex items-start overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-800 shadow-xl transition-transform duration-300 ease-out motion-reduce:transition-none ${inside && !leaving ? 'translate-x-0' : 'translate-x-[calc(100%+2rem)]'}`}
+            className={`notice-popup transition-transform duration-300 ease-out motion-reduce:transition-none ${inside && !leaving ? 'translate-x-0' : 'translate-x-[calc(100%+2rem)]'}`}
         >
-            <button type="button" onClick={open} className="min-w-0 flex-1 px-4 py-3 text-left hover:bg-gray-50">
-                <span className="line-clamp-2 block font-semibold">{item.count ? `You have ${item.count} new notifications` : item.data?.message || 'New notification'}</span>
-                <span className="mt-0.5 block truncate text-xs text-gray-500">{item.count ? 'Open the notification bell to read them.' : item.data?.details || item.data?.user_email}</span>
+            <button type="button" onClick={open} className="notice-popup-open">
+                <NoticeIcon name={item.count ? 'bell' : iconOf(item)} />
+                <span className="notice-words">
+                    <span className="notice-title">{title}</span>
+                    {details && <span className="notice-details">{details}</span>}
+                </span>
             </button>
-            <button type="button" aria-label="Dismiss notification" onClick={() => setLeaving(true)} className="flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-700">✕</button>
+            <button type="button" aria-label="Dismiss notification" onClick={() => setLeaving(true)} className="notice-close"><LineIcon name="close" className="h-4 w-4" /></button>
         </div>
     );
 }

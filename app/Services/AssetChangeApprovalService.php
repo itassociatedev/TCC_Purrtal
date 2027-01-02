@@ -427,17 +427,17 @@ class AssetChangeApprovalService
     }
 
     /** Tells the IT Supervisor, and whoever approves for them right now, that something is waiting. */
-    public static function notifyApprovers(User $requester, string $message, string $details, string $tab): void
+    public static function notifyApprovers(User $requester, string $message, string $details, string $tab, ?string $url = null): void
     {
         // The request is already saved; a failed notice must not make it look refused.
-        rescue(function () use ($requester, $message, $details, $tab) {
+        rescue(function () use ($requester, $message, $details, $tab, $url) {
             $approvers = User::notDisabled()->with('position')->whereKeyNot($requester->id)
                 ->whereHas('position', fn ($position) => $position->where('name', 'like', 'IT %'))->get()
                 ->filter(fn (User $user) => AssetAccess::isItSupervisor($user) || AssetAccess::activeAssetDelegation($user));
             Notification::send($approvers, new AssetReviewFeedback(
                 "{$requester->name} {$message}",
                 $details,
-                route('admin.assets.approvals.index', ['tab' => $tab], false)
+                $url ?? route('admin.assets.approvals.index', ['tab' => $tab], false)
             ));
         });
     }

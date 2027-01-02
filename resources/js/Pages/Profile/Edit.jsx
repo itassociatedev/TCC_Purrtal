@@ -7,6 +7,9 @@ import UpdatePasswordForm from './Partials/UpdatePasswordForm';
 import UpdateProfileInformationForm from './Partials/UpdateProfileInformationForm';
 import StaffAssetActionModal from '@/Components/Assets/StaffAssetActionModal';
 import MyAssetDetailsModal from '@/Components/Assets/MyAssetDetailsModal';
+import AcceptAssets from '@/Components/Assets/AcceptAssets';
+import SigningBadge from '@/Components/Assets/SigningBadge';
+import { countStates, GROUPS, SIGNING } from '@/Utils/signedForms.mjs';
 import { useEffect, useRef, useState } from 'react';
 
 const PER_PAGE = 5;
@@ -23,10 +26,10 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
     useLiveProps(['assets', 'approvals'], ['accountability']);
     const summary = accountability.summary || { individual: 0, shared: 0, pending: 0, open_requests: 0 };
     const lists = { individual: accountability.individual || [], shared: accountability.shared || [] };
-    const hasAssets = lists.individual.length + lists.shared.length > 0;
     const [tab, setTab] = useState('individual');
     const [pages, setPages] = useState({ individual: 1, shared: 1 });
     const [search, setSearch] = useState('');
+    const [signing, setSigning] = useState('');
     const sectionRef = useRef(null);
 
     // Kept by id, so the dialogs show fresh data after an action. The shown asset stays set while a dialog closes.
@@ -34,12 +37,14 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
     const [details, setDetails] = useState({ open: false, id: null });
     const [action, setAction] = useState({ open: false, mode: 'issue', id: null });
     const assetById = (id) => allAssets.find(asset => asset.id === id) || null;
+    const toAccept = allAssets.filter(asset => asset.signing === 'to_accept');
+    const inTab = countStates(lists[tab]);
     const openAction = (mode, asset) => setAction({ open: true, mode, id: asset.id });
 
-    // Notifications and the old My Assets address land here: /profile?assets=1 or /profile?asset=12.
+    // Notifications and the old My Assets address land here: /profile?assets=1, ?asset=12 or ?accept=1.
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
-        if (!params.has('asset') && !params.has('assets')) return;
+        if (!['asset', 'assets', 'accept'].some(key => params.has(key))) return;
         sectionRef.current?.scrollIntoView({ block: 'start' });
         const requested = assetById(Number(params.get('asset')));
         if (requested) {
@@ -49,7 +54,9 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
     }, []);
 
     const term = search.trim().toLowerCase();
-    const items = lists[tab].filter(asset => !term || [asset.name, asset.asset_tag, asset.serial_no, asset.sticker_code, asset.t_number].some(value => String(value || '').toLowerCase().includes(term)));
+    // The last asset of the chosen group can leave it while the page is open.
+    const group = inTab[signing] ? signing : '';
+    const items = lists[tab].filter(asset => (!group || asset.signing === group) && (!term || [asset.name, asset.asset_tag, asset.serial_no, asset.sticker_code, asset.t_number].some(value => String(value || '').toLowerCase().includes(term))));
     const pageCount = Math.max(1, Math.ceil(items.length / PER_PAGE));
     const page = Math.min(pages[tab], pageCount);
     const pageItems = items.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -92,6 +99,8 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                                 </div>
                             </header>
 
+                            {toAccept.length > 0 && <AcceptAssets assets={toAccept} statement={accountability.statement} onOpen={asset => setDetails({ open: true, id: asset.id })} />}
+
                             <dl className="mt-6 grid grid-cols-3 gap-3">
                                 {[['Individual', summary.individual], ['Shared', summary.shared], ['Open requests', summary.open_requests]].map(([label, value]) => (
                                     <div key={label} className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
@@ -103,11 +112,19 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
 
                             <div className="mt-6 flex gap-2 border-b border-gray-200" role="tablist" aria-label="Accountability type">
                                 {[['individual', 'Individual'], ['shared', 'Shared']].map(([key, label]) => (
-                                    <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => { setTab(key); setSearch(''); }} className={`px-4 py-2 text-xs font-black uppercase tracking-wider border-b-2 ${tab === key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+                                    <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => { setTab(key); setSearch(''); setSigning(''); }} className={`px-4 py-2 text-xs font-black uppercase tracking-wider border-b-2 ${tab === key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
                                         {label} ({lists[key].length})
                                     </button>
                                 ))}
                             </div>
+
+                            {GROUPS.filter(state => inTab[state]).length > 1 && (
+                                <div role="group" aria-label="Signed or not" className="mt-4 flex flex-wrap gap-2">
+                                    {[['', `All (${lists[tab].length})`], ...GROUPS.filter(state => inTab[state]).map(state => [state, `${SIGNING[state].label} (${inTab[state]})`])].map(([state, label]) => (
+                                        <button key={state} type="button" aria-pressed={group === state} onClick={() => { setSigning(state); setPages({ individual: 1, shared: 1 }); }} className={`rounded-full border px-3 py-1.5 text-xs font-bold ${group === state ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}>{label}</button>
+                                    ))}
+                                </div>
+                            )}
 
                             {lists[tab].length > PER_PAGE && (
                                 <input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPages({ individual: 1, shared: 1 }); }} placeholder="Search by name, tag or serial number" aria-label="Search my assets" className="mt-4 block w-full rounded-md border-gray-300 text-sm shadow-sm sm:max-w-sm" />
@@ -128,7 +145,7 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
                                                 {asset.type === 'shared' && asset.is_team_leader && (
                                                     <span className="px-2 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-widest bg-indigo-50 text-indigo-700 border-indigo-200">You are the leader</span>
                                                 )}
-                                                
+                                                <SigningBadge state={asset.signing} />
                                             </div>
                                         </button>
                                     </li>
@@ -138,12 +155,6 @@ export default function Edit({ mustVerifyEmail, status, accountability = {}, iss
 
                             {pageCount > 1 && (
                                 <PaginationControls className="mt-3 justify-between" currentPage={page} totalPages={pageCount} onChange={setPage} />
-                            )}
-
-                            {hasAssets && (
-                                <div className="mt-4 flex flex-wrap justify-end gap-2">
-                                    <a href={route('staff.assets.accountability-pdf')} className="inline-flex items-center px-4 py-2 bg-indigo-600 border border-indigo-600 rounded-md font-semibold text-xs text-white uppercase tracking-widest shadow-sm hover:bg-indigo-700">Download Accountability Form</a>
-                                </div>
                             )}
                         </section>
                     </div>

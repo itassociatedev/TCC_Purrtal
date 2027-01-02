@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\AcknowledgmentText;
+use App\Support\PdfText;
 use Illuminate\Support\Collection;
 
 /**
@@ -11,7 +12,7 @@ use Illuminate\Support\Collection;
  *
  * Layout rules (see mockups/asset-pdf/README.md):
  *  - one form per employee, each starting on a new page
- *  - rows are never split across pages and the table header repeats on every page
+ *  - a row is split only when it is taller than a page, and the table header repeats on every page
  *  - continuation pages use a compact header and "(continued)" section titles
  *  - the acknowledgment and signature lines always stay together as one block
  *  - every page has a footer: employee name, "Page X of Y" (whole PDF) and the generated date
@@ -53,16 +54,6 @@ class AssetAccountabilityFormPdfService
     private const HEADERS = ['Item', 'Tag', 'Serial Number / Model', 'Condition', 'Remarks'];
 
     private const STATEMENT = 'The above asset(s) are assigned to the employee named above, who is responsible for their safekeeping and proper use. Any loss, damage, or transfer of the asset(s) must be reported to the IT Department immediately. Upon separation from the company or reassignment, the asset(s) must be returned in good condition, subject to final inspection.';
-
-    /** Helvetica advance widths (1/1000 em) for ASCII 32..126. */
-    private const HELVETICA = [
-        278, 278, 355, 556, 556, 889, 667, 222, 333, 333, 389, 584, 278, 333, 278, 278,
-        556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-        1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-        667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-        333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-        556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-    ];
 
     /** @var array<int, array{commands: array<int, string>, label: string}> */
     private array $pages = [];
@@ -229,21 +220,26 @@ class AssetAccountabilityFormPdfService
             AcknowledgmentText::remarksWith($asset->remarks ?? null, $this->assignments->get($asset->id ?? null)),
         ])->all();
 
+        $rows = array_map(fn ($row) => array_map(fn ($value, $i) => $this->cellLines($value, $i, $widths[$i]), $row, array_keys($row)), $rows);
+        $tallest = (int) floor((self::TOP - 46 - 19 - 20 - self::BOTTOM - 10) / 10.5);
+
         $this->y -= 5;
-        $first = $this->rowHeight($rows[0], $widths);
         // Heading + table header + first row must fit, otherwise the section starts on a fresh page.
-        $this->ensureSpace(19 + 20 + $first);
+        $this->ensureSpace(19 + 20 + $this->rowHeight(array_map(fn ($lines) => array_slice($lines, 0, $tallest), $rows[0])));
         $this->heading($title);
         $this->tableHeader($widths);
 
         foreach ($rows as $row) {
-            $height = $this->rowHeight($row, $widths);
-            if ($this->y - $height < self::BOTTOM) {
-                $this->continuationPage();
-                $this->heading($title, true);
-                $this->tableHeader($widths);
+            for ($from = 0; $from === 0 || $from < max(array_map('count', $row)); $from += $tallest) {
+                $part = array_map(fn ($lines) => array_slice($lines, $from, $tallest), $row);
+                $height = $this->rowHeight($part);
+                if ($this->y - $height < self::BOTTOM) {
+                    $this->continuationPage();
+                    $this->heading($title, true);
+                    $this->tableHeader($widths);
+                }
+                $this->dataRow($part, $widths, $height);
             }
-            $this->dataRow($row, $widths, $height);
         }
         $this->y -= 8;
     }
@@ -273,7 +269,7 @@ class AssetAccountabilityFormPdfService
         $x = self::LEFT;
         foreach ($widths as $i => $width) {
             $this->strokeRect($x, $this->y - $height, $width, $height, self::GRID, 0.6);
-            $lines = $this->cellLines($row[$i], $i, $width);
+            $lines = $row[$i];
             $block = count($lines) * 10.5;
             $baseline = $this->y - (($height - $block) / 2) - 8;
             foreach ($lines as $line) {
@@ -287,14 +283,9 @@ class AssetAccountabilityFormPdfService
         $this->y -= $height;
     }
 
-    private function rowHeight(array $row, array $widths): float
+    private function rowHeight(array $row): float
     {
-        $max = 1;
-        foreach ($widths as $i => $width) {
-            $max = max($max, count($this->cellLines($row[$i], $i, $width)));
-        }
-
-        return max(22.0, $max * 10.5 + 10);
+        return max(22.0, max(array_map('count', $row)) * 10.5 + 10);
     }
 
     /** @return array<int, string> */
@@ -358,64 +349,15 @@ class AssetAccountabilityFormPdfService
         return trim((string) ($value ?? ''));
     }
 
-    private function toLatin(string $text): string
+    private function width(string $text, float $size, bool $bold = false): float
     {
-        $text = preg_replace('/\s+/u', ' ', $text) ?? $text;
-
-        return mb_convert_encoding($text, 'Windows-1252', 'UTF-8');
-    }
-
-    private function width(string $text, float $size, bool $bold = false, bool $mono = false): float
-    {
-        $latin = $this->toLatin($text);
-        if ($mono) {
-            return strlen($latin) * 0.6 * $size;
-        }
-        $sum = 0;
-        for ($i = 0, $n = strlen($latin); $i < $n; $i++) {
-            $code = ord($latin[$i]);
-            $sum += ($code >= 32 && $code <= 126) ? self::HELVETICA[$code - 32] : 556;
-        }
-
-        return $sum / 1000 * $size * ($bold ? 1.07 : 1);
+        return PdfText::width($text, $size, $bold);
     }
 
     /** @return array<int, string> */
     private function wrap(string $text, float $maxWidth, float $size): array
     {
-        $text = trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
-        if ($text === '') {
-            return [''];
-        }
-        $lines = [];
-        $line = '';
-        foreach (explode(' ', $text) as $word) {
-            while ($this->width($word, $size) > $maxWidth) {
-                // Break an over-long word (serial numbers, URLs) by characters.
-                if ($line !== '') {
-                    $lines[] = $line;
-                    $line = '';
-                }
-                $cut = mb_strlen($word);
-                while ($cut > 1 && $this->width(mb_substr($word, 0, $cut), $size) > $maxWidth) {
-                    $cut--;
-                }
-                $lines[] = mb_substr($word, 0, $cut);
-                $word = mb_substr($word, $cut);
-            }
-            $candidate = $line === '' ? $word : $line.' '.$word;
-            if ($line !== '' && $this->width($candidate, $size) > $maxWidth) {
-                $lines[] = $line;
-                $line = $word;
-            } else {
-                $line = $candidate;
-            }
-        }
-        if ($line !== '') {
-            $lines[] = $line;
-        }
-
-        return $lines;
+        return PdfText::wrap($text, $maxWidth, $size);
     }
 
     /** @return array<int, string> */
@@ -435,7 +377,7 @@ class AssetAccountabilityFormPdfService
     {
         $font = $mono ? '/F3' : ($bold ? '/F2' : '/F1');
         $this->commands[] = sprintf('%.3f %.3f %.3f rg', ...$color);
-        $this->commands[] = sprintf('BT %s %.2f Tf 1 0 0 1 %.2f %.2f Tm (%s) Tj ET', $font, $size, $x, $y, $this->escape($value));
+        $this->commands[] = sprintf('BT %s %.2f Tf 1 0 0 1 %.2f %.2f Tm (%s) Tj ET', $font, $size, $x, $y, PdfText::escape($value));
     }
 
     private function line(float $x1, float $y1, float $x2, float $y2, array $color, float $weight): void
@@ -451,27 +393,6 @@ class AssetAccountabilityFormPdfService
     private function fillRect(float $x, float $y, float $width, float $height, array $color): void
     {
         $this->commands[] = sprintf('%.3f %.3f %.3f rg %.2f %.2f %.2f %.2f re f', ...array_merge($color, [$x, $y, $width, $height]));
-    }
-
-    /** Encode as WinAnsi (Windows-1252) and escape for a PDF literal string. */
-    private function escape(string $text): string
-    {
-        $latin = $this->toLatin($text);
-        $out = '';
-        for ($i = 0, $n = strlen($latin); $i < $n; $i++) {
-            $code = ord($latin[$i]);
-            if ($code === 40 || $code === 41 || $code === 92) {
-                $out .= '\\'.$latin[$i];
-            } elseif ($code < 32) {
-                $out .= ' ';
-            } elseif ($code > 126) {
-                $out .= sprintf('\\%03o', $code);
-            } else {
-                $out .= $latin[$i];
-            }
-        }
-
-        return $out;
     }
 
     // ---------------------------------------------------------------- PDF assembly

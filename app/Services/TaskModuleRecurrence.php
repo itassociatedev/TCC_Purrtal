@@ -54,6 +54,7 @@ class TaskModuleRecurrence
                     $copy['taskCode']=TaskIdSettings::reserve($copy['department'],$copy['assigneeRole'] ?? '',now('Asia/Manila'));
                     $record=TaskModuleRecord::create(['client_key'=>$key,'creator_id'=>$root->creator_id,'assignee_id'=>$repeatOwner->id,'reviewer_id'=>$reviewer?->id,'department'=>$copy['department'],'branch'=>$copy['branch'],'payload'=>$copy,'version'=>1]);
                     DB::table('task_module_events')->insert(['task_record_id'=>$record->id,'actor_id'=>$root->creator_id,'version'=>1,'event'=>'Recurring task created','recipient_ids'=>json_encode(array_values(array_unique(array_filter([$source->assignee_id,$root->creator_id,$request?$reviewer?->id:null])))),'created_at'=>now(),'updated_at'=>now()]);
+                    \App\Notifications\TaskNotification::tell([$source->assignee_id,$request?$reviewer?->id:null],$record,$request?'Task requested':'New task','Repeating task. Due '.$due->format('M j').'.');
                     // Each generated occurrence owns a fresh policy and evidence trail.
                     app(TaskScoring::class)->observe($record,$creator,null,false,true);
                     $known[]=$date;$made++;

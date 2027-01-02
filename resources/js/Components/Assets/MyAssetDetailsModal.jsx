@@ -2,6 +2,7 @@ import { Link } from '@inertiajs/react';
 import Modal from '@/Components/Modal';
 import AssetPhoto from '@/Components/Assets/AssetPhoto';
 import AssetSetField from '@/Components/Assets/AssetSetField';
+import SigningBadge from '@/Components/Assets/SigningBadge';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { ISSUE_TYPE_LABELS } from '@/Components/Assets/StaffAssetActionModal';
 import assetPhotoUrl, { photoSize } from '@/Utils/assetPhotoUrl';
@@ -77,6 +78,13 @@ export default function MyAssetDetailsModal({ show, asset, assets = [], onOpen, 
                                     {mine.type === 'shared' ? (mine.is_team_leader ? 'Shared — you are the team leader' : `Shared — leader: ${mine.leader_name || 'none yet'}`) : 'Individual'}
                                     {' · '}assigned {formatDate(mine.assigned_at)}
                                 </p>
+                            </div>
+                            <div className="w-full text-sm text-gray-800">
+                                <SigningBadge state={mine.signing} />
+                                {mine.form && <span className="ml-2 text-xs text-gray-600">{mine.form.number}{mine.form.signed_at ? `, ${formatDate(mine.form.signed_at)}` : ''}</span>}
+                                {mine.form?.scans.map((scan, index) => (
+                                    <a key={scan.url} href={scan.url} target="_blank" rel="noopener noreferrer" className="ml-2 text-xs font-bold text-indigo-700 hover:underline">{index ? `Page ${index + 1}` : 'Open signed form'}</a>
+                                ))}
                             </div>
                             <div className="flex flex-wrap gap-2">
                                 <button type="button" disabled={mine.has_open_issue} title={mine.has_open_issue ? 'You already have an open issue report for this asset.' : undefined} onClick={() => onAction('issue')} className="rounded-md border border-rose-200 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-rose-700 hover:bg-rose-50 disabled:opacity-50">Report an issue</button>

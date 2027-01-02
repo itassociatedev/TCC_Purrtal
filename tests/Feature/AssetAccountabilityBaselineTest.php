@@ -177,16 +177,12 @@ class AssetAccountabilityBaselineTest extends TestCase
                 ->where('accountability.shared.0.name', 'Team Printer'));
     }
 
-    public function test_staff_accountability_pdf_downloads(): void
+    public function test_an_employee_cannot_print_their_own_form(): void
     {
         $employee = User::factory()->create(['name' => 'Ana Cruz']);
         $asset = Asset::create(['name' => 'My Laptop', 'asset_tag' => 'MKT-00001', 'user_id' => $employee->id]);
-        $asset->accountableUsers()->sync([$employee->id => ['is_team_leader' => false, 'accountability_type' => 'individual']]);
-
-        $response = $this->actingAs($employee)->get(route('staff.assets.accountability-pdf'));
-
-        $response->assertOk();
-        $this->assertSame('application/pdf', $response->headers->get('Content-Type'));
+        $this->actingAs($employee)->get('/my-assets/accountability-pdf')->assertNotFound();
+        $this->get(route('masterlist.pdf', ['ids' => [$asset->id]]))->assertForbidden();
     }
 
     public function test_profile_renders_with_assets(): void

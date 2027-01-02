@@ -17,6 +17,14 @@ return [
      */
     'acknowledgment_enabled' => (bool) env('ASSET_ACKNOWLEDGMENT_ENABLED', false),
 
+    /* Signed accountability forms (Jamiero, 2027-01-02). */
+    'signed_forms' => [
+        // Who signs for a shared asset: 'leader' (each member when there is no team leader) or 'everyone'.
+        'shared_signer' => 'leader',
+        // true: a scan the IT Supervisor uploads also waits for approval.
+        'supervisor_upload_needs_approval' => false,
+    ],
+
     /*
      * Departments whose people move between branches. A shared asset of one of these belongs to the whole
      * department, whatever branch the asset is in. Every other department counts per branch.

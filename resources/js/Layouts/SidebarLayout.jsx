@@ -1,6 +1,5 @@
-import useTicketNotificationSounds from '@/Components/useTicketNotificationSounds';
-import { mergeNotificationList } from '@/Components/notificationList.mjs';
-import { newNotices } from '@/Components/noticePopups.mjs';
+import NotificationBell from '@/Components/Notifications/NotificationBell';
+import useNotifications from '@/Components/Notifications/useNotifications';
 import DisplaySettings from '@/Components/DisplaySettings';
 import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown from '@/Components/Dropdown';
@@ -9,8 +8,6 @@ import FlashMessage from '@/Components/FlashMessage';
 import { AssetPageSkeleton, useOpeningAssetPage } from '@/Components/Assets/Loading';
 import { Link, router, usePage } from '@inertiajs/react';
 import axios from 'axios';
-import { isLightConnection } from '@/Utils/connection.mjs';
-import { receiveMarks } from '@/Utils/live.mjs';
 import useLive from '@/Utils/useLive';
 import { cloneElement, useEffect, useRef, useState } from 'react';
 import { hasHRModuleAccess, moduleHasAccess, hasPermission, canViewModuleCard, getFirstAttendanceRoute } from '@/Config/navigation';
@@ -39,30 +36,16 @@ export default function SidebarLayout({
     notificationSlot = null,
     onTriggerAddModal = null,
 }) {
-
-    const formatTimeAgo = (dateString) => {
-    if (!dateString) return '';
-    const date = new Date(dateString);
-    const now = new Date();
-    const seconds = Math.floor((now - date) / 1000);
-
-    if (seconds < 60) return 'Just now';
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes}m ago`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours}h ago`;
-    const days = Math.floor(hours / 24);
-    if (days < 30) return `${days}d ago`;
-    return date.toLocaleDateString();
-    };
-
-    const { auth, devAccountSwitcher, pendingAssetApprovals: countOnOpening = 0 } = usePage().props;
+    const { auth, devAccountSwitcher, pendingAssetApprovals: countOnOpening = 0, waitingSignedForms: formsOnOpening = 0 } = usePage().props;
     const [pendingAssetApprovals, setPendingAssetApprovals] = useState(countOnOpening);
     useEffect(() => setPendingAssetApprovals(countOnOpening), [countOnOpening]);
+    const [waitingForms, setWaitingForms] = useState(formsOnOpening);
+    useEffect(() => setWaitingForms(formsOnOpening), [formsOnOpening]);
     useLive(['approvals'], async () => {
         if (!route().current('admin.assets.*') || !sidebarLinks.some(link => link.showsPendingApprovals)) return true;
         const { data } = await axios.get(route('admin.assets.approvals.count'), { background: true, timeout: 30000 });
         setPendingAssetApprovals(data.count);
+        setWaitingForms(data.forms);
         return true;
     });
     const openingAssetPage = useOpeningAssetPage();
@@ -110,7 +93,7 @@ export default function SidebarLayout({
     const isItUser = ['leader', 'member'].includes(auth.user?.ticketing_role);
 
     const safeSidebarLinks = Array.isArray(sidebarLinks) ? sidebarLinks : [];
-    const safeNotifications = Array.isArray(auth?.notifications) ? auth.notifications : [];
+
 
     const userRole = String(auth?.user?.role?.name || auth?.user?.role || '').toLowerCase().trim();
     const userPosition = String(auth?.user?.position?.name || auth?.user?.position || '').toLowerCase().trim();
@@ -196,126 +179,7 @@ export default function SidebarLayout({
         return route('prpo.status.index');
     };
 
-    const [localNotifications, setLocalNotifications] = useState(safeNotifications);
-    const [localUnreadCount, setLocalUnreadCount] = useState(auth?.unreadNotificationsCount || 0);
-    const [isLoadingMore, setIsLoadingMore] = useState(false);
-    const [ticketFeed, setTicketFeed] = useState(null);
-    // Ignore polling responses started before a notification mutation.
-    const ticketFeedRevision = useRef(0);
-    const pendingNotificationReads = useRef(new Set());
-    const ticketPreviewPerson = null;
-    const ticketFeedParams = ticketPreviewPerson ? { preview_person: ticketPreviewPerson } : {};
-    const showPortalNotifications = ({ notifications, unread, total }) => {
-        // Refresh newest alerts without duplicating IDs or dropping already loaded older rows.
-        setLocalNotifications(prev => mergeNotificationList(prev, notifications, { total, refresh: true }));
-        setLocalUnreadCount(unread);
-        setTotalNotificationsCount(total);
-    };
-    const popUpNew = notices => {
-        const fresh = newNotices(auth.user.id, notices);
-        if (fresh.length) window.dispatchEvent(new CustomEvent('new-notices', { detail: fresh }));
-    };
-    useEffect(() => {
-        setTicketFeed(null);
-        if (!auth?.user?.id) return;
-        let stopped = false;
-        let asking = false;
-        const refresh = async () => {
-            if (asking || document.hidden || navigator.onLine === false || pendingNotificationReads.current.size) return;
-            asking = true;
-            try {
-                const revision = ticketFeedRevision.current;
-                const response = await axios.get(route('notifications.ticketing-feed'), { params: ticketFeedParams, background: true, timeout: 30000 });
-                receiveMarks(response.headers['x-live']);
-                if (stopped || revision !== ticketFeedRevision.current) return;
-                setTicketFeed(response.data);
-                showPortalNotifications(response.data.portal);
-                popUpNew([...response.data.portal.notifications, ...response.data.notifications]);
-            } catch (error) { console.error('Unable to refresh IT notifications', error); } finally { asking = false; }
-        };
-        refresh();
-        const timer = setInterval(refresh, isLightConnection() ? 30000 : 10000);
-        // Back in this tab, or back online: catch up at once. A phone does not always say "focus" when it is unlocked.
-        const events = [[window, 'focus'], [window, 'online'], [document, 'visibilitychange']];
-        events.forEach(([target, name]) => target.addEventListener(name, refresh));
-        return () => { stopped = true; clearInterval(timer); events.forEach(([target, name]) => target.removeEventListener(name, refresh)); };
-    }, [isItUser, auth?.user?.id, ticketPreviewPerson]);
-    // Ticket notifications never enter the regular portal list or badge.
-    const itNotifications = ticketFeed?.notifications || (ticketPreviewPerson ? [] : auth.ticketNotifications) || [];
-    useTicketNotificationSounds(itNotifications, `${auth?.user?.id}:${ticketPreviewPerson || 'self'}`, ticketFeed !== null);
-    const itUnreadCount = ticketFeed?.unread ?? (ticketPreviewPerson ? 0 : auth.ticketUnreadNotificationsCount) ?? itNotifications.filter(item => !item.read_at).length;
-
-    // 🟢 Calculate hasMore dynamically
-    const [totalNotificationsCount, setTotalNotificationsCount] = useState(auth.totalNotificationsCount || 0);
-    const hasMore = totalNotificationsCount > localNotifications.length;
-
-    const loadMoreNotifications = async (e) => {
-        e.preventDefault(); e.stopPropagation();
-        if (isLoadingMore || !hasMore) return;
-        setIsLoadingMore(true);
-        try {
-            const response = await axios.get(route('notifications.load-more'), {
-                params: { offset: localNotifications.length }
-            });
-
-            const newNotifications = response.data.notifications || [];
-
-            // Append the older notifications to our existing list
-            setLocalNotifications(prev => mergeNotificationList(prev, newNotifications));
-        } catch (error) {
-            console.error("Failed to load older notifications", error);
-        } finally {
-            setIsLoadingMore(false);
-        }
-    };
-
-    useEffect(() => {
-        showPortalNotifications({
-            notifications: safeNotifications,
-            unread: auth?.unreadNotificationsCount || 0,
-            total: auth?.totalNotificationsCount ?? safeNotifications.length,
-        });
-        if (auth?.user) popUpNew([...safeNotifications, ...(auth.ticketNotifications || [])]);
-    }, [auth.notifications, auth.unreadNotificationsCount, auth.totalNotificationsCount]);
-
-    const markAsRead = async (notificationId, url) => {
-        // A rapid repeat click must not decrement a badge or send the same read twice.
-        if (pendingNotificationReads.current.has(notificationId)) return;
-        const notification = itNotifications.find(n => n.id === notificationId) || localNotifications.find(n => n.id === notificationId);
-        if (notification && !notification.read_at) {
-            const isTicketNotice = itNotifications.some(item => item.id === notificationId);
-            pendingNotificationReads.current.add(notificationId);
-            ticketFeedRevision.current++;
-            try {
-                await axios.post(route(isTicketNotice ? 'notifications.ticketing-read' : 'notifications.read', notificationId), isTicketNotice ? ticketFeedParams : {});
-                const readAt = new Date().toISOString();
-                if (isTicketNotice) {
-                    // Seed from shared props when the first poll has not returned yet.
-                    setTicketFeed(previous => {
-                        const feed = previous || { notifications: itNotifications, unread: itUnreadCount };
-                        const unread = feed.notifications.some(item => item.id === notificationId && !item.read_at);
-                        return { ...feed,
-                            notifications: feed.notifications.map(item => item.id === notificationId ? { ...item, read_at: readAt } : item),
-                            unread: Math.max(0, feed.unread - (unread ? 1 : 0)),
-                        };
-                    });
-                } else {
-                    setLocalNotifications(prev => prev.map(n => n.id === notificationId ? { ...n, read_at: readAt } : n));
-            setLocalUnreadCount(prev => Math.max(0, prev - 1));
-        }
-            } catch {
-                window.dispatchEvent(new CustomEvent('flash-toast', { detail: { message: 'Unable to mark this notification as read. Please try again.', type: 'error' } }));
-                return;
-            } finally {
-                pendingNotificationReads.current.delete(notificationId);
-                // Invalidate reads begun during this mutation as well as before it.
-                ticketFeedRevision.current++;
-            }
-        }
-        // Older stored notices also deep-link using their existing numeric ticket ID.
-        if (url) router.visit(notification?.data?.ticket_id
-            ? route('tickets.all', { selected_ticket: notification.data.ticket_id }) : url);
-    };
+    const notifications = useNotifications(auth);
 
     const user = auth?.user;
     const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -454,6 +318,7 @@ export default function SidebarLayout({
         'Print Asset Stickers': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z" /><path strokeLinecap="round" strokeLinejoin="round" d="M18 12h.01" /></svg>),
         'Photo History': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l2.5 2.5M20 12a8 8 0 1 1-2.34-5.66" /><path strokeLinecap="round" strokeLinejoin="round" d="M20 4v5h-5" /></svg>),
         'Asset History': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" /></svg>),
+        'Accountability Forms': (<svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75 11.25 15 15 9.75M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V14.25Z" /></svg>),
         // Icons restored from the block that was commented out in the Oct 25 merge
         'Access Control': (
             <svg className="h-4 w-4 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
@@ -530,31 +395,6 @@ export default function SidebarLayout({
         return iconSvg[link.label] || <div className="h-4 w-4 rounded bg-gray-200" />;
     };
 
-    const clearPortalNotifications = async () => {
-        ticketFeedRevision.current++;
-        try {
-            await axios.post(route('notifications.clear'));
-            setLocalNotifications([]);
-            setLocalUnreadCount(0);
-            setTotalNotificationsCount(0);
-        } finally { ticketFeedRevision.current++; }
-    };
-    const markAllAsRead = async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (localUnreadCount === 0) return;
-        ticketFeedRevision.current++;
-        try {
-            // Failed requests leave notices unread so the action can be retried.
-            await axios.post(route('notifications.mark-all-read'));
-            const read_at = new Date().toISOString();
-            setLocalNotifications(prev => prev.map(n => !n.read_at ? { ...n, read_at } : n));
-        setLocalUnreadCount(0);
-
-        } catch (error) {
-            console.error('Unable to mark notifications as read', error);
-        } finally { ticketFeedRevision.current++; }
-    };
     return (
         <div className="clinic-shell flex h-screen overflow-hidden bg-gray-100">
             <FlashMessage />
@@ -761,6 +601,7 @@ export default function SidebarLayout({
                                                 {link.showsPendingApprovals && pendingAssetApprovals > 0 && (
                                                     <PendingCount key={pendingAssetApprovals} count={pendingAssetApprovals} />
                                                 )}
+                                                {link.showsWaitingForms && waitingForms > 0 && <PendingCount key={waitingForms} count={waitingForms} />}
                                             </Link>
                                         )}
                                     </li>
@@ -794,22 +635,6 @@ export default function SidebarLayout({
             </aside>
 
             <div className="flex flex-1 flex-col overflow-hidden relative">
-                {/* 🔽 CSS FIX FOR MOBILE NOTIFICATION DROPDOWN 🔽 */}
-                <style>{`
-                    @media (max-width: 639px) {
-                        .mobile-notification-fix > div > .absolute.z-50,
-                        .mobile-notification-fix .absolute.z-50 {
-                            position: fixed !important;
-                            top: 4.5rem !important;
-                            left: 50% !important;
-                            right: auto !important;
-                            transform: translateX(-50%) !important;
-                            width: 95vw !important;
-                            max-width: 400px !important;
-                        }
-                    }
-                `}</style>
-
                 {/* ✅ FIXED: Lowered Header to z-30 so the sidebar and overlay cover it when open */}
                 <header className="clinic-topbar relative z-30 flex h-16 items-center justify-between border-b border-gray-200 bg-white px-3 sm:px-6">
                     {/* Mobile Hamburger Menu */}
@@ -829,111 +654,7 @@ export default function SidebarLayout({
                     <div className="flex flex-1 items-center justify-end gap-1.5 sm:gap-3">
                         {devAccountSwitcher?.enabled && <DevAccountSwitcher {...devAccountSwitcher} />}
 
-                        {/* 🔽 Wrapped Notifications Dropdown 🔽 */}
-                        <div className="mobile-notification-fix">
-                            {notificationSlot ? cloneElement(notificationSlot, {
-                                portalNotifications: localNotifications,
-                                portalUnreadCount: localUnreadCount,
-                                onPortalRead: markAsRead,
-                                onPortalReadAll: markAllAsRead,
-                                onPortalClear: clearPortalNotifications,
-                                onPortalLoadMore: loadMoreNotifications,
-                                portalHasMore: hasMore,
-                                portalLoading: isLoadingMore,
-                            }) : <Dropdown>
-                                <Dropdown.Trigger>
-                                    <button
-                                        type="button"
-                                        className="relative inline-flex h-[36px] w-[36px] sm:h-[42px] sm:w-[42px] items-center justify-center rounded-full border border-slate-200 bg-white/90 text-slate-700 shadow-sm transition-all duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none"
-                                        aria-label="Notifications"
-                                    >
-                                        <svg className="h-4 w-4 sm:h-5 sm:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                                            <path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0018 9.75V9a6 6 0 10-12 0v.75a8.967 8.967 0 00-2.312 6.022c1.733.64 3.563 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0" />
-                                        </svg>
-
-                                        {localUnreadCount > 0 && (
-                                            <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-white">
-                                                {localUnreadCount > 99 ? '99+' : localUnreadCount}
-                                            </span>
-                                        )}
-                                    </button>
-                                </Dropdown.Trigger>
-
-                                <Dropdown.Content align="right" width="80">
-                                    <div className="flex items-center justify-between px-4 py-2 border-b border-gray-100 bg-white">
-                                        <span className="text-sm font-semibold text-gray-900">Notifications</span>
-                                        {localUnreadCount > 0 && (
-                                            <button onClick={markAllAsRead} className="text-xs font-medium text-indigo-600 hover:text-indigo-800 focus:outline-none transition-colors">
-                                                Mark all as read
-                                            </button>
-                                        )}
-                                    </div>
-
-                                    {localNotifications.length === 0 ? (
-                                        <div className="px-4 py-3">
-                                            <p className="mt-1 text-xs text-gray-500">No new notifications yet.</p>
-                                        </div>
-                                    ) : (
-                                        <>
-                                            <div className="max-h-64 overflow-y-auto divide-y divide-gray-100">
-                                                {localNotifications.map((notification) => (
-                                                    <button
-                                                        key={notification.id}
-                                                        onClick={() => markAsRead(notification.id, notification.data.action_url)}
-                                                        className={`block w-full text-left px-4 py-3 pb-6 transition relative ${notification.read_at ? 'bg-white hover:bg-slate-50' : 'bg-indigo-50/60 hover:bg-indigo-50'}`}
-                                                    >
-                                                        <p className={`text-sm pr-12 ${notification.read_at ? 'font-medium text-slate-600' : 'font-bold text-slate-900'}`}>
-                                                            {notification.data.message}
-                                                        </p>
-                                                        <p className="text-xs text-slate-500 mt-1 pr-12">
-                                                            {notification.data.user_email || notification.data.details}
-                                                        </p>
-                                                        <span className="absolute bottom-2 right-3 text-[10px] font-semibold text-slate-400">
-                                                            {formatTimeAgo(notification.created_at)}
-                                                        </span>
-                                                    </button>
-                                                ))}
-                                            </div>
-
-                                            {hasMore && (
-                                                <div className="block bg-gray-50 text-center border-t border-gray-100 rounded-b-md">
-                                                    <button
-                                                        onClick={loadMoreNotifications}
-                                                        disabled={isLoadingMore}
-                                                        className="block w-full py-2.5 text-xs font-bold text-indigo-600 hover:text-indigo-800 hover:bg-gray-100 transition disabled:opacity-50"
-                                                    >
-                                                        {isLoadingMore ? 'Loading older alerts...' : 'Show Previous Notifications'}
-                                                    </button>
-                                                </div>
-                                            )}
-
-                                            {!hasMore && localNotifications.length > 0 && (
-                                                <div className="block px-4 py-2.5 bg-gray-50 text-center border-t border-gray-100 rounded-b-md text-xs text-gray-400 font-medium">
-                                                    End of notification history
-                                                </div>
-                                            )}
-                                        </>
-                                    )}
-                                </Dropdown.Content>
-                            </Dropdown>}
-                        </div>
-
-                        {auth?.user && <Dropdown>
-                            <Dropdown.Trigger>
-                                <button type="button" aria-label="IT support notifications" title="IT support notifications" className="relative inline-flex h-[36px] w-[36px] sm:h-[42px] sm:w-[42px] items-center justify-center rounded-full border border-slate-200 bg-white/90 text-slate-700 shadow-sm transition-all duration-200 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300">
-                                    <svg className="h-4 w-4 sm:h-5 sm:w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M3 13v-2a9 9 0 0118 0v2" />
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13h2v6H5a2 2 0 01-2-2v-2a2 2 0 012-2zm12 0h2a2 2 0 012 2v2a2 2 0 01-2 2h-2v-6zM17 19a4 4 0 01-4 3h-2" />
-                                    </svg>
-                                    <span aria-hidden="true" className="absolute -right-1 -top-1 inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-indigo-600 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white">{itUnreadCount > 99 ? '99+' : itUnreadCount || 'IT'}</span>
-                                </button>
-                            </Dropdown.Trigger>
-                            <Dropdown.Content align="right" width="80">
-                                <div className="px-4 py-2 border-b border-gray-100 flex items-center justify-between gap-3"><strong className="text-sm text-gray-800">IT notifications</strong>{itUnreadCount > 0 && <button type="button" className="text-xs text-indigo-600" onClick={() => itNotifications.filter(item => !item.read_at).forEach(item => markAsRead(item.id))}>Mark all read</button>}</div>
-                                {itNotifications.length ? itNotifications.slice(0, 8).map(item => <button key={item.id} type="button" onClick={() => markAsRead(item.id, item.data?.action_url || route('tickets.dashboard'))} className={`block w-full px-4 py-3 text-left border-b border-gray-50 hover:bg-gray-50 ${item.read_at ? '' : 'bg-indigo-50/60'}`}><span className="block text-sm font-medium text-gray-800">{item.data?.message || 'IT support update'}</span><span className="mt-1 block text-xs text-gray-500">{item.data?.user_email || item.data?.details || 'Open IT support to review this request.'}</span></button>) : <p className="px-4 py-5 text-sm text-gray-500">No IT support notifications yet.</p>}
-                                <Link href={route('tickets.dashboard')} className="block px-4 py-3 text-sm font-medium text-indigo-600 hover:bg-gray-50">Open IT Support</Link>
-                            </Dropdown.Content>
-                        </Dropdown>}
+                        {auth?.user && (notificationSlot ? cloneElement(notificationSlot, { notifications }) : <NotificationBell notifications={notifications} />)}
 
                         {/* User Dropdown */}
                         <Dropdown>

@@ -116,10 +116,10 @@ it('brings the marks with the notification check, also when there are no new not
 
 it('keeps the pages it serves closed to people who may not see them', function () {
     $this->actingAs(User::factory()->create(['status' => 'Active']))->getJson(route('admin.assets.live', ['page' => 'missing-details', 'since' => '0']))->assertRedirect();
-    $this->getJson(route('admin.assets.approvals.count'))->assertOk()->assertExactJson(['count' => 0]);
+    $this->getJson(route('admin.assets.approvals.count'))->assertOk()->assertExactJson(['count' => 0, 'forms' => 0]);
 });
 
 it('counts what waits for approval for the menu', function () {
     AssetChangeRequest::create(['requested_by' => User::factory()->create()->id, 'action' => 'admin.assets.update', 'summary' => 'Edit', 'payload' => [], 'status' => 'pending']);
-    $this->getJson(route('admin.assets.approvals.count'))->assertExactJson(['count' => 1]);
+    $this->getJson(route('admin.assets.approvals.count'))->assertExactJson(['count' => 1, 'forms' => 0]);
 });

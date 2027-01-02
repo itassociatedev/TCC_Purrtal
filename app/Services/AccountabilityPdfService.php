@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\AcknowledgmentText;
+use App\Support\PdfText;
 use Illuminate\Support\Collection;
 
 /**
@@ -36,8 +37,9 @@ class AccountabilityPdfService
      * @param  Collection|null  $assignments  the employee's open asset_assignments rows keyed by asset id.
      *                                         Date issued is the earliest assigned_at among the listed assets,
      *                                         and each row shows its acknowledgment.
+     * @param  string|null  $number  form number printed on every page
      */
-    public function render($user, $personalAssets, $sharedAssets, ?Collection $assignments = null): string
+    public function render($user, $personalAssets, $sharedAssets, ?Collection $assignments = null, ?string $number = null): string
     {
         $this->pages = [];
         $this->commands = [];
@@ -57,8 +59,22 @@ class AccountabilityPdfService
         $this->acknowledgment();
 
         $this->finishPage();
+        if ($number) {
+            $this->numberPages($number);
+        }
 
         return $this->pdf($this->pages);
+    }
+
+    /** The form number IT types when the signed paper is scanned, on every page so loose pages can be matched. */
+    private function numberPages(string $number): void
+    {
+        foreach ($this->pages as $index => $page) {
+            $this->commands = $page;
+            $this->text("Form No. {$number}", self::LEFT, 40, 11, true, [0.08, 0.08, 0.08]);
+            $this->text('Page '.($index + 1).' of '.count($this->pages), 470, 40, 11, false, [0.08, 0.08, 0.08]);
+            $this->pages[$index] = $this->commands;
+        }
     }
 
     private function startPage(): void
@@ -91,8 +107,8 @@ class AccountabilityPdfService
 
     private function informationLine(string $label, string $value): void
     {
-        $availableWidth = self::RIGHT - self::LEFT - strlen($label) * 11 * 0.52 - 8;
-        $labelEnd = self::LEFT + strlen($label) * 11 * 0.52 + 4;
+        $labelEnd = self::LEFT + PdfText::width($label, 11) + 5;
+        $availableWidth = self::RIGHT - $labelEnd;
         $this->text($label, self::LEFT, $this->y, 11, false, [0.08, 0.08, 0.08]);
 
         $lines = $this->wrap($value, $availableWidth, 11);
@@ -111,12 +127,9 @@ class AccountabilityPdfService
         if ($assets->isEmpty()) {
             return;
         }
-        $this->ensureSpace(64);
-        $this->sectionHeading($title);
         // Match the supplied DOCX's 1830/1665/1830/1305/2909 twip column grid.
         $widths = [91.5, 83.25, 91.5, 65.25, 145.45];
         $headers = ['Item', 'Tag', 'Serial Number', 'Condition', 'Remarks'];
-        $this->tableHeader($widths, $headers);
         $rows = $assets->map(fn ($asset) => [
                 $this->clean($asset->name ?? null),
                 $this->clean($asset->asset_tag ?? null),
@@ -124,11 +137,12 @@ class AccountabilityPdfService
                 $this->clean($asset->condition ?? null),
                 AcknowledgmentText::remarksWith($asset->remarks ?? null, $this->assignments->get($asset->id ?? null)),
             ])->all();
-        foreach ($rows as $row) {
-            $wrapped = [];
-            foreach ($row as $index => $value) {
-                $wrapped[] = $this->wrap($value, $widths[$index] - 8, 11);
-            }
+        $rows = array_map(fn ($row) => array_map(fn ($value, $width) => $this->wrap($value, $width - 8, 11), $row, $widths), $rows);
+        // The heading never stays alone at the bottom of a page: the first row goes with it.
+        $this->ensureSpace(43 + 3 + 12 * min(43, max(array_map('count', $rows[0]))));
+        $this->sectionHeading($title);
+        $this->tableHeader($widths, $headers);
+        foreach ($rows as $wrapped) {
             $totalLines = max(1, ...array_map('count', $wrapped));
             $offset = 0;
             while ($offset < $totalLines) {
@@ -198,7 +212,7 @@ class AccountabilityPdfService
         $this->ensureSpace(160);
         $this->y -= 16;
         $this->sectionHeading('Acknowledgment');
-        $statement = 'I acknowledge that the above asset(s) are assigned to me and I am responsible for their safekeeping and proper use. I understand that I must report any loss, damage, or transfer of the asset(s) to the IT Department immediately. Upon separation from the company or reassignment, I will return the asset(s) in good condition, subject to final inspection.';
+        $statement = AcknowledgmentText::STATEMENT;
         $this->paragraph($statement, self::LEFT, 11, self::RIGHT - self::LEFT, 14, [0.08, 0.08, 0.08]);
         $this->y -= 12;
 
@@ -210,7 +224,7 @@ class AccountabilityPdfService
     {
         $size = 11;
         $this->text($label, self::LEFT, $this->y, $size, false, [0.08, 0.08, 0.08]);
-        $labelEnd = self::LEFT + strlen($label) * $size * 0.52 + 6;
+        $labelEnd = self::LEFT + PdfText::width($label, $size) + 6;
         $this->line($labelEnd, $this->y - 2, 388, $this->y - 2, [0.08, 0.08, 0.08], 0.55);
         $this->text('Date:', 405, $this->y, $size, false, [0.08, 0.08, 0.08]);
         $this->line(437, $this->y - 2, self::RIGHT, $this->y - 2, [0.08, 0.08, 0.08], 0.55);
@@ -231,39 +245,7 @@ class AccountabilityPdfService
 
     private function wrap(string $text, float $width, float $size): array
     {
-        // The built-in Helvetica fonts are single-byte; transliterate before measuring
-        // so a UTF-8 character is never split between wrapped lines.
-        $text = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text) ?: $text;
-        $text = trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
-        if ($text === '') {
-            return [''];
-        }
-        $max = max(1, (int) floor($width / ($size * 0.53)));
-        $words = preg_split('/\s+/u', $text) ?: [$text];
-        $lines = [];
-        $line = '';
-        foreach ($words as $word) {
-            while (strlen($word) > $max) {
-                if ($line !== '') {
-                    $lines[] = $line;
-                    $line = '';
-                }
-                $lines[] = substr($word, 0, $max);
-                $word = substr($word, $max);
-            }
-            $candidate = $line === '' ? $word : $line.' '.$word;
-            if (strlen($candidate) > $max && $line !== '') {
-                $lines[] = $line;
-                $line = $word;
-            } else {
-                $line = $candidate;
-            }
-        }
-        if ($line !== '') {
-            $lines[] = $line;
-        }
-
-        return $lines ?: [''];
+        return PdfText::wrap($text, $width, $size);
     }
 
     private function clean($value): string
@@ -273,12 +255,12 @@ class AccountabilityPdfService
 
     private function centered(string $value, float $y, float $size, bool $bold = false, array $color = [0, 0, 0]): void
     {
-        $this->text($value, (self::PAGE_WIDTH - strlen($value) * $size * 0.52) / 2, $y, $size, $bold, $color);
+        $this->text($value, (self::PAGE_WIDTH - PdfText::width($value, $size, $bold)) / 2, $y, $size, $bold, $color);
     }
 
     private function text(string $value, float $x, float $y, float $size, bool $bold = false, array $color = [0, 0, 0], float $spacing = 0): void
     {
-        $value = $this->escape($value);
+        $value = PdfText::escape($value);
         $this->commands[] = sprintf('%.3f %.3f %.3f rg', ...$color);
         $this->commands[] = sprintf('BT %s %.2f Tf %.2f Tc 1 0 0 1 %.2f %.2f Tm (%s) Tj ET', $bold ? '/F2' : '/F1', $size, $spacing, $x, $y, $value);
     }
@@ -296,13 +278,6 @@ class AccountabilityPdfService
     private function fillRect(float $x, float $y, float $width, float $height, array $color): void
     {
         $this->commands[] = sprintf('%.3f %.3f %.3f rg %.2f %.2f %.2f %.2f re f', ...array_merge($color, [$x, $y, $width, $height]));
-    }
-
-    private function escape(string $text): string
-    {
-        $text = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text) ?: $text;
-
-        return str_replace(['\\', '(', ')', "\r", "\n"], ['\\\\', '\\(', '\\)', ' ', ' '], $text);
     }
 
     private function pdf(array $pages): string
@@ -323,8 +298,8 @@ class AccountabilityPdfService
             $objects[$contentObject] = '<< /Length '.strlen($stream).">>\nstream\n".$stream.'endstream';
         }
         $objects[2] = '<< /Type /Pages /Kids ['.implode(' ', $kids).'] /Count '.$count.' >>';
-        $objects[$fontRegular] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
-        $objects[$fontBold] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>';
+        $objects[$fontRegular] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+        $objects[$fontBold] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
         $objects[$logoObject] = '<< /Type /XObject /Subtype /Image /Width '.$logo[1].' /Height '.$logo[2].' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '.strlen($logo[0]).">>\nstream\n".$logo[0]."\nendstream";
         ksort($objects);
 

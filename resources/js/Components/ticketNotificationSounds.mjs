@@ -15,5 +15,5 @@ export function ticketSoundAction(message = '') {
 export function freshTicketSoundEvents(notifications, seen) {
     const fresh = notifications.filter(item => !seen.has(item.id) && !item.read_at);
     notifications.forEach(item => seen.add(item.id));
-    return fresh.map(item => ({action: ticketSoundAction(item.data?.message || '')}));
+    return fresh.map(item => ({action: item.data?.action || ticketSoundAction(item.data?.message || '')}));
 }

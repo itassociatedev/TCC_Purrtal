@@ -8,6 +8,9 @@ use Illuminate\Support\Collection;
 /** Wording the accountability PDFs print about an assignment's acknowledgment and issue date. */
 final class AcknowledgmentText
 {
+    /** What a person agrees to, on the site and on paper. */
+    public const STATEMENT = 'I acknowledge that the above asset(s) are assigned to me and I am responsible for their safekeeping and proper use. I understand that I must report any loss, damage, or transfer of the asset(s) to the IT Department immediately. Upon separation from the company or reassignment, I will return the asset(s) in good condition, subject to final inspection.';
+
     public static function forRow(?AssetAssignment $row): string
     {
         if (!$row?->acknowledged_at) {

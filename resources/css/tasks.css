@@ -1835,61 +1835,10 @@
 .tm-ping-acknowledged { color: #166534; background: #dcfce7; }
 .tm-app .tm-table small.tm-ping-label { color: #92400e; margin-top: 5px; font-weight: 600; }
 /* Local task alerts integrate with the shared header while preserving other modules' notification bell. */
-.tm-notification-root { position: relative; display: flex; align-items: center; gap: 7px; font-family: inherit; color: var(--clinic-dark-ink, #111827); }
-.tm-notification-counts { display: flex; flex-direction: column; gap: 3px; }
-.tm-notification-counts > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 80px; border-radius: 5px; padding: 2px 7px; font-size: 11px; line-height: 1.5; }
-.tm-notification-counts .tm-task-count { background: var(--clinic-dark-subtle, #eef2ff); color: #4338ca; }
-.tm-notification-counts .tm-other-count { background: var(--clinic-dark-subtle, #f1f5f9); color: var(--clinic-dark-muted, #475569); }
-.tm-notification-counts b { font-weight: 700; font-variant-numeric: tabular-nums; }
-.tm-notification-counts > button:hover { box-shadow: inset 0 0 0 1px currentColor; }
-.tm-notification-bell { position: relative; display: flex; justify-content: center; align-items: center; width: 42px; height: 42px; border: 1px solid #e2e8f0; border-radius: 50%; background: var(--clinic-dark-surface, #fff); color: var(--clinic-dark-ink, #334155); }
-.tm-notification-bell > span { position: absolute; top: -3px; right: -5px; min-width: 19px; height: 19px; padding: 0 4px; border-radius: 12px; background: #e11d48; color: #fff; font-size: 10px; line-height: 19px; font-weight: 700; box-shadow: 0 0 0 2px white; }
-.tm-notification-panel { position: absolute; right: 0; top: 50px; width: min(410px, calc(100vw - 28px)); border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 15px 45px #0f172a26; background: var(--clinic-dark-surface, #fff); z-index: 90; overflow: hidden; }
-.tm-notification-panel > header { display: flex; align-items: center; justify-content: space-between; padding: 16px; border-bottom: 1px solid #e5e7eb; }
-.tm-notification-panel h2 { font-size: 15px; font-weight: 600; }
-.tm-notification-panel small { font-size: 11px; color: var(--clinic-dark-muted, #64748b); }
-.tm-notification-panel header > button { font-size: 24px; line-height: 1; padding: 5px; }
-.tm-notification-read-all { display: block; margin-left: auto; padding: 10px 16px; font-size: 12px; font-weight: 600; color: #4f46e5; }
-.tm-notification-items { max-height: min(440px, 55vh); overflow-y: auto; }
-.tm-notification-items > button { width: 100%; display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; }
-.tm-notification-items > button > div { min-width: 0; }
-.tm-notification-items > button:hover { background: var(--clinic-dark-surface, #f8fafc); }
-.tm-notification-items > .tm-notification-unread { background: var(--clinic-dark-subtle, #eef2ff); }
-.tm-notification-items strong { display: block; font-size: 14px; font-weight: 600; margin: 3px 0; overflow-wrap: anywhere; }
-.tm-notification-items p { color: var(--clinic-dark-muted, #64748b); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.tm-notification-items time { display: block; color: var(--clinic-dark-muted, #94a3b8); font-size: 10px; margin-top: 6px; }
-.tm-notification-panel .tm-pagination { padding: 12px; font-size: 11px; gap: 8px; }
-.tm-notification-panel .tm-pagination-actions { width: 100%; justify-content: space-between; }
-.tm-notification-empty { padding: 24px 16px; }
-.tm-notification-clear { padding: 0 16px 12px; font-size: 12px; }
-.tm-notification-clear > button { color: #b91c1c; font-weight: 600; padding: 8px 0; }
-.tm-notification-clear > div { padding: 12px; background: var(--clinic-dark-subtle, #fff7ed); border: 1px solid #fed7aa; border-radius: 6px; }
-.tm-notification-clear p { line-height: 1.6; margin-bottom: 8px; }
-.tm-notification-clear div button { margin-right: 14px; font-weight: 600; color: #b91c1c; }
 .tm-task-delete { margin: 24px 0; padding-top: 16px; border-top: 1px solid #e5e7eb; font-size: 13px; }
 .tm-task-delete > button { color: #b91c1c; font-weight: 600; }
 .tm-task-delete p { line-height: 1.7; }
 .tm-delete-confirm { background: #b91c1c; color: white; padding: 10px 16px; border-radius: 6px; font-size: 13px; }
-.tm-notification-tabs { display: flex; border-bottom: 1px solid #e5e7eb; }
-.tm-notification-tabs > button { display: flex; align-items: center; justify-content: center; gap: 8px; flex: 1; padding: 12px; font-size: 13px; color: var(--clinic-dark-muted, #64748b); border-bottom: 2px solid transparent; }
-.tm-notification-tabs > button[aria-selected=true] { color: #4338ca; border-bottom-color: #4f46e5; background: var(--clinic-dark-subtle, #eef2ff); font-weight: 600; }
-.tm-notification-tabs span { padding: 1px 6px; border-radius: 10px; background: var(--clinic-dark-subtle, #e2e8f0); color: var(--clinic-dark-muted, #475569); font-size: 10px; }
-.tm-notification-load-more { width: 100%; padding: 12px; border-top: 1px solid #e5e7eb; color: #4f46e5; font-size: 12px; }
-.tm-alert-icon { display: inline-flex; justify-content: center; align-items: center; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 8px; font-size: 18px; font-weight: 700; }
-.tm-alert-danger { color: #b91c1c; background: #fee2e2; }
-.tm-alert-success { color: #15803d; background: #dcfce7; }
-.tm-alert-info { color: #4338ca; background: #e0e7ff; }
-.tm-alert-action { font-size: 11px; font-weight: 600; color: var(--clinic-dark-muted, #475569); }
-.tm-side-alerts { position: fixed; right: 22px; top: 84px; width: min(370px, calc(100vw - 28px)); z-index: 120; display: flex; flex-direction: column; gap: 12px; pointer-events: none; }
-.tm-side-alert { display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid #e5e7eb; border-radius: 10px; background: var(--clinic-dark-surface, #fff); box-shadow: 0 8px 30px #0f172a26; pointer-events: auto; animation: tm-alert-slide .25s ease-out; color: var(--clinic-dark-ink, #111827); }
-.tm-side-alert > div { flex: 1; min-width: 0; }
-.tm-side-alert h3 { font-size: 14px; font-weight: 600; margin: 3px 0 5px; overflow-wrap: anywhere; }
-.tm-side-alert p:not(.tm-alert-action) { font-size: 12px; color: var(--clinic-dark-muted, #64748b); line-height: 1.6; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.tm-side-alert div > button { font-size: 12px; font-weight: 600; color: #4f46e5; margin-top: 8px; }
-.tm-alert-close { font-size: 20px; line-height: 1; padding: 2px; color: var(--clinic-dark-muted, #64748b); }
-@keyframes tm-alert-slide { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: translateX(0); } }
-@media (prefers-reduced-motion: reduce) { .tm-side-alert { animation: none; } }
-@media (max-width: 640px) { .tm-notification-panel { position: fixed; top: 76px; right: 14px; } .tm-side-alerts { top: 76px; right: 14px; } }
 .tm-calendar-help { display: flex; flex-direction: column; flex-basis: 100%; gap: 8px; margin: 10px 0 16px; color: var(--clinic-dark-muted, #6b7280); font-size: 12px; line-height: 1.6; }
 .tm-calendar-help > span { display: flex; align-items: center; gap: 8px; }
 .tm-app .tm-calendar-help .tm-overdue-count { margin-left: 0; flex: 0 0 35px; min-width: 35px; }

@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Staff;
 
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
-use App\Services\AccountabilityPdfService;
+use App\Services\AccountabilityForms;
 use App\Support\MyAccountability;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -17,7 +17,7 @@ class MyAssetController extends Controller
     {
         $assetId = (int) $request->query('asset');
 
-        return redirect()->route('profile.edit', $assetId > 0 ? ['asset' => $assetId] : ['assets' => 1]);
+        return redirect()->route('profile.edit', $assetId > 0 ? ['asset' => $assetId] : ($request->boolean('accept') ? ['accept' => 1] : ['assets' => 1]));
     }
 
     /** Everyone can export the assets they are accountable for (individual and shared), whatever the branch. */
@@ -35,20 +35,14 @@ class MyAssetController extends Controller
             ->download($assets, 'my-assets-'.now()->format('Y-m-d').'.xlsx');
     }
 
-    public function accountabilityPdf()
+    /** The employee accepts the assets they were shown. Printing the form is for IT, after this. */
+    public function accept(Request $request, AccountabilityForms $forms)
     {
-        $user = Auth::user()->load(['department', 'branch', 'branches']);
-        $mine = MyAccountability::for($user);
-        $pdf = app(AccountabilityPdfService::class)->render(
-            $user,
-            $mine->individual(),
-            $mine->shared(),
-            $mine->openRows,
-        );
+        $ids = array_map('intval', $request->validate(['assignments' => ['required', 'array', 'max:10000']])['assignments']);
+        $accepted = $forms->accept($request->user(), $ids);
 
-        return response($pdf, 200, [
-            'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'attachment; filename="asset-accountability-'.str()->slug($user->name).'.pdf"',
-        ]);
+        return $accepted
+            ? back()->with('success', 'Accepted. IT will print your form and bring it to you to sign.')
+            : back()->withErrors(['assignments' => 'Nothing was left to accept. Your list may have changed, so look at it again.']);
     }
 }

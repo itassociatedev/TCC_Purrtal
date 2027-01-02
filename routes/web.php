@@ -77,17 +77,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/notifications/ticketing-feed', function (Request $request) {
         $live = \App\Support\LiveChanges::header();
         $query = NotificationController::ticketRecipient($request)->notifications()->where('type', \App\Notifications\TicketNotification::class);
+        // One query for every number: every open page asks this every 10 seconds.
+        $groups = NotificationController::groupCounts($request->user());
         $response = response()->json([
-            'notifications' => (clone $query)->latest()->limit(30)->get(),
-            'unread' => (clone $query)->whereNull('read_at')->count(),
-            // The regular bell, in the same check so the page does not have to ask twice.
+            'notifications' => $query->orderByDesc('id')->limit(30)->get(),
+            'unread' => $groups['tickets']['unread'],
+            // Everything else, in the same check so the page does not have to ask twice.
             'portal' => [
-                'notifications' => NotificationController::portalNotifications($request->user())->latest()->limit(20)->get(),
-                // One query for both numbers: every open page asks this every 10 seconds.
-                ...NotificationController::portalNotifications($request->user())->reorder()->toBase()
-                    ->selectRaw('COUNT(*) AS total, COUNT(*) - COUNT(read_at) AS unread')->get()
-                    ->map(fn ($row) => ['unread' => (int) $row->unread, 'total' => (int) $row->total])->first(),
+                'notifications' => NotificationController::portalNotifications($request->user())->orderByDesc('id')->limit(20)->get(),
+                'unread' => array_sum(array_column($groups, 'unread')) - $groups['tickets']['unread'],
+                'total' => array_sum(array_column($groups, 'total')) - $groups['tickets']['total'],
             ],
+            'groups' => $groups,
         ]);
         // Nothing new: the browser keeps its copy, and mobile data is spared the same list over and over.
         $response->setEtag(md5($response->getContent()), true)->setPrivate()->headers->addCacheControlDirective('no-cache');
@@ -214,7 +215,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/hr-module/request', [HrRequestController::class, 'store'])->name('hr.store');
 
     Route::get('/my-assets', [\App\Http\Controllers\Staff\MyAssetController::class, 'index'])->name('staff.assets.index');
-    Route::get('/my-assets/accountability-pdf', [\App\Http\Controllers\Staff\MyAssetController::class, 'accountabilityPdf'])->name('staff.assets.accountability-pdf');
+    Route::post('/my-assets/accept', [\App\Http\Controllers\Staff\MyAssetController::class, 'accept'])->name('staff.assets.accept');
+    Route::get('/accountability-forms/{form}/scans/{index}', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'scan'])->whereNumber(['form', 'index'])->name('accountability-forms.scan');
     Route::get('/my-assets/export-excel', [\App\Http\Controllers\Staff\MyAssetController::class, 'exportExcel'])->name('staff.assets.export-excel');
     // Staff self-service: the employee's own record, never queued for approval.
     Route::post('/my-assets/{asset}/issues', [\App\Http\Controllers\Staff\AssetStaffRequestController::class, 'storeIssue'])->middleware('throttle:20,1,asset-issue')->name('staff.assets.issues.store');
@@ -372,7 +374,8 @@ Route::middleware('auth')->group(function () {
             $notification = $user->notifications()->findOrFail($id);
             $notification->markAsRead();
         }
-        return back();
+        // The panel only needs to know that it worked; a redirect would send the whole page again.
+        return $request->wantsJson() ? response()->noContent() : back();
     })->name('notifications.read');
 
     Route::post('/notifications/mark-all-read', [NotificationController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
@@ -497,6 +500,20 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::delete('/assets/approvals/delegations/{delegation}', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'revokeDelegation'])->name('.assets.approvals.delegations.revoke');
     Route::post('/assets/approvals/handoffs', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'storeHandoff'])->name('.assets.approvals.handoffs.store');
     Route::post('/assets/approvals/handoffs/{handoff}/take-back', [\App\Http\Controllers\Admin\AssetApprovalController::class, 'takeBackHandoff'])->name('.assets.approvals.handoffs.take-back');
+    Route::prefix('/assets/forms')->name('.assets.forms.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'index'])->name('index');
+        Route::get('/find', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'find'])->name('find');
+        Route::get('/more', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'more'])->name('more');
+        Route::post('/way', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'way'])->name('way');
+        Route::get('/people/{user}', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'person'])->name('person');
+        Route::post('/people/{user}/remind', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'remind'])->middleware('throttle:60,1')->name('remind');
+        Route::get('/people/{user}/print', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'print'])->name('print');
+        Route::get('/{form}', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'show'])->whereNumber('form')->name('show');
+        Route::get('/{form}/print', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'printAgain'])->whereNumber('form')->name('print-again');
+        Route::post('/{form}/upload', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'upload'])->whereNumber('form')->name('upload');
+        Route::post('/{form}/approve', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'approve'])->whereNumber('form')->name('approve');
+        Route::post('/{form}/return', [\App\Http\Controllers\Admin\AccountabilityFormController::class, 'returnToIt'])->whereNumber('form')->name('return');
+    });
     Route::get('/assets/history', [\App\Http\Controllers\Admin\AssetHistoryController::class, 'index'])->name('.assets.history');
 
     Route::post('/assets/bulk-transfer', [\App\Http\Controllers\Admin\AssetController::class, 'bulkTransfer'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.bulk-transfer');
@@ -545,7 +562,7 @@ Route::middleware(['auth', AdminMiddleware::class])->prefix('admin')->name('admi
     Route::get('/assets/pick', [\App\Http\Controllers\Admin\AssetController::class, 'pick'])->name('.assets.pick');
     Route::post('/assets/rows/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'rows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.rows');
     Route::get('/assets/live/{page}', [\App\Http\Controllers\Admin\AssetController::class, 'changedRows'])->whereIn('page', \App\Support\AssetPageRows::PAGES)->name('.assets.live');
-    Route::get('/assets/approvals/count', fn (\Illuminate\Http\Request $request) => ['count' => \App\Support\AssetAccess::pendingApprovalCount($request->user())])->name('.assets.approvals.count');
+    Route::get('/assets/approvals/count', fn (\Illuminate\Http\Request $request) => ['count' => \App\Support\AssetAccess::pendingApprovalCount($request->user()), 'forms' => \App\Support\AssetAccess::waitingFormCount($request->user())])->name('.assets.approvals.count');
     Route::get('/assets/archived', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archived'])->name('.assets.archived');
     Route::get('/assets/archived/export', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'exportArchivedAssets'])->name('.assets.archived.export');
     Route::post('/assets/{asset}/archive', [\App\Http\Controllers\Admin\AssetArchiveController::class, 'archive'])->middleware(\App\Http\Middleware\QueueAssetChangesForApproval::class)->name('.assets.archive')

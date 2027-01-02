@@ -809,6 +809,15 @@ export const getAssetLinks = (auth) => {
         });
     }
 
+    if (access.canViewSignedForms) {
+        links.push({
+            label: 'Accountability Forms',
+            href: route('admin.assets.forms.index'),
+            active: route().current('admin.assets.forms.*'),
+            showsWaitingForms: true,
+        });
+    }
+
     if (access.canViewHistory) {
         links.push({
             label: 'Asset History',

@@ -52,6 +52,8 @@ class TaskModuleTurnover
             $record->payload=$task;$record->version++;$record->save();
             app(TaskScoring::class)->observe($record,$actor,$before,false,false,$action==='accept' ? ['from'=>['id'=>$fromId,'name'=>$before['assignee'],'department'=>$before['department'],'branch'=>$before['branch']]] : null);
             DB::table('task_module_events')->insert(['task_record_id'=>$record->id,'actor_id'=>$actor->id,'version'=>$record->version,'event'=>$text,'recipient_ids'=>json_encode(array_values(array_unique(array_filter([$record->assignee_id,$record->creator_id,$record->reviewer_id,$task['handover']['recipientId']])))),'created_at'=>now(),'updated_at'=>now()]);
+            \App\Notifications\TaskNotification::tell([$record->assignee_id,$record->creator_id,$task['handover']['recipientId'],$fromId], $record,
+                ['pending'=>'Handover requested','accepted'=>'Handover accepted','declined'=>'Handover declined','cancelled'=>'Handover cancelled'][$task['handover']['status']], $text, $actor);
             return $record->document();
         });
     }

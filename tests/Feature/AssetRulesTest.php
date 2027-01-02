@@ -218,7 +218,10 @@ class AssetRulesTest extends TestCase
     public function test_it_prints_the_form_of_one_employee_and_others_cannot(): void
     {
         $this->heldByAna();
-        $this->get(route('masterlist.pdf', ['employee' => $this->ana->id]))->assertOk()->assertHeader('content-type', 'application/pdf');
+        $this->get(route('masterlist.pdf', ['employee' => $this->ana->id]))->assertRedirect(route('admin.assets.forms.print', $this->ana));
+        $this->get(route('admin.assets.forms.print', $this->ana))->assertStatus(409);
+        \App\Models\AssetAssignment::where('user_id', $this->ana->id)->update(['acknowledged_at' => now()]);
+        $this->get(route('admin.assets.forms.print', $this->ana))->assertOk()->assertHeader('content-type', 'application/pdf');
         $this->actingAs($this->ana)->get(route('masterlist.pdf', ['employee' => $this->ana->id]))->assertForbidden();
     }
 

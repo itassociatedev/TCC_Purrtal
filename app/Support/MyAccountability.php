@@ -6,6 +6,7 @@ use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\AssetStaffRequest;
 use App\Models\User;
+use App\Services\AccountabilityForms;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -59,7 +60,10 @@ final class MyAccountability
             ? collect()
             : AssetStaffRequest::with('ticket')->where('user_id', $userId)->whereIn('asset_id', $assetIds)->latest()->get()->groupBy('asset_id');
 
-        $this->assets = $assets->each(function (Asset $asset) use ($userId, $coHolders, $history, $requests) {
+        $states = AccountabilityForms::states($userId);
+        $forms = AccountabilityForms::formsOf($states->keys());
+
+        $this->assets = $assets->each(function (Asset $asset) use ($userId, $coHolders, $history, $requests, $states, $forms) {
             /** @var AssetAssignment $row */
             $row = $this->openRows->get($asset->id);
             $holders = $coHolders->get($asset->id, collect());
@@ -80,6 +84,8 @@ final class MyAccountability
                 'assigned_at' => $row->assigned_at?->toIso8601String(),
                 'acknowledged_at' => $row->acknowledged_at?->toIso8601String(),
                 'acknowledgment_method' => $row->acknowledgment_method,
+                'signing' => $states->get($row->id, AccountabilityForms::NOT_SIGNED),
+                'form' => $forms->get($row->id),
                 'pending' => $row->isPendingAcknowledgment(),
                 'can_request_return' => $row->accountability_type !== 'shared' || $row->is_team_leader,
                 'requests' => $assetRequests->take(5)->map(fn (AssetStaffRequest $request) => [
@@ -156,6 +162,7 @@ final class MyAccountability
             'assigned_at' => $asset->my_accountability['assigned_at'],
             'acknowledged_at' => $asset->my_accountability['acknowledged_at'],
             'pending' => $asset->my_accountability['pending'],
+            'signing' => $asset->my_accountability['signing'],
             'model_no' => $asset->model_no,
             'serial_no' => $asset->serial_no,
             'sticker_code' => $asset->sticker_code,
@@ -170,6 +177,7 @@ final class MyAccountability
         ];
 
         return [
+            'statement' => AcknowledgmentText::STATEMENT,
             'summary' => $this->summary(),
             'individual' => $this->individual()->map($row)->values()->all(),
             'shared' => $this->shared()->map($row)->values()->all(),

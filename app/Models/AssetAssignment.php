@@ -66,6 +66,12 @@ class AssetAssignment extends Model
         return $this->belongsTo(Asset::class);
     }
 
+    /** The approved form this person signed for the asset. */
+    public function signedForm(): BelongsTo
+    {
+        return $this->belongsTo(AccountabilityForm::class, 'signed_form_id');
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

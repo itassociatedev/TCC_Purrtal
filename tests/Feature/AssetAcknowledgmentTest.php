@@ -244,7 +244,7 @@ class AssetAcknowledgmentTest extends TestCase
         $row = $this->assign($employee);
         $row->update(['assigned_at' => '2026-03-14 09:00:00', 'acknowledged_at' => '2026-03-15 10:00:00', 'acknowledgment_method' => 'in_app']);
 
-        $pdf = $this->actingAs($employee)->get(route('staff.assets.accountability-pdf'))->assertOk()->getContent();
+        $pdf = app(\App\Services\AccountabilityForms::class)->pdf(app(\App\Services\AccountabilityForms::class)->print($employee, $employee));
 
         $this->assertStringNotContainsString('March 14, 2026', $pdf);
         $this->assertStringContainsString('Acknowledgment', $pdf);
@@ -258,7 +258,7 @@ class AssetAcknowledgmentTest extends TestCase
         $row = $this->assign($employee);
         $row->update(['assigned_at' => '2026-02-01 09:00:00', 'acknowledged_at' => '2026-02-02 10:00:00', 'acknowledgment_method' => 'paper']);
 
-        $pdf = $this->actingAs($this->admin())->get(route('masterlist.pdf', ['ids' => [$row->asset_id]]))->assertOk()->getContent();
+        $pdf = $this->actingAs($this->itUser('IT Associate'))->get(route('masterlist.pdf', ['ids' => [$row->asset_id]]))->assertOk()->getContent();
 
         $this->assertStringContainsString('Date issued:', $pdf);
         $this->assertStringContainsString('(2/1/26) Tj', $pdf);
@@ -280,7 +280,7 @@ class AssetAcknowledgmentTest extends TestCase
         Notification::assertSentTo($employee, AssetAssignedNotification::class, function ($notification) use ($employee) {
             $data = $notification->toArray($employee);
 
-            return $data['message'] === 'Asset assigned to you: MKT-00010' && str_contains($data['action_url'], '/my-assets');
+            return $data['message'] === 'Accept your accountability for 1 asset' && str_contains($data['details'], 'MKT-00010') && str_contains($data['action_url'], '/my-assets');
         });
         Notification::assertNotSentTo($admin, AssetAssignedNotification::class);
     }

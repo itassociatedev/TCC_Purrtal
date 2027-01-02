@@ -484,11 +484,15 @@ class AssetAccountabilityService
             $this->closeRows($removed, $reason, $ctx);
         }
 
+        $added = [];
         foreach ($after as $userId => [$isLeader, $rowType]) {
             $row = $open->get($userId);
             if ($row && $row->accountability_type === $rowType) {
                 if ($row->is_team_leader !== $isLeader) {
                     $row->update(['is_team_leader' => $isLeader]);
+                    if ($isLeader) {
+                        $added[] = $row; // The new leader now has to accept the asset.
+                    }
                 }
                 continue;
             }
@@ -514,17 +518,33 @@ class AssetAccountabilityService
                 // The same person under another type: what they asked for goes on.
                 AssetStaffRequest::where('assignment_id', $row->id)->whereIn('status', ['open', 'in_progress'])->update(['assignment_id' => $created->id]);
             }
-            $this->notifyHolder($created, $users[$userId], $ctx);
+            $added[] = $created;
+        }
+        // After every row is saved, because who has to accept a shared asset depends on whether it has a leader.
+        foreach ($added as $row) {
+            $this->notifyHolder($row, $users[$row->user_id], $ctx);
         }
     }
 
     private function notifyHolder(AssetAssignment $row, User $user, AccountabilityContext $ctx): void
     {
-        if ($this->following) {
-            return; // One notification for the main item is enough.
-        }
         if ($ctx->actor && $ctx->actor->id === $user->id) {
             return; // Assigned it to themselves.
+        }
+        $states = AccountabilityForms::states($user->id);
+        if ($states->get($row->id) === AccountabilityForms::TO_ACCEPT) {
+            try {
+                // One request for everything that waits, so many assets at once do not fill the list.
+                AssetAssignedNotification::unanswered($user)->delete();
+                $user->notify(new AssetAssignedNotification($row, $states->filter(fn ($state) => $state === AccountabilityForms::TO_ACCEPT)->count()));
+            } catch (\Throwable $e) {
+                Log::warning('The request to accept an asset could not be sent.', ['assignment_id' => $row->id, 'exception' => $e->getMessage()]);
+            }
+
+            return;
+        }
+        if ($this->following || !$row->wasRecentlyCreated) {
+            return; // One notification for the main item is enough.
         }
         if (in_array($ctx->source, ['staff_change', self::SHARED_IN_BULK], true)) {
             return; // Can add many shared assets at once; My Assets lists them.

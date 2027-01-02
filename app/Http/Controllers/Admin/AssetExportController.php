@@ -6,13 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\SystemLog;
-use App\Models\User;
 use App\Services\AssetStickerPdfService;
 use App\Support\AssetAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -72,15 +70,12 @@ class AssetExportController extends Controller
     public function pdf(Request $request)
     {
         $user = $request->user();
-        // One employee: everything they are accountable for, for IT to print.
-        $employee = $request->filled('employee') ? User::findOrFail($request->integer('employee')) : null;
-        abort_if($employee && ! AssetAccess::allows($user, AssetAccess::ASSIGN), 403, 'Only IT can print the accountability form of someone else.');
-        $ids = $employee
-            ? AssetAccess::scopeVisible(Asset::active(), $user)
-                ->where(fn ($query) => $query->where('user_id', $employee->id)->orWhereHas('accountableUsers', fn ($people) => $people->where('users.id', $employee->id)))
-                ->pluck('id')
-            : collect($request->input('ids', []))->map(fn ($id) => (int) $id)->filter()->unique()->values();
-        abort_if($employee && $ids->isEmpty(), 404, "{$employee?->name} is not accountable for any asset now.");
+        abort_unless(AssetAccess::canViewSignedForms($user), 403, 'Only IT can print accountability forms.');
+        // One employee: the numbered form, once they accepted their assets.
+        if ($request->filled('employee')) {
+            return redirect()->route('admin.assets.forms.print', $request->integer('employee'));
+        }
+        $ids = collect($request->input('ids', []))->map(fn ($id) => (int) $id)->filter()->unique()->values();
         abort_if($ids->isEmpty(), 422, 'No assets were selected for the PDF.');
         // Assets in the user's list scope, or assets the user is accountable for (My Assets).
         $ownIds = Asset::whereIn('id', $ids)
@@ -127,7 +122,7 @@ class AssetExportController extends Controller
             ->get()
             ->groupBy('user_id');
 
-        $forms = collect($employee ? array_intersect_key($employees, [$employee->id => true]) : $employees)
+        $forms = collect($employees)
             ->map(function ($form) use ($openRows) {
                 // Shared assets this employee leads come first; tag order is otherwise kept.
                 $form['shared'] = $form['shared']->sortBy(fn ($asset) => isset($form['lead'][$asset->id]) ? 0 : 1)->values();
@@ -142,7 +137,7 @@ class AssetExportController extends Controller
 
         return response($pdf, 200, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="asset-accountability-form'.($employee ? '-'.Str::slug($employee->name) : 's').'-'.now()->format('Ymd').'.pdf"',
+            'Content-Disposition' => 'inline; filename="asset-accountability-forms-'.now()->format('Ymd').'.pdf"',
         ]);
     }
 

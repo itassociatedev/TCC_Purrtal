@@ -9,7 +9,8 @@ class AssetReviewFeedback extends Notification
     public function __construct(
         private string $message,
         private string $details,
-        private string $actionUrl
+        private string $actionUrl,
+        private ?string $actionLabel = null
     ) {
     }
 
@@ -25,6 +26,7 @@ class AssetReviewFeedback extends Notification
             'message' => $this->message,
             'details' => $this->details,
             'action_url' => $this->actionUrl,
+            ...($this->actionLabel ? ['action_label' => $this->actionLabel] : []),
         ];
     }
 }

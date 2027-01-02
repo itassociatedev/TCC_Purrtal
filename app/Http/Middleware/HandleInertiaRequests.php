@@ -71,6 +71,9 @@ class HandleInertiaRequests extends Middleware
             'live' => $live,
             'devAccountSwitcher' => fn () => $load()['devAccountSwitcher'],
             // Counted only on asset pages, the only ones with Asset Approvals in the menu.
+            'waitingSignedForms' => fn () => $request->user() && $request->routeIs('admin.assets.*')
+                ? rescue(fn () => \App\Support\AssetAccess::waitingFormCount($request->user()), 0, false)
+                : 0,
             'pendingAssetApprovals' => fn () => $request->user() && $request->routeIs('admin.assets.*')
                 ? rescue(fn () => \App\Support\AssetAccess::pendingApprovalCount($request->user()), 0, false)
                 : 0,
@@ -181,14 +184,14 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
 
                 // FIX: Only attempt to fetch notifications if $user is NOT null!
-                'notifications' => $user ? \App\Http\Controllers\NotificationController::portalNotifications($user)->latest()->take(20)->get() : [],
+                'notifications' => $user ? \App\Http\Controllers\NotificationController::portalNotifications($user)->orderByDesc('id')->take(20)->get() : [],
 
                 // FIX: Matched the key to your React code
                 'unreadNotificationsCount' => $counts['portal_unread'],
 
                 // Regular-feed totals must match its filtered rows and pagination.
                 // Ticket alerts have their own bell, including for non-IT requesters.
-                'ticketNotifications' => $user ? $user->notifications()->where('type', \App\Notifications\TicketNotification::class)->latest()->take(30)->get() : [],
+                'ticketNotifications' => $user ? $user->notifications()->where('type', \App\Notifications\TicketNotification::class)->orderByDesc('id')->take(30)->get() : [],
                 'ticketUnreadNotificationsCount' => $counts['ticket_unread'],
                 'totalNotificationsCount' => $counts['portal_total'],
 

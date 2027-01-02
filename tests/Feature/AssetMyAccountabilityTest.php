@@ -180,11 +180,11 @@ class AssetMyAccountabilityTest extends TestCase
                 ->etc());
     }
 
-    public function test_staff_pdf_still_lists_personal_and_shared_assets(): void
+    public function test_the_form_still_lists_personal_and_shared_assets(): void
     {
         ['employee' => $employee] = $this->employeeWithAssets();
 
-        $pdf = $this->actingAs($employee)->get(route('staff.assets.accountability-pdf'))->assertOk()->getContent();
+        $pdf = app(\App\Services\AccountabilityForms::class)->pdf(app(\App\Services\AccountabilityForms::class)->print($employee, $employee));
 
         $this->assertStringContainsString('(MKT-00001) Tj', $pdf);
         $this->assertStringContainsString('(MKT-00003) Tj', $pdf);

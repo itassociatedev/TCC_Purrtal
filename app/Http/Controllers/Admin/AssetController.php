@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Concerns\AuthorizesAssetChanges;
 use App\Http\Controllers\AssetPhotoController;
 use App\Http\Controllers\Controller;
+use App\Models\AccountabilityForm;
 use App\Models\Asset;
 use App\Models\AssetAssignment;
 use App\Models\AssetPhotoSubmission;
@@ -14,6 +15,7 @@ use App\Models\Department;
 use App\Models\Supplier;
 use App\Models\SystemLog;
 use App\Models\User;
+use App\Services\AccountabilityForms;
 use App\Services\AssetChangeApprovalService;
 use App\Services\AssetAccountabilityService;
 use App\Services\AssetBranchLocationService;
@@ -719,16 +721,18 @@ class AssetController extends Controller
         $user = Auth::user();
         abort_unless(AssetAccess::allows($user, AssetAccess::VIEW_LIST) && AssetAccess::canSeeAsset($user, $asset), 403);
 
-        $prints = AssetAccess::allows($user, AssetAccess::ASSIGN);
+        $prints = $seesScans = AssetAccess::canViewSignedForms($user);
         $rows = AssetAssignment::with(['assignedBy:id,name', 'requestedBy:id,name', 'releasedBy:id,name', 'acknowledgedBy:id,name'])
             ->where('asset_id', $asset->id)
             ->orderByDesc('assigned_at')
             ->orderByDesc('id')
-            ->get()
-            ->map(fn (AssetAssignment $row) => [
+            ->get();
+        $current = AccountabilityForms::currentForms($rows->pluck('id'));
+        $forms = AccountabilityForm::whereIn('id', $current->unique())->get()->keyBy('id');
+        $rows = $rows->map(fn (AssetAssignment $row) => [
                 'id' => $row->id,
                 'user_name' => $row->user_name,
-                'form_url' => $prints && !$row->released_at && $row->user_id ? route('masterlist.pdf', ['employee' => $row->user_id], false) : null,
+                'form_url' => $prints && !$row->released_at && $row->user_id ? route('admin.assets.forms.print', $row->user_id, false) : null,
                 'accountability_type' => $row->accountability_type,
                 'is_team_leader' => $row->is_team_leader,
                 'assigned_at' => $row->assigned_at?->toIso8601String(),
@@ -741,6 +745,11 @@ class AssetController extends Controller
                 'condition_on_return' => $row->condition_on_return,
                 'acknowledged_at' => $row->acknowledged_at?->toIso8601String(),
                 'acknowledgment_method' => $row->acknowledgment_method,
+                'signed_form' => ($form = $forms->get($current->get($row->id))) ? [
+                    'number' => $form->number(),
+                    'signed_at' => $form->decided_at?->toIso8601String(),
+                    'scans' => $seesScans ? AccountabilityForms::scanUrls($form) : [],
+                ] : null,
             ]);
 
         $opensTickets = TicketAccess::role($user) !== 'employee';

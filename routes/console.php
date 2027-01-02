@@ -25,6 +25,16 @@ Artisan::command('notifications:delete-old-read {--pretend}', function () {
     $this->info("{$total} old read notifications deleted.");
 })->purpose('Delete notifications that were read more than 90 days ago');
 
+// For assets people held before they could accept them on the site. One notification each; running it again replaces an unread one.
+Artisan::command('assets:ask-to-accept', function () {
+    $asked = 0;
+    \App\Models\User::notDisabled()->whereIn('id', DB::table('asset_assignments')->whereNull('released_at')->whereNull('acknowledged_at')->select('user_id'))
+        ->chunkById(200, function ($users) use (&$asked) {
+            foreach ($users as $user) $asked += (int) \App\Services\AccountabilityForms::askToAccept($user);
+        });
+    $this->info("{$asked} people were asked to accept their assets.");
+})->purpose('Ask everyone who has assets they did not accept yet to accept them in My Assets');
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');

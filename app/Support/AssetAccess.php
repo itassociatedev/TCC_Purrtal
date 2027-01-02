@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\AccountabilityForm;
 use App\Models\Asset;
 use App\Models\AssetApprovalDelegation;
 use App\Models\AssetApprovalHandoff;
@@ -405,6 +406,29 @@ class AssetAccess
         return self::isItSupervisor($user) || self::positionKey($user) === 'it admin';
     }
 
+    /** Accountability Forms: IT uploads the signed paper (only IT: Jamiero, 2027-01-02); executives may look and print too. */
+    public static function canUploadSignedForms($user): bool
+    {
+        return self::isIt($user) && self::canViewSignedForms($user);
+    }
+
+    /** Accountability Forms is not for IT Interns (Jamiero, 2027-01-02). They only print and see their own form, like any employee. */
+    public static function canViewSignedForms($user): bool
+    {
+        return self::allows($user, self::ASSIGN) && self::positionKey($user) !== 'it intern';
+    }
+
+    public static function canDecideSignedForms($user): bool
+    {
+        return self::canApprove($user) || (self::canViewSignedForms($user) && self::activeAssetDelegation($user) !== null);
+    }
+
+    /** How many signed forms wait for this person. Shown beside Accountability Forms in the menu. */
+    public static function waitingFormCount($user): int
+    {
+        return self::canDecideSignedForms($user) ? AccountabilityForm::where('status', AccountabilityForm::WAITING)->count() : 0;
+    }
+
     /** Flags for the frontend (navigation and page buttons). The server checks every action again. */
     public static function capabilities($user): array
     {
@@ -418,6 +442,7 @@ class AssetAccess
             'canSwitchQrUpload' => self::canSwitchQrUpload($user),
             'canViewArchived' => self::canViewArchived($user),
             'canViewHistory' => self::allows($user, self::VIEW_HISTORY),
+            'canViewSignedForms' => self::canViewSignedForms($user),
             'canViewApprovals' => self::canViewAssetApprovals($user),
             'canApprove' => self::canApprove($user),
             'savesOwnPhotos' => self::savesOwnPhotos($user),

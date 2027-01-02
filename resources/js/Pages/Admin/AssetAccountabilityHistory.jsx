@@ -116,6 +116,17 @@ export default function AssetAccountabilityHistory({ assetId, version, canMarkPa
                                             </dd>
                                         </div>
                                     )}
+                                    {row.signed_form && (
+                                        <div className="sm:col-span-2">
+                                            <dt className="inline font-bold">Signed: </dt>
+                                            <dd className="inline">
+                                                {formatDate(row.signed_form.signed_at) || 'yes'} · {row.signed_form.number}
+                                                {row.signed_form.scans.map((scan, index) => (
+                                                    <a key={scan.url} href={scan.url} target="_blank" rel="noopener noreferrer" className="ml-2 font-bold text-indigo-700 hover:underline">{index ? `Page ${index + 1}` : 'Open scan'}</a>
+                                                ))}
+                                            </dd>
+                                        </div>
+                                    )}
                                     {current && row.form_url && (
                                         <div className="sm:col-span-2">
                                             <a href={row.form_url} target="_blank" rel="noopener noreferrer" className="tap-link mt-1 inline-block text-[11px] font-black uppercase tracking-wider text-indigo-700 hover:text-indigo-900">Print accountability form</a>

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\TaskModuleRecord;
 use App\Models\User;
 use App\Notifications\TaskModuleEmail;
+use App\Notifications\TaskNotification;
 use App\Support\TaskIdFormatter;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -238,15 +239,43 @@ class TaskModuleWriter
         if($newRecord)$createdInBatch[$record->id]=true;
         if ($previous && $task['status'] === $previous['status'] && ($previous['assignee'] ?? '') === $task['assignee']) {
             LoggerService::log('Task Module', 'Update', 'Updated task: '.$task['title'], userId: $actor->id);
+            $this->tellSmallChange($record, $previous, $task, $actor);
             return $record->document();
         }
         $ids = array_values(array_unique(array_filter([$record->assignee_id,$record->creator_id,in_array($task['status'], ['Pending Approval','Pending Review']) ? $record->reviewer_id : null])));
         DB::table('task_module_events')->insert(['task_record_id'=>$record->id,'actor_id'=>$actor->id,'version'=>$version,'event'=>$event,'recipient_ids'=>json_encode($ids),'created_at'=>now(),'updated_at'=>now()]);
+        $action = ['Task created' => 'New task', 'Task request approved' => 'Task approved'][$event] ?? $event;
+        if ($task['status'] === 'Pending Approval') $action = 'Task requested';
+        if ($task['status'] === 'In Progress' && ($previous['status'] ?? '') === 'Not Started') $action = 'Task started';
+        $remarks = in_array($event, ['Task denied', 'Revision requested']) ? ' '.trim($task['remarks'] ?? '') : '';
+        TaskNotification::tell($ids, $record, $action, $action === 'New task'
+            ? "From {$actor->name}. Due ".self::day($task['due']).'.' : "By {$actor->name}.{$remarks}", $actor);
         $mode = config('task_module.email_mode');
         if (in_array($mode,['log','send'])) {
             $recipients = User::whereIn('id',$ids)->get()->filter(fn ($user) => $this->access->active($user) && filter_var($user->email,FILTER_VALIDATE_EMAIL));
             Notification::send($recipients, new TaskModuleEmail($task,$event,$actor->name,$mode));
         }
         return $record->document();
+    }
+
+    private static function day(?string $date): string
+    {
+        return $date ? \Illuminate\Support\Carbon::parse($date)->format('M j') : 'not set';
+    }
+
+    // Changes that keep the status: a follow-up, its acknowledgement, or a new deadline.
+    private function tellSmallChange(TaskModuleRecord $record, array $previous, array $task, User $actor): void
+    {
+        $before = collect($previous['pings'] ?? [])->keyBy('id');
+        foreach ($task['pings'] ?? [] as $ping) {
+            if (!$before->has($ping['id'])) {
+                TaskNotification::tell([$record->assignee_id], $record, 'Follow-up', "{$actor->name}: {$ping['message']}", $actor);
+            } elseif (empty($before[$ping['id']]['acknowledgedAt']) && !empty($ping['acknowledgedAt'])) {
+                TaskNotification::tell([User::where('name', $ping['sender'])->value('id')], $record, 'Follow-up acknowledged', "By {$actor->name}.", $actor);
+            }
+        }
+        if (($previous['due'] ?? null) !== ($task['due'] ?? null)) {
+            TaskNotification::tell([$record->assignee_id, $record->creator_id], $record, 'Deadline updated', 'Now due '.self::day($task['due'])." (changed by {$actor->name}).", $actor);
+        }
     }
 }
