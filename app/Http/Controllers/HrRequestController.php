@@ -65,12 +65,13 @@ class HrRequestController extends Controller
 
     // --- HR ADMIN FUNCTIONS ---
 
-    // 🟢 GATEKEEPER 1: For VIEWING the page (HR Assistants, HRBP, Admin)
+    // 🟢 GATEKEEPER 1: For the HR requests page (HR, HR Assistants, HRBP, Admin)
+    // "documents" is not enough here: every employee has it to send their own request.
     private function checkHrAccess()
     {
         $user = Auth::user();
 
-        if (!$user || (!$user->canViewModule('documents') && !$user->canApproveModule('form_2316_approvals') && !$user->canViewModule('hr_overview'))) {
+        if (!$user || (!$user->has_global_access && !$user->canViewModule('hr_overview'))) {
             abort(403, 'UNAUTHORIZED ACCESS. ONLY HR PERSONNEL WITH DOCUMENT REQUEST ACCESS CAN VIEW THIS PAGE.');
         }
     }
@@ -100,6 +101,7 @@ class HrRequestController extends Controller
    public function updateStatus(Request $request, HrRequest $hrRequest)
     {
         // � HR Assistants will hit a brick wall here and get a 403 error!
+        $this->checkHrAccess();
         $this->checkHrbpAccess();
 
         // 🔐 UPDATED: Verify ACL permissions for form_2316_approvals - Must be able to APPROVE

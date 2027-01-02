@@ -679,9 +679,13 @@ export const getHRLinks = (UserRole = 'Employee', auth) => {
     return links;
 };
 
+// Same rule as HrRequestController::checkHrAccess(): HR and the top-level roles.
+export const canViewHrRequests = (auth) =>
+    Boolean(auth?.user?.has_global_access) || canViewModule(auth, 'hr_overview');
+
 export const getHRAdminLinks = (auth) => {
     const canViewHROverview = canViewModule(auth, 'hr_overview');
-    const canViewDocumentRequests = canViewModule(auth, 'documents') || canApproveModule(auth, 'form_2316_approvals') || canViewHROverview;
+    const canViewDocumentRequests = canViewHrRequests(auth);
     const canViewFeedbackForm = canViewModule(auth, 'feedback_form') || canViewHROverview;
 
     const links = [];

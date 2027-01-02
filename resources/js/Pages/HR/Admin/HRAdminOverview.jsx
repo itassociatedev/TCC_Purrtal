@@ -5,13 +5,13 @@ import SidebarLayout from '@/Layouts/SidebarLayout';
 import { formatAppDate } from '@/Utils/date';
 import { Head, router, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useState } from 'react';
-import { canViewModule, canApproveModule } from '@/Config/navigation';
+import { canViewHrRequests, canApproveModule } from '@/Config/navigation';
 
 export default function HRAdminOverview({ auth, requests }) {
     const hrLinks = getHRAdminLinks(auth);
     const { system } = usePage().props;
 
-    if (!canViewModule(auth, 'documents') && !canApproveModule(auth, 'form_2316_approvals') && !canViewModule(auth, 'hr_overview')) {
+    if (!canViewHrRequests(auth)) {
         return (
             <SidebarLayout activeModule="HR ADMIN" sidebarLinks={hrLinks}>
                 <Head title="Access Denied" />
